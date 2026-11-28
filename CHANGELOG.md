@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.7.0
+
+New checks, built and tested against real public projects. Every rule has vulnerable and safe benchmark cases, and every hit on the real projects below was read by hand.
+
+### Web vulnerabilities (JS/TS, and Python where noted)
+User input is followed into a dangerous call within the same function:
+- `ssrf`: a user-controlled URL reaches `fetch`, axios, got, needle, `http.get`, or Python `requests`/`httpx`/`urllib`. A constant origin with only the path interpolated is not reported, and neither is a host checked against an allowlist.
+- `open-redirect`: user-controlled targets in `res.redirect`, Next.js `redirect`/`NextResponse.redirect`, `Location` headers, Flask and Django. A bypassable check such as `startsWith('/')` is a warning.
+- `cors-reflected-origin`: the request's Origin is reflected while credentials are allowed (critical); reflection without credentials is a warning.
+- `nosql-injection`: MongoDB `$where` built from a variable, and filters taken unsanitized from `req.body`/`req.query` (operator injection).
+- `jwt-decode-as-auth`: `jwt.decode`/`jwtDecode`/`decodeJwt` used for an authorization decision with no verify call.
+- `server-action-no-auth`: Next.js server actions that write to the database without an auth check.
+- `unscoped-list-query`: a signed-in list query that returns every user's records although the data has an owner field.
+
+### Live (active) checks
+- `function-level-authz`: an admin-style GET route returns data to a test user whose token has no admin role, while anonymous requests are refused. With no role claim at all, it is a warning asking you to confirm.
+- `unscoped-list`: with two test users, the first user's list contains records owned by the second user, proven by the owner field. Public lists without an owner field are never reported.
+- Both checks appear in coverage as tested or untested with the reason. `verify` reports them fixed only when the check ran and passed.
+
+### Payments (Stripe)
+- `stripe-webhook-unverified` (critical): the handler acts on Stripe events without `constructEvent`.
+- `stripe-webhook-parsed-body`: `constructEvent` is given an already-parsed JSON body.
+- `payment-amount-from-client`: amount or currency comes from the request.
+- `payment-entitlement-on-redirect`: the success page grants access without retrieving the session.
+- `stripe-redirect-url-from-request`: success/cancel URLs are built from the request origin.
+- `stripe-secret-in-client`: the Stripe secret key is used in client code.
+- `stripe-missing-idempotency` (info).
+- No findings on vercel/nextjs-subscription-payments. A copy of it with signature verification removed is reported as critical.
+
+### Apps that call LLMs
+- `llm-key-in-client`: a provider key in client code, or `dangerouslyAllowBrowser`.
+- `prompt-injection-system-prompt`: user input in the system prompt.
+- `llm-output-to-sink`: model output reaches `eval`, shell, SQL, HTML, `fetch` or the file system.
+- `agent-tool-dangerous-capability`: tools that run shell commands, write files or run SQL without an allowlist or approval.
+- `llm-route-no-auth-or-limit`: an LLM route with neither auth nor rate limiting. Missing token caps on such routes are reported separately as `llm-no-max-tokens` (info).
+- `rag-no-tenant-filter` (info): vector search with no tenant filter.
+- No findings on vercel/ai-chatbot, which authenticates and rate-limits.
+
+### Supply chain and deployment
+- GitHub Actions:
+  - `gha-pull-request-target-checkout`: a "pwn request", where a privileged trigger checks out PR code.
+  - `gha-script-injection`: `${{ github.event.* }}` used inside `run:`.
+  - `gha-unpinned-action`: a warning only in workflows that hold secrets or write access, info otherwise.
+  - `gha-excessive-permissions`, `gha-secrets-in-pr-workflow`.
+- Dockerfile and compose: running as root, secrets in `ENV`/`ARG`, `curl | sh`, `ADD` from a URL, `:latest`, privileged containers, host network, mounted Docker socket.
+- Terraform files (`.tf`) are now checked for hardcoded secrets.
+- Opt-in Trivy and Checkov adapters for infrastructure-as-code misconfigurations (`--engines trivy,checkov`, user-installed; DeployReady never downloads them).
+- `deployready sbom [path] [--output file]`: an offline CycloneDX 1.5 SBOM from package-lock, pnpm, yarn, requirements.txt, poetry.lock and uv.lock.
+
+### Internals
+- Static checks are pluggable (`src/analysis/checks/`). A check that crashes is recorded and makes static coverage inconclusive instead of silently passing.
+
+### Measured
+- Development benchmark: 321 cases, supported-rule precision 0.99 and recall 0.97. These cases were written alongside the rules, so the numbers are optimistic. No new holdout result is published for 0.7. The existing holdout has been seen by rule authors, and a fresh blind set comes before any new public claim.
+- Critical findings on real projects, 0.6.1 → 0.7.0. The new ones are all real: SSRF, open redirect, `$where`.
+  - OWASP NodeGoat: 5 → 8.
+  - OWASP Juice Shop: 58 → 63.
+  - Unchanged at 0: vercel/ai-chatbot, vercel/nextjs-subscription-payments, supabase-community/chatgpt-your-files, tiangolo/full-stack-fastapi-template, and the Express RealWorld app.
+- Not detected: data flow across files (for example, a request value passed into a query in another module). Server actions that write through helpers in other files are also not seen.
+
 ## 0.6.1
 
 This release fixes problems found by running DeployReady 0.6.0 on real public projects: OWASP NodeGoat and Juice Shop, vercel/ai-chatbot, vercel/nextjs-subscription-payments, supabase-community/chatgpt-your-files, firebase/friendlyeats-web, tiangolo/full-stack-fastapi-template, an Express RealWorld app, and our own website. Each problem has a regression test. On those 9 projects, critical findings went from 112 to 67 (offline static scan). The remaining ones are in the deliberately vulnerable apps (NodeGoat, Juice Shop) or are real committed keys and open Firebase rules. Please upgrade: 0.6.0 under-reported dependency advisories.

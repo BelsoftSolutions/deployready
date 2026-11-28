@@ -14,8 +14,9 @@ Include the version (`deployready --version`), what you did, and what you expect
 
 | Version | Supported |
 |---|---|
-| 0.6.x | yes |
-| 0.5.x | security fixes until 0.7.0 |
+| 0.7.x | yes |
+| 0.6.x | security fixes until 0.8.0 (0.6.1 or later: 0.6.0 under-reports dependency advisories) |
+| 0.5.x | no, please upgrade |
 | 0.4.x | no, please upgrade: 0.5.0 fixes secret-redaction and CI-baseline issues found in 0.4.x |
 | < 0.4 | no, please upgrade |
 
