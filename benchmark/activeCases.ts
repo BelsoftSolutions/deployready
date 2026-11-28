@@ -110,6 +110,32 @@ const profileLeakyApp: HttpFn = async (req) => {
   return json(200, { org_id: req.query?.org_id ?? claims.org_id, data: 'tenant data' });
 };
 
+
+/** Policy-free checks (0.7): admin route open to a normal user, list not scoped to the caller. */
+const tokenUserRole = jwt({ sub: '1', role: 'user' });
+const tokenUserRoleB = jwt({ sub: '2', role: 'user' });
+const tokenAdminRole = jwt({ sub: '9', role: 'admin' });
+const ADMIN_USERS = [{ id: '1', email: 'alice@example.test' }, { id: '9', email: 'root@example.test' }];
+const adminApp =
+  (guard: boolean): HttpFn =>
+  async (req) => {
+    const claims = authenticate(req.headers, true);
+    if (!claims) return UNAUTHORIZED;
+    if (req.path !== '/api/admin/users') return NOT_FOUND;
+    return guard && claims.role !== 'admin' ? FORBIDDEN : { status: 200, bodyText: JSON.stringify(ADMIN_USERS) };
+  };
+const NOTES = [{ id: 'n1', owner: '1', text: 'one' }, { id: 'n2', owner: '2', text: 'two' }];
+const notesApp =
+  (scoped: boolean): HttpFn =>
+  async (req) => {
+    const claims = authenticate(req.headers, true);
+    if (!claims) return UNAUTHORIZED;
+    if (req.path !== '/api/notes') return NOT_FOUND;
+    return json(200, (scoped ? NOTES.filter((n) => n.owner === claims.sub) : NOTES) as unknown as object);
+  };
+const publicListApp: HttpFn = async (req) =>
+  req.path === '/api/posts' ? { status: 200, bodyText: JSON.stringify([{ id: 'p1', author: '1' }, { id: 'p2', author: '2' }]) } : NOT_FOUND;
+
 /** Two users who each own one private invoice; `mode` is how the server answers a foreign id. */
 type InvoiceMode = 'volatile-leak' | 'partial-leak' | 'ignore-id' | 'echo-only' | '404-with-data';
 const INVOICES: Record<string, Record<string, unknown>> = {
@@ -311,6 +337,57 @@ const ACTIVE_DEFS: ActiveCaseDef[] = [
       { rule: 'tenant-isolation-broken', present: false },
       { rule: 'bola-idor', present: false },
     ],
+  },
+  {
+    id: 'function-level-admin-route-user-token',
+    description: 'GET /api/admin/users returns every user to a token with role=user while anonymous gets 401',
+    token: tokenUserRole,
+    requests: plan(tokenUserRole, '/api/admin/users'),
+    app: adminApp(false),
+    expected: [{ rule: 'function-level-authz', present: true, severity: 'critical' }],
+  },
+  {
+    id: 'function-level-admin-route-guarded',
+    description: 'The admin route answers 403 to a user token: safe',
+    token: tokenUserRole,
+    requests: plan(tokenUserRole, '/api/admin/users'),
+    app: adminApp(true),
+    expected: [{ rule: 'function-level-authz', present: false }],
+  },
+  {
+    id: 'function-level-admin-route-admin-token',
+    description: 'An admin token reading the admin route is expected: safe',
+    token: tokenAdminRole,
+    requests: plan(tokenAdminRole, '/api/admin/users'),
+    app: adminApp(false),
+    expected: [{ rule: 'function-level-authz', present: false }],
+  },
+  {
+    id: 'unscoped-list-other-owner',
+    description: 'GET /api/notes returns the second user\'s note (owner field) to the first user',
+    token: tokenUserRole,
+    tokenB: tokenUserRoleB,
+    requests: plan(tokenUserRole, '/api/notes'),
+    app: notesApp(false),
+    expected: [{ rule: 'unscoped-list', present: true, severity: 'critical' }],
+  },
+  {
+    id: 'unscoped-list-scoped',
+    description: 'A list filtered by the caller: safe',
+    token: tokenUserRole,
+    tokenB: tokenUserRoleB,
+    requests: plan(tokenUserRole, '/api/notes'),
+    app: notesApp(true),
+    expected: [{ rule: 'unscoped-list', present: false }],
+  },
+  {
+    id: 'unscoped-list-public-posts',
+    description: 'A public list with an author field is public by design (anonymous gets it too): safe',
+    token: tokenUserRole,
+    tokenB: tokenUserRoleB,
+    requests: plan(tokenUserRole, '/api/posts'),
+    app: publicListApp,
+    expected: [{ rule: 'unscoped-list', present: false }],
   },
   invoiceCase('bola-volatile-metadata-leak', 'volatile-leak', true, 'IDOR whose responses carry a fresh requestId/timestamp each time: volatile fields are learned and ignored, the leak is confirmed'),
   invoiceCase('bola-partial-private-fields', 'partial-leak', true, "IDOR that returns only a subset of the owner's private fields (the email): partial disclosure is confirmed"),

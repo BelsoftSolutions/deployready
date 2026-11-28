@@ -11,6 +11,8 @@
  *   - jwt-not-verified        — server accepts a forged alg:none token (CWE-347)
  *   - bola-idor               — A can read another user's object (CWE-639)
  *   - tenant-isolation-broken — A can read another tenant's data (CWE-639)
+ *   - function-level-authz    — an admin-ish GET route answers a non-admin token (CWE-285)
+ *   - unscoped-list           — a list returns the other identity's records (CWE-639)
  *
  * It never sends a tampered request to an endpoint the test user can't already
  * reach (non-2xx baseline), and it honours `maxRequests` (and stops cleanly when
@@ -38,6 +40,7 @@ import type { HttpRequestSpec } from './types';
 import type { Finding } from '../types';
 import { absoluteUrl, buildProof } from '../dynamic/proof';
 import { redact } from '../utils/redact';
+import { checkAdminRoute, checkUnscopedList } from './broadAuthz';
 
 export interface ActiveResponse {
   status: number;
@@ -52,6 +55,8 @@ export const ACTIVE_RULES: ReadonlySet<string> = new Set([
   'privilege-escalation',
   'bola-idor',
   'tenant-isolation-broken',
+  'function-level-authz',
+  'unscoped-list',
 ]);
 
 /**
@@ -77,7 +82,9 @@ export type ActiveObservation =
       /** The owner ($TOKEN_B) fetching the tampered resource; undefined when not fetched. */
       control?: number;
     }
-  | { kind: 'untested'; endpoint: string; reason: string };
+  | { kind: 'untested'; endpoint: string; reason: string }
+  /** The policy-free heuristics of `broadAuthz.ts`: what they saw per route. */
+  | { kind: 'check'; check: 'function-level-authz' | 'unscoped-list'; endpoint: string; status: 'tested' | 'untested'; reason: string };
 
 /** Injected transport. The real adapter applies scope/budget/redaction. */
 export type HttpFn = (req: {
@@ -235,6 +242,17 @@ async function scan(config: ActiveScanConfig, http: HttpFn, findings: Finding[])
     r.url ?? absoluteUrl(config.baseUrl, req.path + queryString(req.query));
 
   const bClaims = config.tokenB ? decodeJwt(config.tokenB)?.payload ?? null : null;
+  const aClaims = decodeJwt(config.token)?.payload ?? null;
+  const broad = {
+    token: config.token,
+    baseUrl: config.baseUrl,
+    send,
+    sendAnonymous,
+    hasBudget: (n: number) => used + n <= budget,
+    urlOf,
+    observe,
+    isPublic: (r: HttpRequestSpec) => matchRoutePattern(config.publicRoutes ?? [], r.method, r.path, r.path) !== null,
+  };
   let jwtReported = false;
   const ownerCache = new Map<string, ActiveResponse[]>();
 
@@ -257,6 +275,12 @@ async function scan(config: ActiveScanConfig, http: HttpFn, findings: Finding[])
 
     // Only the remaining checks need an endpoint A can actually reach.
     if (!is2xx(baseline.status)) continue;
+
+    // --- Policy-free heuristics: admin route open to a normal user, list not scoped to the caller ---
+    const adminFinding = await checkAdminRoute(broad, req, baseline, aClaims);
+    if (adminFinding) findings.push(adminFinding);
+    const listFinding = await checkUnscopedList(broad, req, baseline, aClaims, config.tokenB, bClaims);
+    if (listFinding) findings.push(listFinding);
 
     // --- JWT verification: does the server accept a forged alg:none token? ---
     // Only meaningful on an endpoint that actually requires auth, so first send
