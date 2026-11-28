@@ -1,0 +1,4 @@
+{
+  "description": "Constant, literal and sanitized values reaching an HTML sink are not XSS",
+  "expected": [{ "rule": "xss-sink", "present": false }]
+}

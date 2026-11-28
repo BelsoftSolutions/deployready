@@ -11,6 +11,34 @@
  * since we run them over untrusted source files.
  */
 import type { Category, Severity } from '../types';
+import type { CodeContext, TextSpan } from './codeContext';
+
+/** What a rule's `skip` / `refine` sees about one regex match. */
+export interface RuleContext {
+  relPath: string;
+  /** The whole file. */
+  source: string;
+  /** The matching line (without the trailing newline). */
+  line: string;
+  /** The matched text, its column in the line and its 1-based line number. */
+  match: string;
+  index: number;
+  lineNo: number;
+  /** Absolute offset of the match start in `source`. */
+  offset: number;
+  /** Parsed text/code map for JS-family files; null for other files or when parsing failed. */
+  cc: CodeContext | null;
+  /** The innermost string / template text / JSX text run holding the match start; null when it is code (or `cc` is null). */
+  span: TextSpan | null;
+}
+
+/** A rule may replace its severity, title or recommendation for one hit (or drop the hit). */
+export interface RuleRefinement {
+  skip?: boolean;
+  severity?: Severity;
+  title?: string;
+  recommendation?: string;
+}
 
 export interface LineRule {
   rule: string;
@@ -31,8 +59,16 @@ export interface LineRule {
    * more specific finding replaces the generic "hardcoded secret" one.
    */
   beforeSecrets?: boolean;
-  /** Suppress a regex hit using context the single-line pattern cannot see (whole file, path). */
-  skip?: (ctx: { relPath: string; source: string; line: string }) => boolean;
+  /**
+   * Where a match may start in a JS-family file. `'code'` (default): a match that starts inside a string literal,
+   * template-literal text or JSX text is documentation or prose, so it is dropped. `'any'`: the rule looks inside
+   * strings on purpose (its `skip` decides). Other languages, and JS files that fail to parse, are unaffected.
+   */
+  context?: 'code' | 'any';
+  /** Suppress a regex hit using context the single-line pattern cannot see (whole file, path, text vs code). */
+  skip?: (ctx: RuleContext) => boolean;
+  /** Adjust (or drop) a hit that survived `skip`: severity by what reaches the sink, and so on. */
+  refine?: (ctx: RuleContext) => RuleRefinement | undefined;
 }
 
 /** True when a module can only run on the server (never bundled for the browser). */
@@ -49,6 +85,147 @@ export function isServerOnlyModule(relPath: string, source: string): boolean {
 const JS = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'];
 const PY = ['.py'];
 
+
+/** Names that are public by design even with a NEXT_PUBLIC_/VITE_ prefix (checked after the prefix). */
+const PUBLIC_BY_DESIGN_RE = /PUBLISHABLE|ANON_KEY|PUBLIC_KEY|SITE_KEY|MEASUREMENT_ID|(?:^|_)GA_ID|GTM_ID|POSTHOG_KEY|SENTRY_DSN|MAPBOX_TOKEN/;
+const CLIENT_PREFIX_RE = /^(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC)_/;
+
+const CLIENT_SERVICE_ROLE_RE = /\b(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC)_[A-Z0-9_]*SERVICE_ROLE/;
+
+/** True when the match sits in prose (JSX text, or a string/template whose text contains whitespace). */
+function isProseText(span: TextSpan | null): boolean {
+  if (!span) return false;
+  return span.kind === 'jsx' || /\s/.test(span.text.trim());
+}
+
+/**
+ * JS/TS SQL hit: only real injection when the string that holds the SQL is a template with a real `${}` on
+ * the statement's line, or is concatenated (`'...' + id`) with a non-literal. Text in JSX, escaped `\${}` in a
+ * documentation template and `'...' + '...'` are not.
+ */
+function sqlStringIsBuilt(c: RuleContext): boolean {
+  const cc = c.cc;
+  if (!cc) return true;
+  const kw = new RegExp(SQL_SHAPE, 'i').exec(c.match);
+  const col = c.index + (kw ? kw.index : 0);
+  const span = cc.textAt(c.lineNo, col);
+  if (!span) return true; // not text as far as the parser can tell (fragment, odd file): keep the old behaviour
+  if (span.kind === 'jsx') return false;
+  if (span.concatenatedWithNonLiteral) return true;
+  if (span.kind === 'string') return false;
+  const from = cc.offsetOf(c.lineNo, col);
+  const lineEnd = cc.offsetOf(c.lineNo, c.line.length);
+  return span.expressionStarts.some((e) => e > from && e <= lineEnd);
+}
+
+const SQL_CALL_BEFORE_RE =
+  /(?:\.(?:query|execute|exec|raw|run|unsafe|sql)\s*(?:<[^>;\n]{0,60}>)?\(\s*|\bsql\s*|\b\w*(?:sql|query|statement|migration)\w*\s*[:=]\s*)$/i;
+
+/** True when the matched text is inside a string/template that is SQL handed to a database call or SQL-named variable. */
+function isSqlCallText(c: RuleContext): boolean {
+  const span = c.span;
+  if (!span || span.kind === 'jsx') return false;
+  return SQL_CALL_BEFORE_RE.test(c.source.slice(Math.max(0, span.literalStart - 80), span.literalStart));
+}
+
+const SANITIZER_CALL_RE = /^(?:[\w$]+\.)*(?:sanitize\w*|escapeHtml|escapeHTML|xss|filterXSS)\s*\(/;
+const REQUESTISH_RE = /\b(?:req|request)\.|params|query|\blocation\b|document\.url|body|message|input/i;
+
+/** Index just past the `)` that closes the `(` at `open`, or -1. Strings are skipped. */
+function closeParen(s: string, open: number): number {
+  let depth = 0;
+  let quote = '';
+  for (let i = open; i < s.length; i++) {
+    const ch = s[i]!;
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'" || ch === '`') quote = ch;
+    else if (ch === '(') depth++;
+    else if (ch === ')' && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+/** Read the expression that starts at `from`: up to a depth-0 `,` `;` `)` `}` `]` or a line end that is not mid-expression. */
+function readExpression(source: string, from: number): string {
+  const end = Math.min(source.length, from + 1200);
+  let depth = 0;
+  let quote = '';
+  let i = from;
+  for (; i < end; i++) {
+    const ch = source[i]!;
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') quote = ch;
+    else if (ch === '(' || ch === '[' || ch === '{') depth++;
+    else if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth === 0) break;
+      depth--;
+    } else if (depth === 0 && (ch === ',' || ch === ';')) break;
+    else if (depth === 0 && ch === '\n') {
+      const before = source.slice(from, i).trimEnd();
+      const next = /^\s*(\S)/.exec(source.slice(i, i + 80))?.[1] ?? '';
+      if (before && !/[+\-*/?:&|=.<>(]$/.test(before) && !/^[.+?:&|)\]}*/<>]/.test(next)) break;
+    }
+  }
+  return source.slice(from, i).trim();
+}
+
+const ESCAPED_LT_RE = /\.replace\s*\(\s*\/<|u003c/i;
+
+/** Severity of an HTML sink by what is assigned to it. */
+function xssRefinement(c: RuleContext): RuleRefinement | undefined {
+  const after = c.offset + c.match.length;
+  const rest = c.source.slice(after, after + 80);
+  let valueFrom: number;
+  if (c.match === 'document.write') {
+    const m = /^\s*\(\s*/.exec(rest);
+    if (!m) return { skip: true };
+    valueFrom = after + m[0].length;
+  } else if (c.match === 'dangerouslySetInnerHTML') {
+    const m = /^\s*[=:]\s*\{?\s*\{?\s*(?:__html\s*:\s*)?/.exec(rest);
+    if (!m) return { skip: true }; // a type, a prop name in a signature, ...
+    valueFrom = after + m[0].length;
+    if (!/__html/.test(m[0])) return xssWarning(); // dangerouslySetInnerHTML={markup}: the object is built elsewhere
+  } else {
+    // innerHTML / outerHTML: only a write is a sink; reading the property is harmless.
+    const m = /^\s*(?:\+?=(?!=)|:)\s*/.exec(rest);
+    if (!m) return { skip: true };
+    valueFrom = after + m[0].length;
+  }
+  let x = readExpression(c.source, valueFrom);
+  x = x.replace(/\s+as\s+[\w.<>[\]| ]+$/, '').replace(/!$/, '').trim();
+  if (x === '') return xssWarning();
+  if (/^(["'])(?:\\.|(?!\1)[^\\\n])*\1$/.test(x)) return { skip: true };
+  if (/^`(?:[^`\\$]|\\.|\$(?!\{))*`$/.test(x)) return { skip: true };
+  if (/^[A-Z][A-Z0-9_]*$/.test(x)) return { skip: true };
+  if (SANITIZER_CALL_RE.test(x) && closeParen(x, x.indexOf('(')) === x.length) return { skip: true };
+  if (/^JSON\.stringify\s*\(/.test(x)) {
+    if (ESCAPED_LT_RE.test(x)) return { skip: true };
+    return {
+      severity: 'info',
+      title: 'JSON serialized into an HTML sink (JSON-LD)',
+      recommendation:
+        "If this data can contain user-provided content, escape `<` so a \"</script>\" inside it cannot break out, e.g. JSON.stringify(data).replace(/</g, '\\u003c'). Static JSON-LD you control is fine.",
+    };
+  }
+  if (REQUESTISH_RE.test(x)) return { severity: 'critical' };
+  return xssWarning();
+}
+
+function xssWarning(): RuleRefinement {
+  return {
+    severity: 'warning',
+    title: 'HTML sink fed by a dynamic value (review)',
+    recommendation:
+      'A dynamic value reaches a raw HTML sink; review: confirm the HTML is trusted or sanitized. Prefer textContent or framework-escaped rendering, or sanitize with DOMPurify.sanitize() before inserting it.',
+  };
+}
+
 /** JavaScript / TypeScript rules. */
 const JS_RULES: LineRule[] = [
   {
@@ -56,7 +233,8 @@ const JS_RULES: LineRule[] = [
     title: 'Use of eval() / new Function() (code injection risk)',
     severity: 'critical',
     category: 'security',
-    re: /\b(?:eval|new\s+Function)\s*\(/,
+    // The eval() builtin and `new Function(`; `db.eval(x)`, `regex.exec(s)` and `my_eval(x)` are not code injection.
+    re: /(?:(?<![.\w$])|(?<=\b(?:window|globalThis|global|self)\.))eval\s*\(|\bnew\s+Function\s*\(/,
     exts: JS,
     evidence: true,
     owasp: 'A05:2025',
@@ -84,6 +262,8 @@ const JS_RULES: LineRule[] = [
     category: 'security',
     re: /\b(?:innerHTML|outerHTML|dangerouslySetInnerHTML|document\.write)\b/,
     exts: JS,
+    // Severity depends on what reaches the sink: constants and sanitized values are fine, request-like input is critical.
+    refine: xssRefinement,
     owasp: 'A05:2025',
     cwe: 'CWE-79',
     recommendation:
@@ -96,6 +276,7 @@ const JS_RULES: LineRule[] = [
     category: 'security',
     re: /Access-Control-Allow-Origin['"]?\s*[:,]\s*['"]\*|cors\s*\(\s*\{[^}]*origin\s*:\s*['"]\*/,
     exts: JS,
+    context: 'any', // the header name is itself a string
     owasp: 'A02:2025',
     cwe: 'CWE-942',
     recommendation:
@@ -108,6 +289,7 @@ const JS_RULES: LineRule[] = [
     category: 'security',
     re: /rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0/,
     exts: JS,
+    context: 'any', // process.env['NODE_TLS_REJECT_UNAUTHORIZED'] = '0' starts inside a string
     owasp: 'A04:2025',
     cwe: 'CWE-295',
     recommendation:
@@ -202,7 +384,9 @@ const PY_RULES: LineRule[] = [
     title: 'Use of eval()/exec() (code injection risk)',
     severity: 'critical',
     category: 'security',
-    re: /\b(?:eval|exec)\s*\(/,
+    // The builtins only: `session.exec(stmt)`, `cursor.execute(q)`, `def exec(self)` are not code injection.
+    // `builtins.exec(code)` IS the builtin, so it is still reported.
+    re: /(?:(?<![.\w$])|(?<=\bbuiltins\.))(?<!\bdef\s+)(?:eval|exec)\s*\(/,
     exts: PY,
     owasp: 'A05:2025',
     cwe: 'CWE-95',
@@ -407,8 +591,9 @@ const GENERIC_RULES: LineRule[] = [
     severity: 'critical',
     category: 'security',
     re: SQL_INJECTION_RE,
+    context: 'any', // SQL lives in strings; `skip` checks that the string really interpolates or concatenates
     // db.query('... $1 ...', [`%${x}%`]): the template is a bound parameter, not part of the SQL.
-    skip: ({ line }) => PARAMETERIZED_CALL_RE.test(line),
+    skip: (c) => PARAMETERIZED_CALL_RE.test(c.line) || (c.cc !== null && !sqlStringIsBuilt(c)),
     owasp: 'A05:2025',
     cwe: 'CWE-89',
     recommendation:
@@ -434,7 +619,10 @@ const GENERIC_RULES: LineRule[] = [
     re: /disable\s+row\s+level\s+security/i,
     // In .sql files the migration replay (analysis/rls.ts) reports this from the FINAL state, so a
     // disable that a later migration reverts is not flagged; keep the line rule for SQL in code.
-    skip: ({ relPath }) => /\.sql$/i.test(relPath),
+    // In JS/TS only SQL handed to the database (query/raw/execute/sql``) counts: JSX prose and blog-post
+    // templates that talk about the statement are not code.
+    context: 'any',
+    skip: (c) => /\.sql$/i.test(c.relPath) || (c.cc !== null && !isSqlCallText(c)),
     owasp: 'A01:2025',
     cwe: 'CWE-285',
     recommendation:
@@ -450,7 +638,16 @@ const GENERIC_RULES: LineRule[] = [
     // Server-only modules (server-only import, API routes, edge functions, Python) are the right place
     // for this key; still flag it if the name is exposed to the client bundle via NEXT_PUBLIC_/VITE_.
     // A .sql file naming the service_role ROLE (`to service_role` in a policy or grant) is not a key.
-    skip: ({ relPath, source, line }) => /\.sql$/i.test(relPath) || (!CLIENT_ENV_RE.test(line) && isServerOnlyModule(relPath, source)),
+    // Prose that merely mentions the role ("never expose the service_role key") is not a use of the key; identifiers,
+    // env var names and a string that is exactly a name or the role value are kept.
+    context: 'any',
+    skip: ({ relPath, source, line, span }) =>
+      /\.sql$/i.test(relPath) || isProseText(span) || (!CLIENT_ENV_RE.test(line) && isServerOnlyModule(relPath, source)),
+    // A service_role key behind a NEXT_PUBLIC_/VITE_ name is inlined into the public bundle: that is a leak, not a review item.
+    refine: ({ line }) =>
+      CLIENT_SERVICE_ROLE_RE.test(line)
+        ? { severity: 'critical', title: 'Supabase service_role key exposed to the browser through a public environment variable' }
+        : undefined,
     owasp: 'A01:2025',
     cwe: 'CWE-269',
     recommendation:
@@ -464,6 +661,9 @@ const GENERIC_RULES: LineRule[] = [
     re: new RegExp(
       `\\b(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC)_[A-Z0-9_]*(?:${SECRET_WORD}|${SECRET_VENDOR}_[A-Z0-9_]*(?:API_KEY|KEY|TOKEN))[A-Z0-9_]*`,
     ),
+    context: 'any',
+    // Publishable / anon / site keys, analytics ids and DSNs are public by design.
+    skip: ({ match, span }) => PUBLIC_BY_DESIGN_RE.test(match.replace(CLIENT_PREFIX_RE, '')) || isProseText(span),
     owasp: 'A02:2025',
     cwe: 'CWE-200',
     recommendation:
@@ -475,6 +675,7 @@ const GENERIC_RULES: LineRule[] = [
     severity: 'info',
     category: 'security',
     re: /["'`]http:\/\/(?!localhost|127\.0\.0\.1|0\.0\.0\.0|www\.w3\.org|schemas?\.)[a-z0-9.-]+/i,
+    context: 'any', // the match starts at the opening quote of a string
     owasp: 'A02:2025',
     cwe: 'CWE-319',
     recommendation:

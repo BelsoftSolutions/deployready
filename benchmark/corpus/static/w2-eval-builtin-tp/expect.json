@@ -1,0 +1,7 @@
+{
+  "description": "The eval()/exec() builtins fed with request data are still code injection",
+  "expected": [
+    { "rule": "py-eval-exec", "present": true, "file": "run.py" },
+    { "rule": "eval-usage", "present": true, "file": "calc.js" }
+  ]
+}
