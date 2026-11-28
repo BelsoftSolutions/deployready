@@ -1,0 +1,31 @@
+{
+  "description": "Pinned tags, non-root final stage, env references instead of literals, checksummed download",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "docker-runs-as-root",
+      "present": false,
+      "file": "Dockerfile"
+    },
+    {
+      "rule": "docker-latest-tag",
+      "present": false,
+      "file": "Dockerfile"
+    },
+    {
+      "rule": "docker-secret-in-env",
+      "present": false,
+      "file": "Dockerfile"
+    },
+    {
+      "rule": "docker-curl-pipe-sh",
+      "present": false,
+      "file": "Dockerfile"
+    },
+    {
+      "rule": "docker-add-remote",
+      "present": false,
+      "file": "Dockerfile"
+    }
+  ]
+}

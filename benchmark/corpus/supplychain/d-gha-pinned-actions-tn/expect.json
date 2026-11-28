@@ -1,0 +1,16 @@
+{
+  "description": "Every external action is pinned to a full commit SHA; local and digest-pinned docker actions",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "gha-unpinned-action",
+      "present": false,
+      "file": ".github/workflows/release.yml"
+    },
+    {
+      "rule": "gha-excessive-permissions",
+      "present": false,
+      "file": ".github/workflows/release.yml"
+    }
+  ]
+}

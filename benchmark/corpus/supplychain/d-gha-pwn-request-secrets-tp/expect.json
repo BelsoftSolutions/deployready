@@ -1,0 +1,15 @@
+{
+  "description": "PR code is checked out in a pull_request_target job that also receives a deploy secret",
+  "expected": [
+    {
+      "rule": "gha-pull-request-target-checkout",
+      "present": true,
+      "file": ".github/workflows/preview.yml"
+    },
+    {
+      "rule": "gha-secrets-in-pr-workflow",
+      "present": true,
+      "file": ".github/workflows/preview.yml"
+    }
+  ]
+}

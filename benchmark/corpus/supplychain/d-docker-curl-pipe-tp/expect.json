@@ -1,0 +1,15 @@
+{
+  "description": "Installer piped into bash and a remote ADD in a Dockerfile variant",
+  "expected": [
+    {
+      "rule": "docker-curl-pipe-sh",
+      "present": true,
+      "file": "Dockerfile.prod"
+    },
+    {
+      "rule": "docker-add-remote",
+      "present": true,
+      "file": "Dockerfile.prod"
+    }
+  ]
+}

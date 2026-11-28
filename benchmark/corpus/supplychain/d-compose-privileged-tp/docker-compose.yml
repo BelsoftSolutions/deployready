@@ -1,0 +1,7 @@
+services:
+  agent:
+    image: example/agent:1.4.2
+    privileged: true
+    network_mode: host
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock

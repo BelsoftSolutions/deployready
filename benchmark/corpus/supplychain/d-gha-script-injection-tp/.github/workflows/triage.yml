@@ -1,0 +1,18 @@
+name: Triage
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+permissions:
+  issues: write
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Log title
+        run: echo "New issue ${{ github.event.issue.title }}"
+      - name: Handle comment
+        run: |
+          set -e
+          ./scripts/handle.sh "${{ github.event.comment.body }}"

@@ -1,0 +1,10 @@
+{
+  "description": "pull_request_target workflow checks out the PR head and runs its code (pwn request)",
+  "expected": [
+    {
+      "rule": "gha-pull-request-target-checkout",
+      "present": true,
+      "file": ".github/workflows/pr-build.yml"
+    }
+  ]
+}

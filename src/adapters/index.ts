@@ -9,13 +9,15 @@ import { npmAuditAdapter } from './npmAudit';
 import { osvAdapter } from './osv';
 import { pipAuditAdapter } from './pipAudit';
 import { semgrepAdapter } from './semgrep';
+import { trivyAdapter } from './trivy';
+import { checkovAdapter } from './checkov';
 import { advisoryKeys } from './common';
 import { DEFAULT_TIMEOUT_MS } from './exec';
 import { logger } from '../utils/logger';
 
 export * from './types';
 
-export const ADAPTERS: EngineAdapter[] = [npmAuditAdapter, osvAdapter, pipAuditAdapter, semgrepAdapter];
+export const ADAPTERS: EngineAdapter[] = [npmAuditAdapter, osvAdapter, pipAuditAdapter, semgrepAdapter, trivyAdapter, checkovAdapter];
 
 export interface EngineStepOptions {
   /** --no-deps: skip all dependency engines. */

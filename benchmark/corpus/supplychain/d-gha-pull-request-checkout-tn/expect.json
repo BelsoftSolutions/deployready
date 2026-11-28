@@ -1,0 +1,16 @@
+{
+  "description": "Normal pull_request workflow (no secrets, read-only token) may check out the PR head",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "gha-pull-request-target-checkout",
+      "present": false,
+      "file": ".github/workflows/ci.yml"
+    },
+    {
+      "rule": "gha-secrets-in-pr-workflow",
+      "present": false,
+      "file": ".github/workflows/ci.yml"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "description": "Final stage has no USER and the base image floats on :latest",
+  "expected": [
+    {
+      "rule": "docker-runs-as-root",
+      "present": true,
+      "file": "Dockerfile"
+    },
+    {
+      "rule": "docker-latest-tag",
+      "present": true,
+      "file": "Dockerfile"
+    }
+  ]
+}

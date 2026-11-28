@@ -1,0 +1,10 @@
+{
+  "description": "Literal credentials baked into the image through ENV and ARG",
+  "expected": [
+    {
+      "rule": "docker-secret-in-env",
+      "present": true,
+      "file": "Dockerfile"
+    }
+  ]
+}

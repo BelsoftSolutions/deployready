@@ -1,0 +1,26 @@
+{
+  "description": "Distroless nonroot final stage and a scratch image are not root findings; stage references are not latest",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "docker-runs-as-root",
+      "present": false,
+      "file": "Dockerfile"
+    },
+    {
+      "rule": "docker-runs-as-root",
+      "present": false,
+      "file": "Dockerfile.scratch"
+    },
+    {
+      "rule": "docker-latest-tag",
+      "present": false,
+      "file": "Dockerfile"
+    },
+    {
+      "rule": "docker-latest-tag",
+      "present": false,
+      "file": "Dockerfile.scratch"
+    }
+  ]
+}

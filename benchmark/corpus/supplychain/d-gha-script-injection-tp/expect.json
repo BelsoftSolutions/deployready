@@ -1,0 +1,10 @@
+{
+  "description": "Issue title and comment body are interpolated straight into run scripts",
+  "expected": [
+    {
+      "rule": "gha-script-injection",
+      "present": true,
+      "file": ".github/workflows/triage.yml"
+    }
+  ]
+}
