@@ -4,7 +4,7 @@
  */
 import inquirer from 'inquirer';
 import axios from 'axios';
-import { ConfigManager } from '../config/ConfigManager';
+import { ConfigManager, DEFAULT_PORTS } from '../config/ConfigManager';
 import { logger } from '../utils/logger';
 import { setupCliProvider } from './cliSetup';
 import { isCliModel } from '../ai/cli/providers';
@@ -38,7 +38,7 @@ export class Onboarding {
       cliCommand: null,
       cliModel: null,
       warnBeforeExternalSend: true,
-      defaultPorts: [3000, 5000, 8000, 8080, 4000],
+      defaultPorts: [...DEFAULT_PORTS],
       probeCommonPaths: false,
     };
 
