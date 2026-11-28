@@ -169,6 +169,7 @@ describe('native dedupe', () => {
 describe('windows .cmd shims', () => {
   it('only passes strictly safe constant arguments through cmd.exe', () => {
     const { windowsShimInvocation } = require('../src/adapters/exec');
+    expect(windowsShimInvocation('C:\\npm\\npm.cmd', ['C:\\Users\\RUNNER~1\\rules.yml'])).not.toHaveProperty('error'); // 8.3 short path
     expect(windowsShimInvocation('C:\\npm\\npm.cmd', ['audit', '--json', '--omit=dev'])).toMatchObject({ args: ['/d', '/s', '/c', '""C:\\npm\\npm.cmd" audit --json --omit=dev"'] });
     for (const bad of ['a&b', 'x"y', '%PATH%', 'a b', 'a|b', '^x', 'a>b']) {
       expect(windowsShimInvocation('C:\\npm\\npm.cmd', [bad])).toHaveProperty('error');

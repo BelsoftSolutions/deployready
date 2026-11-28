@@ -102,7 +102,8 @@ export function findOnPath(name: string, platform: NodeJS.Platform = process.pla
 }
 
 /** Arguments allowed through cmd.exe for .cmd/.bat shims: no quotes, spaces or shell metacharacters. */
-const SAFE_CMD_ARG = /^[A-Za-z0-9._\-=:/\\@+,]*$/;
+// `~` is allowed: it is not special to cmd.exe and appears in Windows 8.3 short paths (C:\Users\RUNNER~1\…).
+const SAFE_CMD_ARG = /^[A-Za-z0-9._\-=:/\\@+,~]*$/;
 
 /**
  * Windows cannot execFile a .cmd/.bat shim (e.g. npm.cmd, pnpm.cmd) without cmd.exe. DeployReady only
