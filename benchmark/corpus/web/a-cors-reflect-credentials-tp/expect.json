@@ -1,0 +1,10 @@
+{
+  "description": "API reflects the request Origin and allows credentials",
+  "expected": [
+    {
+      "rule": "cors-reflected-origin",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

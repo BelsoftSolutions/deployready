@@ -1,0 +1,10 @@
+{
+  "description": "Express proxy endpoint fetches a URL taken straight from the query string",
+  "expected": [
+    {
+      "rule": "ssrf",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

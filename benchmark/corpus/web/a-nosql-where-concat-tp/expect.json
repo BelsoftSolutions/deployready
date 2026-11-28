@@ -1,0 +1,10 @@
+{
+  "description": "MongoDB $where built from a request value",
+  "expected": [
+    {
+      "rule": "nosql-injection",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin: fixed origin, only an encoded path segment and query value come from the request",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "ssrf",
+      "present": false
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin: origin echoed only when it is on an allowlist",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "cors-reflected-origin",
+      "present": false
+    }
+  ]
+}

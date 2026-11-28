@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin (Python): url_has_allowed_host_and_scheme and a key-to-path map",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "open-redirect",
+      "present": false
+    }
+  ]
+}

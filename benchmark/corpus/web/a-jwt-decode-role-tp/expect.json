@@ -1,0 +1,10 @@
+{
+  "description": "Admin check reads the role from an unverified token",
+  "expected": [
+    {
+      "rule": "jwt-decode-as-auth",
+      "present": true,
+      "file": "lib/session.ts"
+    }
+  ]
+}
