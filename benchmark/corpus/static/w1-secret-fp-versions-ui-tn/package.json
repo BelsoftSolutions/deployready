@@ -1,0 +1,4 @@
+{
+  "name": "demo",
+  "dependencies": { "jsonwebtoken": "^9.0.2", "cookie-parser": "^1.4.7", "next-auth": "5.0.0-beta.25", "cookies-next": "^5.1.0" }
+}

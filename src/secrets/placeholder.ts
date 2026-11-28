@@ -134,3 +134,95 @@ export function isBenignConfigValue(v: string): boolean {
     /^(?:\.{0,2}\/|~\/)[\w./-]+$/.test(v)
   );
 }
+
+// ---- Detection-only value / key filters (redaction never calls these) ----
+
+const SEMVER_PART_RE = /^(?:[~^]|>=?|<=?|=|v)?\s*(?:\d+(?:\.(?:\d+|x|\*))*(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?|[xX*])$/;
+const DIST_TAG_RE = /^(?:latest|next|beta|alpha|canary|rc|dev|nightly|stable|experimental)$/i;
+const PKG_SPEC_RE = /^(?:workspace|npm|file|link|catalog|portal|patch|jsr):/i;
+const GIT_SPEC_RE = /^(?:git\+(?:https?|ssh|file):\/\/|git:\/\/|github:|gitlab:|bitbucket:)[^\s@:]*(?:@[\w.-]+)?[^\s:]*$/i;
+
+/** A package-manager version / range / dist-tag / protocol spec: never a secret. */
+export function isVersionSpec(v: string): boolean {
+  const t = v.trim();
+  if (!t) return false;
+  if (DIST_TAG_RE.test(t) || PKG_SPEC_RE.test(t)) return true;
+  if (GIT_SPEC_RE.test(t) && !/\/\/[^/\s@]*:[^/\s@]*@/.test(t)) return true;
+  const parts = t.split(/\s*\|\|\s*|\s+-\s+|\s+/).filter(Boolean);
+  return parts.length > 0 && parts.every((p) => SEMVER_PART_RE.test(p));
+}
+
+/** A run of 16+ token-like characters with high entropy (a possible embedded secret). */
+function hasTokenRun(v: string): boolean {
+  for (const m of v.matchAll(/[A-Za-z0-9+/=_-]{16,}/g)) if (entropy(m[0]) > 3.5) return true;
+  return false;
+}
+
+/** UI text / messages: prose with whitespace and no embedded token. */
+export function isProse(v: string): boolean {
+  if (!/\s/.test(v.trim())) return false;
+  const t = v.trim();
+  const words = t.split(/\s+/).length;
+  const looksProse = words >= 3 || /^[A-Z][a-z]/.test(t) || /[.!?:]$/.test(t);
+  return looksProse && !hasTokenRun(t);
+}
+
+/** Lowercase words joined by `_` or `-`, no digits (`password_signin`, `email-signin`). */
+export function isWordIdentifier(v: string): boolean {
+  return /^[a-z]+(?:[_-][a-z]+)+$/.test(v);
+}
+
+/** UPPER_SNAKE environment variable name (`SUPABASE_SERVICE_ROLE_KEY`). */
+export function isEnvVarName(v: string): boolean {
+  return /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(v);
+}
+
+const BENIGN_ENUM_RE =
+  /^(?:same-origin|same-site|cross-origin|include|omit|no-cors|cors|strict|lax|none|required|optional|hidden|text|password|email|current-password|new-password|off|on|bearer|basic|true|false|null|undefined)$/i;
+
+/** Meta-segment keys (`passwordError`, `tokenEnv`, `passwordMinLength`): not secret-bearing. */
+const META_SEGMENT_RE = /^(?:error|message|msg|label|placeholder|hint|text|title|field|input|name|env|envvar|var|type|url|path|policy|length|min|max|regex|pattern|id)$/i;
+
+export function isMetaKey(key: string): boolean {
+  const k = key.replace(/^["'`$@]+|["'`]+$/g, '').replace(/([a-z0-9])([A-Z])/g, '$1_$2');
+  const segs = k.split(/[_.-]/).filter(Boolean);
+  const last = segs[segs.length - 1] ?? '';
+  return segs.length > 1 && META_SEGMENT_RE.test(last);
+}
+
+/** Detection-only: values that are never secrets whatever the key (versions, UI text, enums, env names). */
+export function isNonSecretValue(v: string): boolean {
+  return isVersionSpec(v) || BENIGN_ENUM_RE.test(v) || isProse(v) || isWordIdentifier(v) || isEnvVarName(v);
+}
+
+const DIGITS_WRAP = '01234567890123456789';
+const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
+
+function hasAscendingRun(body: string, alphabet: string, min: number): boolean {
+  let run = 1;
+  for (let i = 1; i < body.length; i++) {
+    const a = alphabet.indexOf(body[i - 1]!);
+    // Prefer the position that continues the run (digits wrap, so '0' and '9' appear twice).
+    let cont = false;
+    for (let j = alphabet.indexOf(body[i]!); j >= 0; j = alphabet.indexOf(body[i]!, j + 1)) {
+      for (let k = alphabet.indexOf(body[i - 1]!); k >= 0; k = alphabet.indexOf(body[i - 1]!, k + 1)) {
+        if (j === k + 1) cont = true;
+      }
+    }
+    run = a >= 0 && cont ? run + 1 : 1;
+    if (run >= min) return true;
+  }
+  return false;
+}
+
+/**
+ * Detection-only: a provider-shaped key whose body is a documentation example
+ * (sequential / repeated characters, or example-ish words). Still redacted everywhere.
+ */
+export function isExampleKeyBody(value: string): boolean {
+  const body = value.replace(/^(?:[A-Za-z]{2,10}[_-])+/, '').toLowerCase();
+  if (body.length < 8) return false;
+  if (/(.)\1{7}/.test(body)) return true;
+  if (/example|sample|dummy|fake|placeholder|your|redacted|xxxx/.test(body)) return true;
+  return hasAscendingRun(body, DIGITS_WRAP, 8) || hasAscendingRun(body, LETTERS, 8);
+}

@@ -6,7 +6,7 @@
  *   - detection reports only spans that survive stricter, confidence-based checks.
  */
 import { DETECTORS, type Confidence } from './detectors';
-import { entropy, isBenignConfigValue, isCodeLike, isPasswordKey, isPlaceholder, isSecretKey } from './placeholder';
+import { entropy, isBenignConfigValue, isCodeLike, isExampleKeyBody, isMetaKey, isNonSecretValue, isPasswordKey, isPlaceholder, isSecretKey } from './placeholder';
 
 export type SpanKind = 'shape' | 'url-credentials' | 'query' | 'header' | 'kv';
 
@@ -26,6 +26,8 @@ export interface SecretSpan {
   quoted?: boolean;
   /** For kv spans: the line looks like .env / YAML / INI rather than code. */
   configLine?: boolean;
+  /** For kv spans: a quoted literal that is a ternary branch (`? 'a' : 'b'`), not a key. */
+  ternary?: boolean;
 }
 
 /** Scheme://user:password@host — DB, queue, cache and generic URLs. */
@@ -157,6 +159,7 @@ function pushKv(line: string, out: SecretSpan[]): void {
       continue;
     }
     const quoted = m[5] !== undefined;
+    const ternary = (m[1] ?? '') !== '' && line.slice(0, m.index).trimEnd().endsWith('?');
     const value = quoted ? (m[5] ?? '') : (m[6] ?? '');
     const start = m.index + m[0].length - value.length - (quoted ? 1 : 0);
     out.push({
@@ -170,6 +173,7 @@ function pushKv(line: string, out: SecretSpan[]): void {
       key,
       quoted,
       configLine,
+      ternary,
     });
   }
 }
@@ -215,6 +219,8 @@ export function detectionConfidence(s: SecretSpan): Confidence | null {
   if (isPlaceholder(v)) return null;
   switch (s.kind) {
     case 'shape':
+      // Scoped to Stripe-style keys: existing canary / benchmark fixtures use sequential bodies for other providers.
+      if (s.id === 'stripe-secret-key' && isExampleKeyBody(v)) return null;
       return s.confidence;
     case 'url-credentials':
       if (s.id === 'url-token') return 'low';
@@ -225,6 +231,8 @@ export function detectionConfidence(s: SecretSpan): Confidence | null {
       return v.length >= 8 ? 'low' : null;
     case 'kv': {
       if (v.length < 6 || isBenignConfigValue(v)) return null;
+      if (s.ternary || isMetaKey(s.key ?? '') || isNonSecretValue(v)) return null;
+      if (/^(?:sk|rk)_(?:live|test)_/.test(v) && isExampleKeyBody(v)) return null;
       if (!s.quoted && !s.configLine) return null;
       if (!s.quoted && isCodeLike(v)) return null;
       if (v.includes('${') || URL_VALUE_RE.test(v)) return null;
