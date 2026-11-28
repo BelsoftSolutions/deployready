@@ -1,5 +1,5 @@
 /**
- * MCP least privilege (ROADMAP-AUDIT B-06 / T-08): path confinement, read-only default profile,
+ * MCP least privilege: path confinement, read-only default profile,
  * start-up opt-in flags, untrusted-content framing, schemaVersion. Includes a real stdio round trip.
  */
 import * as fs from 'fs';
