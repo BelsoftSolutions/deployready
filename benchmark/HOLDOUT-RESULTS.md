@@ -70,7 +70,7 @@ Note: the Semgrep run was interrupted by a usage-limit pause after 40 cases; the
 | xss | 1 | 1/1/0 | 1/0/0 | 1/2/0 |
 
 
-Case-level view: DeployReady caught 18 of 29 labels and kept 17 of 18 negative cases clean; the LLM caught 27 of 29 but was clean on only 8 of 18 negatives
+Case-level view: DeployReady caught 18 of 29 labels and kept 17 of 18 negative cases clean; the LLM caught 28 of 29 but was clean on only 7 of 18 negatives (after the h21 re-run, see the label-fix log)
 (30 extra alerts on vulnerable cases, 57 out-of-taxonomy alerts); Semgrep caught 11 and was clean on 11 of 18.
 
 ## Main findings
@@ -99,7 +99,7 @@ None. No case or label was changed after results were seen, and the class mappin
 
 ## Development corpus (contrast, not merged)
 
-`npx tsx benchmark/bench.ts --suite dev --run` (DeployReady only; labels are its own rule ids): 108 cases, 65 positive labels, TP 65 / FP 0 / FN 0, 1 extra alert.
+`npx tsx benchmark/bench.ts --suite dev --run` (DeployReady only; labels are its own rule ids): 108 cases, 65 positive labels, TP 65 / FP 0 / FN 0, 1 extra alert. (This counts only the static corpus cases `bench.ts` loads; `npm run benchmark` / `benchmark/run.ts` also runs the active, dynamic, parser and Supabase/Firebase suites, which is why the changelog reports 202 cases. Both are development-corpus numbers, measured on code the rules were developed against.)
 Per-rule table: `benchmark/results/dev/summary.md`. This corpus was used while building the rules, so it is expected to be near-perfect.
 
 
