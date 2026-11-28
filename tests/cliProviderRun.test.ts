@@ -25,6 +25,9 @@ import type { AppConfig, ScanReport } from '../src/types';
 import { claudeOk, codexOk, makeFakeCli, pidAlive, realTmp, testEnv } from './helpers/fakeCli';
 import type { FakeCli, FakeReply } from './helpers/fakeCli';
 
+/** True when `target` is not inside `base` (a different drive on Windows gives an absolute relative path). */
+const isOutside = (base: string, target: string): boolean => { const r = path.relative(base, target); return r.startsWith('..') || path.isAbsolute(r); };
+
 jest.setTimeout(60_000);
 
 const SENTINELS: Record<string, string> = {
@@ -143,9 +146,9 @@ describe.each(CASES)('$provider: what is sent and where it runs', ({ provider, c
     expect(a.cwd).not.toBe(b.cwd);
     for (const rec of [a, b]) {
       expect(path.basename(rec.cwd)).toMatch(/^deployready-ai-/);
-      expect(path.relative(work, rec.cwd).startsWith('..')).toBe(false); // under the injected tmp root
-      expect(path.relative(proj, rec.cwd).startsWith('..')).toBe(true);
-      expect(path.relative(process.cwd(), rec.cwd).startsWith('..')).toBe(true);
+      expect(isOutside(work, rec.cwd)).toBe(false); // under the injected tmp root
+      expect(isOutside(proj, rec.cwd)).toBe(true);
+      expect(isOutside(process.cwd(), rec.cwd)).toBe(true);
       expect(fs.existsSync(rec.cwd)).toBe(false);
       const tmpVar = process.platform === 'win32' ? rec.env.TEMP : rec.env.TMPDIR;
       expect(fs.realpathSync.native(path.dirname(tmpVar)) + path.sep + path.basename(tmpVar)).toBe(rec.cwd);

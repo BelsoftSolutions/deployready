@@ -101,7 +101,8 @@ describe('redaction and files', () => {
   it('saves with mode 0600 and rejects traversal names', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dr-auth-'));
     const file = saveSession(root, 'admin', st({ cookies: [ck('a', '1')] }));
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    // POSIX permission bits don't exist on Windows (NTFS ACLs apply); the 0600 mode is a POSIX guarantee.
+    if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     expect(file).toBe(sessionPath(root, 'admin'));
     expect(() => sessionPath(root, '../x')).toThrow();
   });
