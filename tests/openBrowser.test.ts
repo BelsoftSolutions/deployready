@@ -12,7 +12,9 @@ describe('openInBrowser', () => {
 
   it('passes a hostile path as one argv entry and never uses a shell', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dr-open-'));
-    const file = path.join(dir, 'report $(touch pwned) `id` & x".html');
+    // `"` is not a legal filename character on Windows; everything else here is shell syntax on some OS.
+    const name = process.platform === 'win32' ? 'report $(touch pwned) `id` & x %PATH% ^.html' : 'report $(touch pwned) `id` & x".html';
+    const file = path.join(dir, name);
     fs.writeFileSync(file, '<html></html>');
     openInBrowser(file);
     expect(spawnMock).toHaveBeenCalledTimes(1);

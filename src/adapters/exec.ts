@@ -12,7 +12,7 @@ export const DEFAULT_TIMEOUT_MS = 120_000;
 
 /** Variables an engine may need to reach a registry through a proxy. Nothing else is inherited. */
 const PASSTHROUGH = [
-  'PATH', 'HOME', 'USERPROFILE', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'SYSTEMROOT',
+  'PATH', 'PATHEXT', 'COMSPEC', 'ComSpec', 'HOME', 'USERPROFILE', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'SYSTEMROOT',
   'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
   'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE',
 ];
@@ -52,10 +52,23 @@ export function runBinary(bin: string, args: string[], opts: ExecOptions): Promi
       resolve({ stdout: '', stderr: '', code: null, timedOut: false, truncated: false, spawnError: 'cwd does not exist' });
       return;
     }
+    let file = bin;
+    let argv = args;
+    let verbatim = false;
+    if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(bin)) {
+      const inv = windowsShimInvocation(bin, args);
+      if ('error' in inv) {
+        resolve({ stdout: '', stderr: '', code: null, timedOut: false, truncated: false, spawnError: inv.error });
+        return;
+      }
+      file = inv.file;
+      argv = inv.args;
+      verbatim = true;
+    }
     execFile(
-      bin,
-      args,
-      { cwd, timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, env: minimalEnv(opts.env), shell: false, windowsHide: true, encoding: 'utf8' },
+      file,
+      argv,
+      { cwd, timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES, env: minimalEnv(opts.env), shell: false, windowsHide: true, windowsVerbatimArguments: verbatim, encoding: 'utf8' },
       (err, stdout, stderr) => {
         const e = err as (NodeJS.ErrnoException & { killed?: boolean; signal?: string; code?: unknown }) | null;
         if (!e) return resolve({ stdout, stderr, code: 0, timedOut: false, truncated: false });
@@ -68,19 +81,39 @@ export function runBinary(bin: string, args: string[], opts: ExecOptions): Promi
   });
 }
 
-/** Find an executable on PATH without invoking a shell. */
-export function findOnPath(name: string): string | undefined {
+/** Find an executable on PATH without invoking a shell. On Windows, PATHEXT extensions (.exe, .cmd, …) are tried. */
+export function findOnPath(name: string, platform: NodeJS.Platform = process.platform): string | undefined {
+  const exts = platform === 'win32'
+    ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((e) => e.toLowerCase())]
+    : [''];
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
     if (!dir) continue;
-    const p = path.join(dir, name);
-    try {
-      fs.accessSync(p, fs.constants.X_OK);
-      if (fs.statSync(p).isFile()) return p;
-    } catch {
-      /* next */
+    for (const ext of exts) {
+      const p = path.join(dir, name + ext);
+      try {
+        fs.accessSync(p, platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
+        if (fs.statSync(p).isFile()) return p;
+      } catch {
+        /* next */
+      }
     }
   }
   return undefined;
+}
+
+/** Arguments allowed through cmd.exe for .cmd/.bat shims: no quotes, spaces or shell metacharacters. */
+// `~` is allowed: it is not special to cmd.exe and appears in Windows 8.3 short paths (C:\Users\RUNNER~1\…).
+const SAFE_CMD_ARG = /^[A-Za-z0-9._\-=:/\\@+,~]*$/;
+
+/**
+ * Windows cannot execFile a .cmd/.bat shim (e.g. npm.cmd, pnpm.cmd) without cmd.exe. DeployReady only
+ * passes its own constant arguments to such shims, so they are validated strictly and anything that could
+ * be interpreted by cmd.exe is refused rather than escaped.
+ */
+export function windowsShimInvocation(bin: string, args: string[]): { file: string; args: string[] } | { error: string } {
+  const bad = args.find((a) => !SAFE_CMD_ARG.test(a));
+  if (bad !== undefined || /["%^&|<>]/.test(bin)) return { error: 'refusing to pass this argument through cmd.exe to a .cmd/.bat shim' };
+  return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `""${bin}" ${args.join(' ')}"`] };
 }
 
 /** Parse untrusted JSON; undefined when it is not valid JSON. */

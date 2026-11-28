@@ -14,8 +14,22 @@ let tmp: string, bin: string, proj: string, oldPath: string | undefined;
 
 /** Install a fake executable that prints `stdout` and exits with `code` (records its argv + cwd). */
 function fake(name: string, stdout: string, code = 0): void {
-  const body = `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "9.9.9"; exit 0; fi\necho "$@" > "${bin}/${name}.args"\npwd > "${bin}/${name}.cwd"\ncat <<'EOF_JSON'\n${stdout}\nEOF_JSON\nexit ${code}\n`;
-  fs.writeFileSync(path.join(bin, name), body, { mode: 0o755 });
+  // A Node script behind a native-looking launcher: a sh script on POSIX, a .cmd shim on Windows
+  // (the same shape npm/pnpm install), so Windows CI exercises the real .cmd code path.
+  const js = path.join(bin, `${name}.fake.js`);
+  fs.writeFileSync(js, `const fs = require('fs');
+const a = process.argv.slice(2);
+if (a[0] === '--version') { console.log('9.9.9'); process.exit(0); }
+fs.writeFileSync(${JSON.stringify(path.join(bin, `${name}.args`))}, a.join(' ') + '\\n');
+fs.writeFileSync(${JSON.stringify(path.join(bin, `${name}.cwd`))}, process.cwd() + '\\n');
+process.stdout.write(${JSON.stringify(stdout)} + '\\n');
+process.exit(${code});
+`);
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(bin, `${name}.cmd`), `@"${process.execPath}" "${js}" %*\r\n`);
+  } else {
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`, { mode: 0o755 });
+  }
 }
 
 beforeEach(() => {
@@ -23,7 +37,7 @@ beforeEach(() => {
   bin = path.join(tmp, 'bin'); proj = path.join(tmp, 'proj');
   fs.mkdirSync(bin); fs.mkdirSync(proj);
   oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:/usr/bin:/bin`;
+  process.env.PATH = process.platform === 'win32' ? `${bin}${path.delimiter}${oldPath}` : `${bin}:/usr/bin:/bin`;
 });
 afterEach(() => { process.env.PATH = oldPath; fs.rmSync(tmp, { recursive: true, force: true }); });
 
@@ -152,15 +166,34 @@ describe('native dedupe', () => {
   });
 });
 
+describe('windows .cmd shims', () => {
+  it('only passes strictly safe constant arguments through cmd.exe', () => {
+    const { windowsShimInvocation } = require('../src/adapters/exec');
+    expect(windowsShimInvocation('C:\\npm\\npm.cmd', ['C:\\Users\\RUNNER~1\\rules.yml'])).not.toHaveProperty('error'); // 8.3 short path
+    expect(windowsShimInvocation('C:\\npm\\npm.cmd', ['audit', '--json', '--omit=dev'])).toMatchObject({ args: ['/d', '/s', '/c', '""C:\\npm\\npm.cmd" audit --json --omit=dev"'] });
+    for (const bad of ['a&b', 'x"y', '%PATH%', 'a b', 'a|b', '^x', 'a>b']) {
+      expect(windowsShimInvocation('C:\\npm\\npm.cmd', [bad])).toHaveProperty('error');
+    }
+  });
+  it('finds .cmd/.exe shims on Windows via PATHEXT', () => {
+    const { findOnPath } = require('../src/adapters/exec');
+    fs.writeFileSync(path.join(bin, 'tool.cmd'), '@echo off');
+    const old = process.env.PATHEXT; process.env.PATHEXT = '.EXE;.CMD';
+    try { expect(findOnPath('tool', 'win32')).toBe(path.join(bin, 'tool.cmd')); } finally { process.env.PATHEXT = old; }
+  });
+});
+
 describe('safe exec', () => {
   it('never uses a shell and enforces timeouts and a minimal env', async () => {
     process.env.SECRET_TOKEN = 'leak';
-    fs.writeFileSync(path.join(bin, 'envdump'), '#!/bin/sh\nenv\n', { mode: 0o755 });
-    const r = await runBinary(path.join(bin, 'envdump'), ['a; touch /tmp/pwned'], { cwd: proj });
-    expect(r.stdout).not.toContain('SECRET_TOKEN');
+    const dump = path.join(bin, 'envdump.js');
+    fs.writeFileSync(dump, 'console.log(JSON.stringify({ env: process.env, argv: process.argv.slice(2) }))');
+    const r = await runBinary(process.execPath, [dump, 'a; touch /tmp/pwned'], { cwd: proj });
+    const out = JSON.parse(r.stdout) as { env: Record<string, string>; argv: string[] };
+    expect(out.env.SECRET_TOKEN).toBeUndefined();
+    expect(out.argv).toEqual(['a; touch /tmp/pwned']); // one literal argument, never shell-split
     delete process.env.SECRET_TOKEN;
-    fs.writeFileSync(path.join(bin, 'slow'), '#!/bin/sh\nsleep 5\n', { mode: 0o755 });
-    const t = await runBinary(path.join(bin, 'slow'), [], { cwd: proj, timeoutMs: 200 });
+    const t = await runBinary(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], { cwd: proj, timeoutMs: 200 });
     expect(t.timedOut).toBe(true);
     expect((await runBinary('/nonexistent-bin', [], { cwd: proj })).spawnError).toBeDefined();
   });
