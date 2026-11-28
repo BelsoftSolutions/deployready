@@ -1,0 +1,21 @@
+{
+  "description": "generateText output is rendered with dangerouslySetInnerHTML and run as SQL",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "llm-output-to-sink",
+      "present": true,
+      "file": "components/Answer.tsx"
+    },
+    {
+      "rule": "llm-output-to-sink",
+      "present": true,
+      "file": "lib/nlsql.ts"
+    },
+    {
+      "rule": "xss-sink",
+      "present": true,
+      "file": "components/Answer.tsx"
+    }
+  ]
+}

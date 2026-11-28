@@ -1,0 +1,11 @@
+{
+  "description": "MCP server tool executes SQL and fetches URLs taken from its arguments",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "agent-tool-dangerous-capability",
+      "present": true,
+      "file": "src/server.ts"
+    }
+  ]
+}

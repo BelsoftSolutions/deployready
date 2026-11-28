@@ -1,0 +1,16 @@
+{
+  "description": "Next.js route handler calls the model with no auth, no rate limit and no max token cap",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "llm-route-no-auth-or-limit",
+      "present": true,
+      "file": "app/api/chat/route.ts"
+    },
+    {
+      "rule": "llm-no-max-tokens",
+      "present": true,
+      "file": "app/api/chat/route.ts"
+    }
+  ]
+}

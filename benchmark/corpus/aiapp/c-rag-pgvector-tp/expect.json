@@ -1,0 +1,11 @@
+{
+  "description": "pgvector similarity SQL in a route that knows the user id, with no user_id predicate",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rag-no-tenant-filter",
+      "present": true,
+      "file": "app/api/search/route.ts"
+    }
+  ]
+}

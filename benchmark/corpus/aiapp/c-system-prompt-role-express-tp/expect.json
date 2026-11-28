@@ -1,0 +1,11 @@
+{
+  "description": "Express handler builds a role:system message from req.body",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "prompt-injection-system-prompt",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

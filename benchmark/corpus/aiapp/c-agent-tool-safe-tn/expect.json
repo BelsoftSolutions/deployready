@@ -1,0 +1,14 @@
+{
+  "description": "Hard negative: fixed-endpoint read-only tools, an allowlisted command tool, and a write tool that needs approval",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "agent-tool-dangerous-capability",
+      "present": false
+    },
+    {
+      "rule": "llm-output-to-sink",
+      "present": false
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "OpenAI function-calling tool whose handler map entry deletes files and runs SQL from the model's arguments",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "agent-tool-dangerous-capability",
+      "present": true,
+      "file": "lib/functions.ts"
+    }
+  ]
+}

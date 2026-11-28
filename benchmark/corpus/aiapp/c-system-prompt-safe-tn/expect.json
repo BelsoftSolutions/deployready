@@ -1,0 +1,22 @@
+{
+  "description": "Hard negative: static system prompt, persona picked from an allowlist, user text only in the user message",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "prompt-injection-system-prompt",
+      "present": false
+    },
+    {
+      "rule": "llm-output-to-sink",
+      "present": false
+    },
+    {
+      "rule": "llm-route-no-auth-or-limit",
+      "present": false
+    },
+    {
+      "rule": "llm-no-max-tokens",
+      "present": false
+    }
+  ]
+}
