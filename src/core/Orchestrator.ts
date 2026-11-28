@@ -264,6 +264,10 @@ export class Orchestrator {
       cov.set('secrets', 'inconclusive', `Secret detection skipped ${issues.unreadable.length} unreadable file(s) (${list}).`);
     }
     if (issues.routeAuthError) parts.push(`route discovery failed, so route-auth/IDOR checks did not run (${issues.routeAuthError})`);
+    if (issues.checkErrors?.length) {
+      const ids = [...new Set(issues.checkErrors.map((e) => e.split(':')[0]))];
+      parts.push(`${issues.checkErrors.length} check run(s) errored (${ids.slice(0, 5).join(', ')}), so those rules did not run there`);
+    }
     if (parts.length) cov.set('static', 'inconclusive', `Static scan partial: ${parts.join('; ')}.`);
   }
 
