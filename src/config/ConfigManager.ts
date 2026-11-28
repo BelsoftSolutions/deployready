@@ -30,7 +30,7 @@ const DEFAULTS: AppConfig = {
   cliModel: null,
   codexEnabled: true,
   warnBeforeExternalSend: true,
-  defaultPorts: [3000, 5000, 8000, 8080, 4000],
+  defaultPorts: [3000, 5000, 8000, 8080, 4000, 5173, 3001, 4200, 4321, 8787, 8888, 5001],
   probeCommonPaths: false,
 };
 

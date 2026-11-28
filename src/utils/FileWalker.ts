@@ -93,11 +93,51 @@ export interface WalkResult {
   skippedSpecs: { relPath: string; reason: string }[];
   /** Files and directories skipped because a .gitignore rule matched them. */
   ignoredCount: number;
+  /** Files and directories skipped because an `exclude` glob matched them (never read, never stat'ed). */
+  excludedCount: number;
   /** Config / key files (JSON, YAML, TOML, PEM, …) that get secret detection only. */
   secretFiles: WalkedFile[];
 }
 
+/** Exclusion rules per walk (kept off the public result shape). */
+const EXCLUDES = new WeakMap<WalkResult, IgnoreScope[]>();
+
 export class FileWalker {
+  /** Extra exclude globs for the next walks (the CLI's repeatable `--exclude`); `.deployready.json` `exclude` is read per root. */
+  private static extraExcludes: string[] = [];
+  /** Paths excluded by the most recent walk (the static scan reads it for the coverage reason). */
+  static lastExcludedCount = 0;
+
+  /** Set the extra exclude globs (replaces the previous list; pass [] to clear). */
+  static setExtraExcludes(globs: string[] | undefined): void {
+    FileWalker.extraExcludes = (globs ?? []).filter((g) => typeof g === 'string' && g.trim() !== '').map((g) => g.trim());
+  }
+
+  /** `exclude` from `.deployready.json` at the project root: an array of gitignore-style globs. */
+  private static async readConfigExcludes(realRoot: string): Promise<string[]> {
+    try {
+      const file = path.join(realRoot, '.deployready.json');
+      const st = await fs.stat(file);
+      if (!st.isFile() || st.size > MAX_FILE_BYTES) return [];
+      const json = JSON.parse(await fs.readFile(file, 'utf8')) as { exclude?: unknown };
+      return Array.isArray(json?.exclude) ? json.exclude.filter((g): g is string => typeof g === 'string' && g.trim() !== '').map((g) => g.trim()) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Matcher for the same `exclude` globs the walker applies to `root` (config file + --exclude), for scanners that
+   * walk the tree themselves: `(relPath, isDir) => true` means the path must not be opened.
+   */
+  static async excludeMatcher(root: string): Promise<(relPath: string, isDir: boolean) => boolean> {
+    const globs = [...(await FileWalker.readConfigExcludes(root)), ...FileWalker.extraExcludes];
+    const rules = globs.length ? parseGitignore(globs.join('\n')) : [];
+    if (!rules.length) return () => false;
+    const scopes: IgnoreScope[] = [{ base: '', rules }];
+    return (relPath, isDir) => isIgnored(scopes, relPath, isDir);
+  }
+
   /**
    * Walk `root` and return source + relevant config files.
    * @throws if the path does not exist or is not a directory.
@@ -109,8 +149,12 @@ export class FileWalker {
   /** Like `walk`, also reporting how many paths were skipped because of .gitignore rules. */
   static async walkWithStats(root: string): Promise<WalkResult> {
     const realRoot = await FileWalker.resolveRoot(root);
-    const result: WalkResult = { files: [], specFiles: [], skippedSpecs: [], ignoredCount: 0, secretFiles: [] };
+    const result: WalkResult = { files: [], specFiles: [], skippedSpecs: [], ignoredCount: 0, excludedCount: 0, secretFiles: [] };
+    const globs = [...(await FileWalker.readConfigExcludes(realRoot)), ...FileWalker.extraExcludes];
+    const rules = globs.length ? parseGitignore(globs.join('\n')) : [];
+    if (rules.length) EXCLUDES.set(result, [{ base: '', rules }]);
     await FileWalker.walkDir(realRoot, '', realRoot, result, []);
+    FileWalker.lastExcludedCount = result.excludedCount;
     return result;
   }
 
@@ -161,6 +205,13 @@ export class FileWalker {
       if (out.length >= MAX_FILES) return;
       const abs = path.join(dir, entry.name);
       const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
+
+      // Explicit user excludes come first: an excluded path is counted and never opened, stat'ed or read.
+      const excludes = EXCLUDES.get(result);
+      if (excludes && (entry.isDirectory() || entry.isFile()) && isIgnored(excludes, relPath, entry.isDirectory())) {
+        result.excludedCount++;
+        continue;
+      }
 
       if (entry.isDirectory()) {
         if (SKIP_DIRS.has(entry.name)) continue;

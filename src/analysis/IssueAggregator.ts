@@ -32,7 +32,8 @@ export class IssueAggregator {
 
   /**
    * Dedup by id, then by semantic key (rule + location). Precedence keeps the
-   * richer source: dynamic (confirmed live) > static > ai (inferred).
+   * richer source: dynamic (confirmed live) > static > ai (inferred). Findings with no line and no endpoint
+   * (several advisories in one lockfile, several routes in one file) are kept apart by `dedupeKey`, else by title and description.
    */
   private static dedupe(findings: Finding[]): Finding[] {
     const rank = { dynamic: 0, static: 1, engine: 1.5, ai: 2 } as const;
@@ -40,7 +41,7 @@ export class IssueAggregator {
     const best = new Map<string, Finding>();
 
     for (const f of findings) {
-      const key = `${f.rule}|${f.file ?? ''}|${f.line ?? ''}|${f.endpoint ?? ''}`;
+      const key = `${f.rule}|${f.file ?? ''}|${f.line ?? ''}|${f.endpoint ?? ''}|${f.dedupeKey ?? (f.line === undefined && !f.endpoint && f.source !== 'ai' ? `${f.title}|${f.description}` : '')}`;
       const existing = best.get(key);
       if (!existing || rankOf(f) < rankOf(existing)) {
         best.set(key, f);

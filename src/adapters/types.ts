@@ -34,6 +34,8 @@ export interface EngineResult {
   findings: Finding[];
   coverage: EngineCoverage;
   durationMs: number;
+  /** Honest one-line count for coverage, e.g. "84 advisories in 40 packages". */
+  summary?: string;
 }
 
 export interface EngineAdapter {
@@ -60,4 +62,6 @@ export interface EngineRunSummary {
   findings: number;
   coverage: EngineCoverage;
   durationMs: number;
+  /** Honest count text for coverage, e.g. "84 advisories in 40 packages". */
+  summary?: string;
 }

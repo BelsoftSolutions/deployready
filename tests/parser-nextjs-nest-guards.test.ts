@@ -128,7 +128,7 @@ describe('Next.js file routes', () => {
     ).toEqual(['GET /api/b']);
   });
 
-  it('applies a literal basePath and skips everything (with a note) for a computed one', async () => {
+  it('applies a literal basePath and assumes none (with a note) for a computed one', async () => {
     expect(
       await routesOf({
         'package.json': NEXT_PKG,
@@ -142,7 +142,7 @@ describe('Next.js file routes', () => {
       'next.config.js': 'module.exports = { basePath: process.env.BASE_PATH };\n',
       'app/api/a/route.ts': 'export function GET() {}\n',
     });
-    expect(graph.routes).toEqual([]);
+    expect(graph.routes.map((r) => r.path)).toEqual(['/api/a']);
     expect(graph.discoveryNotes?.join('\n')).toMatch(/basePath/);
   });
 
