@@ -1,0 +1,14 @@
+{
+  "description": "Next.js webhook verifies against a re-serialised JSON body",
+  "expected": [
+    {
+      "rule": "stripe-webhook-parsed-body",
+      "present": true,
+      "file": "app/api/webhook/route.ts"
+    },
+    {
+      "rule": "stripe-webhook-unverified",
+      "present": false
+    }
+  ]
+}

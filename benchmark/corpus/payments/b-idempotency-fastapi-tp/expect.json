@@ -1,0 +1,10 @@
+{
+  "description": "FastAPI refund and charge without idempotency_key",
+  "expected": [
+    {
+      "rule": "stripe-missing-idempotency",
+      "present": true,
+      "file": "main.py"
+    }
+  ]
+}

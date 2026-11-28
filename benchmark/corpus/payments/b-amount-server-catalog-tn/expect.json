@@ -1,0 +1,10 @@
+{
+  "description": "Amount computed server-side from a catalog / database keyed by product id",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "payment-amount-from-client",
+      "present": false
+    }
+  ]
+}

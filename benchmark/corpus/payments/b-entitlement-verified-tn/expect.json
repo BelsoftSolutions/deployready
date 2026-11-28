@@ -1,0 +1,10 @@
+{
+  "description": "Success page retrieves the session from Stripe and checks payment_status; webhook grants access",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "payment-entitlement-on-redirect",
+      "present": false
+    }
+  ]
+}

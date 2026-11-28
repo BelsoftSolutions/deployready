@@ -1,0 +1,10 @@
+{
+  "description": "Idempotency keys passed on every write",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "stripe-missing-idempotency",
+      "present": false
+    }
+  ]
+}

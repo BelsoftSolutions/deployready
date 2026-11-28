@@ -1,0 +1,10 @@
+{
+  "description": "Checkout line items mapped from a client-supplied cart with client prices",
+  "expected": [
+    {
+      "rule": "payment-amount-from-client",
+      "present": true,
+      "file": "app/api/checkout/route.ts"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "FastAPI Stripe webhook uses request.json() as the event",
+  "expected": [
+    {
+      "rule": "stripe-webhook-unverified",
+      "present": true,
+      "file": "main.py"
+    }
+  ]
+}

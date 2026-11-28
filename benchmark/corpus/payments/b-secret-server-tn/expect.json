@@ -1,0 +1,10 @@
+{
+  "description": "Server-only Stripe SDK; browser code uses loadStripe and type-only imports",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "stripe-secret-in-client",
+      "present": false
+    }
+  ]
+}

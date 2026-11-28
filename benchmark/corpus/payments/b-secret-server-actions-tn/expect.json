@@ -1,0 +1,10 @@
+{
+  "description": "Server action and API route construct the SDK; client component only calls fetch",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "stripe-secret-in-client",
+      "present": false
+    }
+  ]
+}

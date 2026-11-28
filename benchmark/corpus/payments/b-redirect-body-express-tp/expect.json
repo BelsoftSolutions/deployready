@@ -1,0 +1,10 @@
+{
+  "description": "Express portal session return_url taken from the request body",
+  "expected": [
+    {
+      "rule": "stripe-redirect-url-from-request",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "Flask checkout success_url built from request.host_url",
+  "expected": [
+    {
+      "rule": "stripe-redirect-url-from-request",
+      "present": true,
+      "file": "app.py"
+    }
+  ]
+}

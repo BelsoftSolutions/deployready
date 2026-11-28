@@ -1,0 +1,10 @@
+{
+  "description": "Flask webhook passes json.loads output to construct_event",
+  "expected": [
+    {
+      "rule": "stripe-webhook-parsed-body",
+      "present": true,
+      "file": "app.py"
+    }
+  ]
+}

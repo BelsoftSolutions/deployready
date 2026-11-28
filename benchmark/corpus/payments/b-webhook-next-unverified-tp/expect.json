@@ -1,0 +1,10 @@
+{
+  "description": "Next.js App Router Stripe webhook trusts the parsed JSON body (no constructEvent)",
+  "expected": [
+    {
+      "rule": "stripe-webhook-unverified",
+      "present": true,
+      "file": "app/api/webhooks/stripe/route.ts"
+    }
+  ]
+}

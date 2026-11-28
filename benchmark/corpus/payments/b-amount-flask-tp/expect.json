@@ -1,0 +1,10 @@
+{
+  "description": "Flask view reads the amount from request.json",
+  "expected": [
+    {
+      "rule": "payment-amount-from-client",
+      "present": true,
+      "file": "app.py"
+    }
+  ]
+}
