@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin: cors() with a fixed origin list and a checking callback",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "cors-reflected-origin",
+      "present": false
+    }
+  ]
+}

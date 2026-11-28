@@ -1,0 +1,10 @@
+{
+  "description": "Login filter built straight from req.body (operator injection with { \"$ne\": null })",
+  "expected": [
+    {
+      "rule": "nosql-injection",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

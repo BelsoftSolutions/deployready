@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin: express-mongo-sanitize strips operators from every request",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "nosql-injection",
+      "present": false
+    }
+  ]
+}

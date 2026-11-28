@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin: list is filtered by the caller; an admin-only route lists everything",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "unscoped-list-query",
+      "present": false
+    }
+  ]
+}

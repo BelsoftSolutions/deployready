@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin: user URL is only fetched after its hostname is checked against an allowlist",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "ssrf",
+      "present": false
+    }
+  ]
+}

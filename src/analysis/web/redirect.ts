@@ -1,0 +1,144 @@
+/**
+ * open-redirect (CWE-601): a user-controlled value decides where the app redirects.
+ * Safe: value must start with a single `/` (and not `//` or `/\`), allowlist comparison, or an `is_safe_url` style helper.
+ * A check that exists but can be bypassed (a bare `startsWith('/')`, `startsWith('http://trusted')`) is a warning.
+ */
+import type { Finding, Severity } from '../../types';
+import { webFinding, pyCode } from './common';
+import { calleeName, chainOf, collectImports, guardStrength, isJsPath, lineOf, parseCached, rootIdentifier, scopeChain, snippet, unwrap, urlTaint, walk, type N } from './taint';
+import { findPyFunctions, pyGuard, pyTaintedNames, pyUrlTaint } from './pyTaint';
+import { pyCallArgs } from './ssrf';
+
+const RES_NAMES = /^(?:res|response|reply|resp|_res|ctx|c|context|r)$/;
+
+const DESCRIPTION =
+  'The app redirects to an address taken from the request. An attacker can send a victim a link on your domain that bounces them to a phishing page or a malicious site, which makes the link look trustworthy.';
+const RECOMMENDATION =
+  'Only redirect to relative paths: require the value to start with a single "/" and not "//" or "/\\", or compare the parsed hostname against an allowlist. Better, map a short key (e.g. ?next=dashboard) to a fixed internal URL.';
+
+interface RedirectTarget {
+  expr: N;
+}
+
+function stripUrlCtor(expr: N): N {
+  const x = unwrap(expr);
+  if (x.type === 'NewExpression' && unwrap(x.callee).name === 'URL' && x.arguments.length > 0) return stripUrlCtor(x.arguments[0]);
+  return x;
+}
+
+function redirectTarget(call: N, imports: ReturnType<typeof collectImports>, scopeNames: (name: string) => boolean): RedirectTarget | null {
+  const callee = unwrap(call.callee);
+  const args: N[] = call.arguments;
+  if (args.length === 0) return null;
+  const firstNonNumber = (): N | null => args.find((a) => unwrap(a).type !== 'NumericLiteral') ?? null;
+  if (callee.type === 'Identifier') {
+    if (!/^(?:redirect|permanentRedirect)$/.test(callee.name)) return null;
+    const info = imports.get(callee.name);
+    if (info ? info.module.startsWith('.') : scopeNames(callee.name)) return null;
+    const a = firstNonNumber();
+    return a ? { expr: a } : null;
+  }
+  if (callee.type !== 'MemberExpression' && callee.type !== 'OptionalMemberExpression') return null;
+  const method = calleeName(call);
+  if (!method) return null;
+  const objChain = chainOf(callee.object);
+  const root = objChain?.[0] ?? rootIdentifier(callee.object) ?? '';
+  const last = objChain?.[objChain.length - 1] ?? '';
+  const isResponseObj = RES_NAMES.test(root) || /^(?:NextResponse|Response)$/.test(last) || (root === 'ctx' && last === 'response');
+  if (method === 'redirect' || method === 'location') {
+    if (!isResponseObj) return null;
+    const a = firstNonNumber();
+    return a ? { expr: a } : null;
+  }
+  if ((method === 'setHeader' || method === 'header' || method === 'set' || method === 'append') && isResponseObj) {
+    const name = unwrap(args[0]);
+    if (name.type === 'StringLiteral' && name.value.toLowerCase() === 'location' && args[1]) return { expr: args[1] };
+    return null;
+  }
+  if (method === 'writeHead' && isResponseObj) {
+    for (const a of args) {
+      const o = unwrap(a);
+      if (o.type !== 'ObjectExpression') continue;
+      for (const p of o.properties) {
+        if (p.type !== 'ObjectProperty') continue;
+        const k = p.key.type === 'Identifier' ? p.key.name : p.key.value;
+        if (typeof k === 'string' && k.toLowerCase() === 'location') return { expr: p.value };
+      }
+    }
+  }
+  return null;
+}
+
+export function redirectJs(relPath: string, source: string): Finding[] {
+  if (!isJsPath(relPath)) return [];
+  if (!/redirect|[Ll]ocation|writeHead/.test(source)) return [];
+  const ast = parseCached(relPath, source);
+  if (!ast) return [];
+  const imports = collectImports(ast);
+  const declared = new Set<string>();
+  walk(ast.program, (n) => {
+    if (n.type === 'FunctionDeclaration' && n.id) declared.add(n.id.name);
+    else if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier') declared.add(n.id.name);
+  });
+  const out: Finding[] = [];
+  const seen = new Set<number>();
+  walk(ast.program, (n, ancestors) => {
+    if (n.type !== 'CallExpression' && n.type !== 'OptionalCallExpression') return;
+    const target = redirectTarget(n, imports, (name) => declared.has(name));
+    if (!target) return;
+    const chain = scopeChain(ancestors, ast);
+    const value = stripUrlCtor(target.expr);
+    if (urlTaint(value, chain) !== 'origin') return;
+    const guard = guardStrength(n, [value], ancestors, ast, { mode: 'redirect' });
+    if (guard === 'strong') return;
+    const line = lineOf(n);
+    if (seen.has(line)) return;
+    seen.add(line);
+    out.push(build(relPath, line, snippet(source, n), guard === 'weak' ? 'warning' : 'critical', guard === 'weak'));
+  });
+  return out;
+}
+
+function build(file: string, line: number, evidence: string, severity: Severity, weak: boolean): Finding {
+  return webFinding({
+    rule: 'open-redirect',
+    title: weak ? 'Open redirect: redirect target check can be bypassed' : 'Open redirect: user-controlled redirect target',
+    severity,
+    file,
+    line,
+    description: weak
+      ? `${DESCRIPTION} A check exists, but a prefix test such as startsWith('/') or startsWith('http://trusted.com') can be bypassed with //evil.com or trusted.com.evil.com.`
+      : DESCRIPTION,
+    recommendation: RECOMMENDATION,
+    cwe: 'CWE-601',
+    owasp: 'A01:2025',
+    evidence,
+  });
+}
+
+const PY_REDIRECT = /(?<![\w.])(?:redirect|HttpResponseRedirect|HttpResponsePermanentRedirect|RedirectResponse|flask\.redirect)\s*\(/;
+
+export function redirectPython(relPath: string, source: string, lines: string[]): Finding[] {
+  if (!/\.py$/i.test(relPath)) return [];
+  if (!/redirect|Redirect/.test(source)) return [];
+  const out: Finding[] = [];
+  const seen = new Set<number>();
+  for (const fn of findPyFunctions(lines)) {
+    const names = pyTaintedNames(fn, lines);
+    for (let i = fn.defLine + 1; i <= fn.endLine; i++) {
+      const code = pyCode(lines[i]!);
+      const m = PY_REDIRECT.exec(code);
+      if (!m) continue;
+      const args = pyCallArgs(lines, i, m.index + m[0].length);
+      if (args.length === 0) continue;
+      const urlArg = (args.find((a) => /^(?:url|to|location)\s*=/.test(a))?.replace(/^\w+\s*=\s*/, '') ?? args[0]!).trim();
+      if (pyUrlTaint(urlArg, names) !== 'origin') continue;
+      const guard = pyGuard(lines, fn, i, urlArg, names, 'redirect');
+      if (guard === 'strong') continue;
+      if (seen.has(i)) continue;
+      seen.add(i);
+      out.push(build(relPath, i + 1, code.trim(), guard === 'weak' ? 'warning' : 'critical', guard === 'weak'));
+    }
+  }
+  return out;
+}

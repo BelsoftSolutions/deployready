@@ -1,0 +1,10 @@
+{
+  "description": "cors() middleware told to accept every origin with credentials",
+  "expected": [
+    {
+      "rule": "cors-reflected-origin",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

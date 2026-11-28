@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin: Supabase action checks supabase.auth.getUser and a public signup action",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "server-action-no-auth",
+      "present": false
+    }
+  ]
+}

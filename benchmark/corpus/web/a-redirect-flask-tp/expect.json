@@ -1,0 +1,10 @@
+{
+  "description": "Flask redirects to the next parameter without checking it",
+  "expected": [
+    {
+      "rule": "open-redirect",
+      "present": true,
+      "file": "app.py"
+    }
+  ]
+}

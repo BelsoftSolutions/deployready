@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin: only same-site relative paths are accepted (single slash, no //)",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "open-redirect",
+      "present": false
+    }
+  ]
+}

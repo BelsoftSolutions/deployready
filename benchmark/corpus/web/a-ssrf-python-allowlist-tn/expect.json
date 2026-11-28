@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin (Python): hostname allowlist before requests.get",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "ssrf",
+      "present": false
+    }
+  ]
+}

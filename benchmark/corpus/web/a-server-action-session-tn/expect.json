@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin: actions resolve the session and scope the write to the user",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "server-action-no-auth",
+      "present": false
+    }
+  ]
+}
