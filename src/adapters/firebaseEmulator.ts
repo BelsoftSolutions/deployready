@@ -35,6 +35,7 @@ export const firebaseEmulatorAdapter: EngineAdapter = {
     for (const r of out.results) if (!r.error) cov.checked.push(`${r.target.file} ${r.target.display}`);
     cov.skipped.push(...out.skipped);
     if (out.state === 'untested' || out.state === 'failed') cov.errors.push(out.reason);
-    return result(out.reconciled?.emulatorFindings ?? [], cov, started);
+    const findings = (out.reconciled?.emulatorFindings ?? []).map((f) => ({ ...f, dedupeKey: f.dedupeKey ?? `${ID}:${f.id}` }));
+    return result(findings, cov, started);
   },
 };

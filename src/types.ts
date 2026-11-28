@@ -44,6 +44,11 @@ export interface Finding {
   proof?: Proof;
   /** Severity the source suggested before it was demoted (unverified/AI findings are scored as info). */
   suggestedSeverity?: Severity;
+  /**
+   * Stable identity for findings that share rule + file and have no line (e.g. one advisory per package in a
+   * lockfile). Engine adapters set it; the aggregator keeps findings with different keys apart.
+   */
+  dedupeKey?: string;
 }
 
 /** What was sent and what came back, so a user (or their agent) can reproduce a live finding. */
@@ -116,6 +121,8 @@ export interface CodeGraph {
   fileCount: number;
   /** Files/directories not scanned because a .gitignore rule matched them. */
   gitignoreSkipped?: number;
+  /** Paths skipped by `exclude` globs (.deployready.json or --exclude). */
+  excludedCount?: number;
   /** OpenAPI/Swagger files read from disk for route discovery (relative paths). */
   specFiles?: string[];
   /** Visible info lines from route discovery (e.g. a spec that was skipped and why). */

@@ -28,6 +28,7 @@ import { logger, setVerbose, setQuiet } from '../utils/logger';
 import { getVersion } from '../utils/version';
 import { renderTokenHelp } from '../active/tokenHelp';
 import { projectDeclaresIdentities } from '../active/projectConfig';
+import { assertLoopback } from '../dynamic/httpClient';
 import { initPolicy } from '../active/policyInit';
 import { CodeParser } from '../parser/CodeParser';
 import { FileWalker } from '../utils/FileWalker';
@@ -105,8 +106,8 @@ export function buildProgram(): Command {
     )
     .option('--no-probe-common-paths', 'force the common-path probe off for this run, even if the config key enables it')
     .option('--active', 'run active (authenticated) authorization tests — needs --token, or identities + a policy in .deployready.json (docs/AUTHZ.md)', false)
-    .option('--token <jwt>', 'bearer JWT for the active scan (your test user)')
-    .option('--token-b <jwt>', 'second-identity JWT, for tenant/IDOR isolation tests')
+    .option('--token <jwt>', 'bearer JWT for the active scan (your test user); prefer the DEPLOYREADY_TOKEN environment variable, which keeps it out of `ps` and shell history')
+    .option('--token-b <jwt>', 'second-identity JWT, for tenant/IDOR isolation tests; prefer the DEPLOYREADY_TOKEN_B environment variable')
     .option('--supabase', 'run live, read-only Supabase checks (only on a local or proven-owned project; see docs/SUPABASE.md)', false)
     .option('--supabase-url <url>', 'Supabase project URL (default: $SUPABASE_URL, then the project files)')
     .option('--supabase-anon-key <key>', 'anon/publishable key (default: $SUPABASE_ANON_KEY, then the project files)')
@@ -117,7 +118,9 @@ export function buildProgram(): Command {
     .option('--firebase-emulator', 'prove Firebase security rules with the Firebase Emulator Suite (needs your own firebase-tools + Java; localhost only; see docs/FIREBASE.md)', false)
     .option('--safety-level <level>', 'active-scan safety level: passive | read-only (default) | controlled-active | stateful')
     .option('--dry-run', 'list the active requests (or the authorization-matrix plan) that would be sent, without sending any', false)
+    .option('--url <url>', 'base URL of the running app for the live (dynamic) scan, e.g. http://127.0.0.1:3456; loopback only (default: --active-url, else a server found on common local ports)')
     .option('--active-url <url>', 'base URL for the active scan (default: the app found on localhost); non-loopback needs --i-own-this-target')
+    .option('--exclude <glob>', 'skip paths matching this gitignore-style glob (repeatable; also "exclude" in .deployready.json); excluded paths are never read', collect, [] as string[])
     .option('--no-deps', 'skip dependency-vulnerability engines (npm/pnpm audit, OSV-Scanner, pip-audit)')
     .option('--engines <list>', 'comma-separated engines to run (npm-audit, osv-scanner, pip-audit, semgrep, all); semgrep runs only when named; see docs/ENGINES.md')
     .option('--offline', 'skip engines that contact a network service (they send package names/versions, never source code)', false)
@@ -134,12 +137,33 @@ export function buildProgram(): Command {
         const releaseThreshold = opts.failOnReleaseState ? parseReleaseStateThreshold(opts.failOnReleaseState) : undefined;
         if (opts.json) setQuiet(true); // keep stdout clean for JSON consumers
 
+        // Tokens: the flag wins, then the environment (kept out of `ps` and shell history). Never printed.
+        if (opts.token || opts.tokenB) {
+          logger.warn('A token was passed on the command line, where `ps` and your shell history can see it. Set DEPLOYREADY_TOKEN (and DEPLOYREADY_TOKEN_B) in the environment instead.');
+        }
+        const token: string | undefined = opts.token || process.env.DEPLOYREADY_TOKEN?.trim() || undefined;
+        const tokenB: string | undefined = opts.tokenB || process.env.DEPLOYREADY_TOKEN_B?.trim() || undefined;
+
+        // Dynamic scan target: --url, else --active-url when it is a loopback address. Loopback only.
+        let dynamicUrl: string | undefined;
+        if (opts.url) {
+          try {
+            assertLoopback(opts.url);
+          } catch (err) {
+            const host = (() => { try { return new URL(opts.url).hostname; } catch { return String(opts.url); } })();
+            throw new Error(`--url must be a loopback address (localhost, 127.0.0.1 or [::1]); DeployReady's live scan only probes your own machine, and "${host}" is not one. ${(err as Error).message.startsWith('Invalid') ? (err as Error).message : ''}`.trim());
+          }
+          dynamicUrl = opts.url;
+        } else if (opts.activeUrl) {
+          try { assertLoopback(opts.activeUrl); dynamicUrl = opts.activeUrl; } catch { /* a non-loopback active target never becomes the dynamic target */ }
+        }
+
         // Active scan needs a token; if asked for without one, show how to get it.
         let active = Boolean(opts.active);
-        if (active && !opts.token && !projectDeclaresIdentities(path)) {
+        if (active && !token && !projectDeclaresIdentities(path)) {
           active = false;
           if (!opts.json) {
-            logger.warn('--active needs a --token. Skipping the active scan for now.\n');
+            logger.warn('--active needs a token (set DEPLOYREADY_TOKEN, or pass --token). Skipping the active scan for now.\n');
             console.log(renderTokenHelp());
             console.log('');
           }
@@ -157,8 +181,10 @@ export function buildProgram(): Command {
           open: opts.open,
           json: opts.json,
           active,
-          token: opts.token,
-          tokenB: opts.tokenB,
+          token,
+          tokenB,
+          url: dynamicUrl,
+          exclude: (opts.exclude as string[] | undefined) ?? [],
           firebaseEmulator: Boolean(opts.firebaseEmulator),
           engines: { noDeps: !opts.deps, engines: opts.engines as string | undefined, offline: opts.offline as boolean, semgrepConfig: opts.semgrepConfig as string | undefined },
           supabase: {

@@ -9,10 +9,14 @@
  * `(group)` segments are removed from the URL; `[id]` segments are kept and are
  * path parameters (EndpointMapper skips them). Private (`_x`), parallel (`@slot`)
  * and intercepting (`(.)x`) folders are skipped, never guessed. A `basePath`
- * that is not a string literal skips every file route of that app, with a note.
+ * that is not a string literal (computed from an env var, say) is treated as ''
+ * so the routes are still discovered; the result is marked `basePathUnknown` and
+ * a note says live probes assume no basePath. `.deployready.json` `next.basePath`
+ * sets it explicitly and wins over the config file.
  * Guard evidence is never inferred here (middleware.ts matchers stay unread), so
  * every file route is unguarded: the conservative reading.
  */
+import * as fsp from 'fs/promises';
 import * as path from 'path';
 import { FileWalker } from '../utils/FileWalker';
 import type { WalkedFile } from '../utils/FileWalker';
@@ -25,6 +29,8 @@ const CODE_EXT = /\.(?:tsx?|jsx?|mjs)$/;
 export interface NextDiscovery {
   routes: Route[];
   notes: string[];
+  /** A next.config basePath is computed and could not be read: routes were discovered assuming ''. */
+  basePathUnknown?: boolean;
 }
 
 function stripComments(src: string): string {
@@ -90,9 +96,30 @@ async function readBasePath(configs: WalkedFile[]): Promise<string | null> {
   return '';
 }
 
+/** `next.basePath` from `.deployready.json` at the project root (string starting with '/'), or undefined. */
+async function configuredBasePath(files: WalkedFile[]): Promise<string | undefined> {
+  const first = files[0];
+  if (!first) return undefined;
+  const abs = first.absPath.replace(/\\/g, '/');
+  const rel = first.relPath;
+  if (!abs.endsWith(rel)) return undefined;
+  const rootDir = abs.slice(0, abs.length - rel.length).replace(/\/+$/, '') || '/';
+  try {
+    const json = JSON.parse(await fsp.readFile(path.join(rootDir, '.deployready.json'), 'utf8')) as { next?: { basePath?: unknown } };
+    const bp = json?.next?.basePath;
+    if (typeof bp !== 'string') return undefined;
+    const t = bp.trim().replace(/\/+$/, '');
+    return t === '' ? '' : /^\/[^\s'"`$]*$/.test(t) ? t : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function discoverNextRoutes(files: WalkedFile[]): Promise<NextDiscovery> {
   const routes: Route[] = [];
   const notes: string[] = [];
+  let basePathUnknown = false;
+  const fromConfig = await configuredBasePath(files);
   const byRel = new Map(files.map((f) => [f.relPath, f]));
 
   for (const pkg of files) {
@@ -120,10 +147,11 @@ export async function discoverNextRoutes(files: WalkedFile[]): Promise<NextDisco
     }
     if (active.length === 0) continue;
 
-    const basePath = await readBasePath(configs);
+    let basePath = fromConfig ?? (await readBasePath(configs));
     if (basePath === null) {
-      notes.push(`Next.js file routes in ${root === '.' ? 'the project root' : root} skipped: next.config sets a basePath that is not a string literal.`);
-      continue;
+      basePathUnknown = true;
+      basePath = '';
+      notes.push(`Next.js routes in ${root === '.' ? 'the project root' : root} were discovered assuming no basePath: next.config computes basePath, so it cannot be read. Live probes assume none too; set "next": { "basePath": "/x" } in .deployready.json if the app is served under one.`);
     }
 
     for (const { dir, kind } of active) {
@@ -160,5 +188,5 @@ export async function discoverNextRoutes(files: WalkedFile[]): Promise<NextDisco
       }
     }
   }
-  return { routes, notes };
+  return { routes, notes, ...(basePathUnknown ? { basePathUnknown } : {}) };
 }

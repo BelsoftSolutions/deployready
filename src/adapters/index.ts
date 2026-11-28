@@ -71,7 +71,7 @@ export async function runEngines(projectRoot: string, o: EngineStepOptions = {},
       }
       const r = await a.run(root, opts);
       findings.push(...r.findings);
-      runs.push({ id: a.id, status: r.coverage.errors.length ? 'error' : 'ran', version: det.version, findings: r.findings.length, coverage: r.coverage, durationMs: r.durationMs, reason: r.coverage.errors[0] });
+      runs.push({ id: a.id, status: r.coverage.errors.length ? 'error' : 'ran', version: det.version, findings: r.findings.length, coverage: r.coverage, durationMs: r.durationMs, reason: r.coverage.errors[0], summary: r.summary });
     } catch (e) {
       runs.push({ id: a.id, status: 'error', reason: `${a.id} failed: ${(e as Error).message}`, findings: 0, coverage: { ...emptyCov(), errors: [`${a.id} failed: ${(e as Error).message}`] }, durationMs: 0 });
     }
@@ -86,14 +86,15 @@ export function dedupeEngineFindings(findings: Finding[]): Finding[] {
   for (const f of findings) {
     const keys = advisoryKeys.get(f) ?? [];
     const pkg = `${f.rule}|${f.title.split(':')[0]}`;
-    const hit = keys.map((k) => index.get(`${pkg}|${k}`)).find(Boolean);
+    // Only another engine's report of the same advisory is a duplicate; one engine's separate entries stay separate.
+    const hit = keys.map((k) => index.get(`${pkg}|${k}`)).find((h) => h && h.source !== f.source);
     if (hit) {
       const other = f.source.replace('engine:', '');
       if (!hit.description.includes(`also reported by ${other}`)) hit.description += ` (also reported by ${other})`;
       continue;
     }
     out.push(f);
-    for (const k of keys) index.set(`${pkg}|${k}`, f);
+    for (const k of keys) if (!index.has(`${pkg}|${k}`)) index.set(`${pkg}|${k}`, f);
   }
   return out;
 }

@@ -44,29 +44,76 @@ function advisoriesOf(v: Record<string, unknown>): Advisory[] {
   return out;
 }
 
+type Vulns = Record<string, Record<string, unknown>>;
+
+/** True when some vulnerable package reachable through `via` carries a real advisory. */
+function reachesAdvisory(name: string, v: Vulns, seen = new Set<string>()): boolean {
+  if (seen.has(name)) return false;
+  seen.add(name);
+  const e = v[name];
+  if (!e) return false;
+  if (advisoriesOf(e).length) return true;
+  return (Array.isArray(e.via) ? e.via : []).some((x) => typeof x === 'string' && reachesAdvisory(x, v, seen));
+}
+
+/** Shortest chain from a direct dependency down to `name` (excluding `name`), following `effects` (who depends on it). */
+function chainTo(name: string, v: Vulns): string[] {
+  if (v[name]?.isDirect === true) return [];
+  const prev = new Map<string, string>();
+  const queue = [name];
+  const seen = new Set([name]);
+  while (queue.length) {
+    const cur = queue.shift() as string;
+    for (const up of Array.isArray(v[cur]?.effects) ? (v[cur]!.effects as unknown[]) : []) {
+      if (typeof up !== 'string' || seen.has(up)) continue;
+      seen.add(up); prev.set(up, cur);
+      if (v[up]?.isDirect === true) {
+        const out = [up];
+        for (let n = cur; n !== name; n = prev.get(n) as string) out.push(n);
+        return out; // direct dependency first, then the intermediate packages
+      }
+      queue.push(up);
+    }
+  }
+  return [];
+}
+
+/**
+ * One finding per (package, advisory), taken from the advisory objects in `via`. Packages whose `via`
+ * holds only package names are "depends on a vulnerable package" records: they are not findings of their
+ * own; the chain is attached to the advisory findings they lead to ("pulled in by ...").
+ */
 export function parseNpmAudit(stdout: string, lock: unknown, lockFile: string, coverage: EngineCoverage): Finding[] | undefined {
   const j = parseJson(stdout);
   if (!isObj(j)) { coverage.errors.push('npm audit: output was not valid JSON'); return undefined; }
   if (isObj(j.error)) { coverage.errors.push(`npm audit: ${str(j.error.summary) ?? str(j.error.code) ?? 'error'}`); return undefined; }
   if (!isObj(j.vulnerabilities)) { coverage.errors.push('npm audit: unexpected JSON shape (no "vulnerabilities")'); return undefined; }
+  const vulns: Vulns = {};
+  for (const [name, raw] of Object.entries(j.vulnerabilities)) if (isObj(raw)) vulns[name] = raw;
   const findings: Finding[] = [];
-  for (const [name, raw] of Object.entries(j.vulnerabilities)) {
-    if (!isObj(raw)) continue;
+  for (const [name, raw] of Object.entries(vulns)) {
     const advs = advisoriesOf(raw);
+    // A package affected only through a vulnerable dependency is context for that dependency's advisories.
+    // Only when no advisory is reachable at all does it stay a finding (the report would otherwise lose it).
+    if (!advs.length && reachesAdvisory(name, vulns)) continue;
     const installed = lockedVersion(lock, name);
     const { fixed, command } = fixText(raw.fixAvailable);
-    // Packages affected only through a vulnerable dependency have no advisory of their own.
     const list: Advisory[] = advs.length
       ? advs
       : [{ id: `via-${name}`, title: `Depends on a vulnerable package`, severity: str(raw.severity) ?? 'low' }];
+    const chain = raw.isDirect === true ? [] : chainTo(name, vulns);
+    const direct = raw.isDirect === true ? 'direct dependency' : 'transitive dependency';
+    const pulled = chain.length ? ` Pulled in by: ${chain.join(' > ')} > ${name}.` : '';
+    const seenIds = new Set<string>();
     for (const a of list) {
-      const direct = raw.isDirect === true ? 'direct dependency' : 'transitive dependency';
+      if (seenIds.has(a.id)) continue;
+      seenIds.add(a.id);
       findings.push(withKeys(engineFinding(ID, {
         key: `${name}@${installed ?? '?'}:${a.id}`,
         rule: 'dependency-vulnerability',
         title: `${name}${installed ? `@${installed}` : ''}: ${a.title}`.slice(0, 200),
         severity: depSeverity(a.severity),
-        description: `${name}${installed ? ` ${installed}` : ''} (${direct}) has a known ${a.severity} advisory: ${a.title}.${a.range ? ` Affected range: ${a.range}.` : ''}${a.url ? ` Advisory: ${a.url}` : ''}${fixed ? ` Fixed in ${fixed}.` : ''}`,
+        description: `${name}${installed ? ` ${installed}` : ''} (${direct}) has a known ${a.severity} advisory: ${a.title}.${a.range ? ` Affected range: ${a.range}.` : ''}${a.url ? ` Advisory: ${a.url}` : ''}${fixed ? ` Fixed in ${fixed}.` : ''}${pulled}`,
         recommendation: command,
         file: lockFile,
         cwe: a.cwe,
@@ -75,6 +122,13 @@ export function parseNpmAudit(stdout: string, lock: unknown, lockFile: string, c
     }
   }
   return findings;
+}
+
+/** "N advisories in M packages" (+ how many more packages only depend on a vulnerable one). */
+export function npmAuditSummary(findings: Finding[], totalVulnerablePackages?: number): string {
+  const pkgs = new Set(findings.map((f) => f.title.split(':')[0]));
+  const more = totalVulnerablePackages !== undefined && totalVulnerablePackages > pkgs.size ? `, ${totalVulnerablePackages - pkgs.size} more package(s) only depend on them` : '';
+  return `${findings.length} advisories in ${pkgs.size} packages${more}`;
 }
 
 export const npmAuditAdapter: EngineAdapter = {
@@ -88,6 +142,7 @@ export const npmAuditAdapter: EngineAdapter = {
     const started = Date.now();
     const coverage = emptyCoverage();
     const findings: Finding[] = [];
+    let summary: string | undefined;
     const has = (f: string): boolean => fs.existsSync(path.join(root, f));
 
     if (has('yarn.lock') && !has('package-lock.json') && !has('pnpm-lock.yaml')) {
@@ -105,7 +160,12 @@ export const npmAuditAdapter: EngineAdapter = {
         if (fail) coverage.errors.push(fail);
         else {
           const parsed = parseNpmAudit(r.stdout, lock, 'package-lock.json', coverage);
-          if (parsed) { findings.push(...parsed); coverage.checked.push('package-lock.json (production dependencies)'); }
+          if (parsed) {
+            findings.push(...parsed); coverage.checked.push('package-lock.json (production dependencies)');
+            const vj = parseJson(r.stdout);
+            const total = isObj(vj) && isObj(vj.vulnerabilities) ? Object.keys(vj.vulnerabilities).length : undefined;
+            summary = npmAuditSummary(parsed, total);
+          }
         }
       }
     }
@@ -118,12 +178,17 @@ export const npmAuditAdapter: EngineAdapter = {
         if (fail) coverage.errors.push(fail);
         else {
           const parsed = parsePnpmAudit(r.stdout, coverage);
-          if (parsed) { findings.push(...parsed); coverage.checked.push('pnpm-lock.yaml (production dependencies)'); }
+          if (parsed) {
+            findings.push(...parsed); coverage.checked.push('pnpm-lock.yaml (production dependencies)');
+            summary = npmAuditSummary(parsed);
+          }
         }
       }
     }
     if (!coverage.checked.length && !coverage.errors.length && !coverage.skipped.length) coverage.skipped.push('no supported lockfile');
-    return result(findings, coverage, started);
+    const r = result(findings, coverage, started);
+    if (summary) r.summary = summary;
+    return r;
   },
 };
 
