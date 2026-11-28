@@ -266,6 +266,9 @@ async function scan(config: ActiveScanConfig, http: HttpFn, findings: Finding[])
     const baseline = await send(req, config.token);
     observe({ kind: 'baseline', endpoint: req.path, status: baseline.status });
 
+    // Refused for this user: an admin route is then protected (recorded as a passed check, no extra request).
+    if (baseline.status === 401 || baseline.status === 403) await checkAdminRoute(broad, req, baseline, aClaims);
+
     // Forbidden for this user? Try to escalate via a forged admin role claim.
     if (baseline.status === 403 && used < budget) {
       const escalated = await tryEscalate(req, config.token, baseline, send, () => used < budget, urlOf, observe);

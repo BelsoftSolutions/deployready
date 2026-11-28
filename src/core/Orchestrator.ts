@@ -40,6 +40,7 @@ import { allowsMutationProbes, assertSafetyAllowed, resolveActivePolicy, type Ac
 import { previewActivePlan } from '../active/dryRun';
 import { authzSettings, loadProjectActiveConfig, mergeActiveConfig } from '../active/projectConfig';
 import { runAuthzStep } from '../active/authzStep';
+import { BROAD_AUTHZ_CHECKS } from '../active/broadAuthz';
 import type { AuthzMatrix } from '../active/authzTypes';
 import type { AppConfig } from '../types';
 import type { CodeGraph, CommonPathReport, DynamicResults, Finding, ReleasePolicy, ScanReport } from '../types';
@@ -640,6 +641,7 @@ export class Orchestrator {
     const spinner = ora(`Active scan: probing ${requests.length} endpoint(s)…`).start();
     try {
       const verdicts = new Map<string, number>();
+      const checks = new Map<string, { tested: number; untested: Set<string> }>();
       const findings = await runActiveScan(
         {
           token: opts.token,
@@ -652,6 +654,12 @@ export class Orchestrator {
           onObserve: (o) => {
             if (o.kind === 'cross') verdicts.set(o.verdict, (verdicts.get(o.verdict) ?? 0) + 1);
             if (o.kind === 'untested') verdicts.set('untested', (verdicts.get('untested') ?? 0) + 1);
+            if (o.kind === 'check') {
+              const c = checks.get(o.check) ?? { tested: 0, untested: new Set<string>() };
+              if (o.status === 'tested') c.tested++;
+              else c.untested.add(o.reason);
+              checks.set(o.check, c);
+            }
             if (o.kind === 'cross' || o.kind === 'untested') {
               logger.debug(`[active] ${o.kind === 'cross' ? `${o.verdict} ${o.tamperedPath}` : `untested ${o.endpoint}`}: ${o.reason}`);
             }
@@ -662,7 +670,13 @@ export class Orchestrator {
       if (mutation.targets.length) findings.push(...(await runMutationProbes(mutation.targets, adapter, { baseUrl: target.baseUrl })));
       const summary = [...verdicts].map(([v, c]) => `${c} ${v}`).join(', ');
       spinner.succeed(`Active scan done — ${findings.length} access-control finding(s)${summary ? ` (cross-identity checks: ${summary})` : ''}.`);
-      cov.set('active', 'passed', `Probed ${requests.length} endpoint(s) on ${target.baseUrl} with the test identity at safety level "${policy.safetyLevel}"${summary ? ` (cross-identity checks: ${summary})` : ''}.`, { requested: true });
+      const broad = BROAD_AUTHZ_CHECKS.map(({ rule, needs }) => {
+        const c = checks.get(rule);
+        if (c?.tested) return `${rule}: tested on ${c.tested} route(s)`;
+        const why = c?.untested.size ? [...c.untested].slice(0, 2).join('; ') : needs;
+        return `${rule}: untested (${why})`;
+      }).join('; ');
+      cov.set('active', 'passed', `Probed ${requests.length} endpoint(s) on ${target.baseUrl} with the test identity at safety level "${policy.safetyLevel}"${summary ? ` (cross-identity checks: ${summary})` : ''}. ${broad}.`, { requested: true });
       return findings;
     } catch (err) {
       spinner.fail(`Active scan failed: ${(err as Error).message}`);

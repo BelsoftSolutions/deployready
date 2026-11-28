@@ -146,6 +146,11 @@ export async function checkAdminRoute(
     note('untested', 'the token has an admin role, so a 2xx is expected');
     return null;
   }
+  if (baseline.status === 401 || baseline.status === 403) {
+    // The non-admin identity is refused: the check ran and the route is protected.
+    note('tested', `the non-admin token is refused (HTTP ${baseline.status})`);
+    return null;
+  }
   if (!is2xx(baseline.status) || !hasData(baseline.bodyText)) {
     note('untested', `the route answered HTTP ${baseline.status} with no record data`);
     return null;

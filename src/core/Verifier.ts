@@ -326,6 +326,17 @@ export class Verifier {
       };
     }
 
+    if (finding.rule === 'function-level-authz' || finding.rule === 'unscoped-list') {
+      const o = seen.find(
+        (x): x is Extract<ActiveObservation, { kind: 'check' }> => x.kind === 'check' && x.check === finding.rule && x.endpoint === ep,
+      );
+      if (!o) return inconclusive(`The ${finding.rule} check did not run on ${ep}${baselineNote}.`);
+      if (o.status === 'untested') return inconclusive(`The ${finding.rule} check could not run on ${ep}: ${o.reason}.`);
+      // "Public to everyone" is not a fix of an authorization bug: it is a different (worse or intended) state.
+      if (/anonymous|public/i.test(o.reason)) return inconclusive(`${ep}: ${o.reason}.`);
+      return { status: 'fixed', detail: `${ep}: ${o.reason}.` };
+    }
+
     // bola-idor / tenant-isolation-broken
     const tries = seen.filter(
       (x): x is Extract<ActiveObservation, { kind: 'cross' }> => x.kind === 'cross' && x.rule === finding.rule && x.endpoint === ep,
