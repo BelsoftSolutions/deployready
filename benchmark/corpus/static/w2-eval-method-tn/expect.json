@@ -1,0 +1,7 @@
+{
+  "description": "Method calls named exec/eval (SQLModel session.exec, regex.exec, db.eval) are not the eval() builtin",
+  "expected": [
+    { "rule": "py-eval-exec", "present": false },
+    { "rule": "eval-usage", "present": false }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "Code samples and prose inside JSX text and template literals (a documentation site) are not code",
+  "expected": [
+    { "rule": "rls-disabled", "present": false },
+    { "rule": "supabase-service-role", "present": false },
+    { "rule": "sql-injection", "present": false },
+    { "rule": "jwt-hardcoded-secret", "present": false }
+  ]
+}

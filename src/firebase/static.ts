@@ -7,6 +7,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { makeFinding, makeNote } from '../utils/finding';
+import { FileWalker } from '../utils/FileWalker';
 import { isIgnored, parseGitignore, type IgnoreScope } from '../utils/GitIgnore';
 import { scanFirebaseRules, scanRtdbRules } from './rules';
 import { parseJsonLoose } from './rtdbParser';
@@ -124,6 +125,7 @@ export async function readFirebaseFiles(root: string): Promise<{ files: SourceFi
     /* no root .gitignore */
   }
   let count = 0;
+  const excluded = await FileWalker.excludeMatcher(root);
   const walk = async (dir: string, rel: string): Promise<void> => {
     let entries;
     try {
@@ -137,12 +139,13 @@ export async function readFirebaseFiles(root: string): Promise<{ files: SourceFi
       const relPath = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {
         if (SKIP_DIRS.has(e.name) || e.name.startsWith('.git') || relPath === '.deployready') continue;
+        if (excluded(relPath, true)) continue;
         await walk(abs, relPath);
         continue;
       }
       if (!e.isFile()) continue;
       const wanted = e.name === '.firebaserc' || /\.(?:rules|json)$/i.test(e.name);
-      if (!wanted) continue;
+      if (!wanted || excluded(relPath, false)) continue;
       count++;
       try {
         const st = await fs.stat(abs);

@@ -1,0 +1,7 @@
+{
+  "description": "Dependency versions, UI messages, env-var names and ternary string branches are not secrets",
+  "expected": [
+    { "rule": "hardcoded-secret", "present": false },
+    { "rule": "possible-hardcoded-secret", "present": false }
+  ]
+}

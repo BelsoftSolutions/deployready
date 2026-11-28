@@ -26,7 +26,7 @@ export async function detectBinary(bin: string, versionArgs: string[] = ['--vers
 export function engineFinding(engineId: string, f: Omit<Finding, 'id' | 'source' | 'category'> & { key: string }): Finding {
   const { key, ...rest } = f;
   const id = crypto.createHash('sha1').update(`${engineId}:${key}`).digest('hex').slice(0, 12);
-  return { id, source: `engine:${engineId}`, category: 'security', ...rest };
+  return { id, source: `engine:${engineId}`, category: 'security', dedupeKey: `${engineId}:${key}`.slice(0, 300), ...rest };
 }
 
 export type { Severity, EngineAdapter };

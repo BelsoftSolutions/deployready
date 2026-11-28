@@ -92,7 +92,12 @@ export function fingerprintAll(findings: Finding[], root: string): Fingerprinted
     const lines = f.file && f.line ? readLines(root, f.file) : null;
     const ctx = lines && f.line && lines[f.line - 1] !== undefined ? normalizeContext(lines[f.line - 1] ?? "") : '';
     const sym = lines && f.line ? enclosingSymbol(lines, f.line) : '';
-    const identity = [f.rule, file, (f.endpoint ?? '').toLowerCase(), sym, ctx].join('\u0000');
+    const parts = [f.rule, file, (f.endpoint ?? '').toLowerCase(), sym, ctx];
+    // Engine findings (e.g. many advisories in one lockfile, no line) carry a stable
+    // dedupeKey; without it they would differ only by occurrence index, so removing one
+    // would shift the others. Appended only when present, so existing baselines keep matching.
+    if (f.dedupeKey) parts.push(f.dedupeKey);
+    const identity = parts.join('\u0000');
     const hash = crypto.createHash('sha256').update(identity).digest('hex').slice(0, 20);
     const n = seen.get(hash) ?? 0;
     seen.set(hash, n + 1);

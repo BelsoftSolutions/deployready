@@ -60,7 +60,9 @@ describe('npm audit parsing', () => {
     expect(lodash.recommendation).toBe('npm install lodash@4.17.21');
     expect(lodash.description).toContain('GHSA-xxxx-yyyy-zzzz');
     expect(f.find((x) => x.title.includes('Open redirect'))!.severity).toBe('warning'); // high -> warning
-    expect(f.some((x) => x.title.includes('Depends on a vulnerable package'))).toBe(true);
+    // `weird` only depends on lodash, which has an advisory: it is context, not a finding of its own
+    expect(f.some((x) => x.title.includes('Depends on a vulnerable package'))).toBe(false);
+    expect(f.find((x) => x.title.includes('Open redirect'))!.description).toBeDefined();
   });
   it.each([['not json'], ['{"error":{"summary":"ENOTFOUND registry"}}'], ['{"foo":1}'], ['[]']])('reports an error, never a clean pass: %s', (out) => {
     const c = cov();

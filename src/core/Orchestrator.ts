@@ -76,6 +76,10 @@ export interface AnalyzeOptions {
   tokenB?: string;
   /** Base URL for the active scan; default = the local server found on localhost. */
   activeUrl?: string;
+  /** `--url`: base URL of the running app for the live (dynamic) scan; loopback only. Default target when set. */
+  url?: string;
+  /** `--exclude`: gitignore-style globs to skip (adds to `.deployready.json` `exclude`). */
+  exclude?: string[];
   /** Non-loopback hosts the user explicitly confirmed they own (--i-own-this-target). */
   ownedHosts?: string[];
   /** Active-scan safety level (passive | read-only | controlled-active | stateful); default read-only. */
@@ -118,6 +122,7 @@ export class Orchestrator {
     const projectPath = path.resolve(target);
     const startedAt = new Date().toISOString();
     const cov = new CoverageRecorder();
+    FileWalker.setExtraExcludes(opts.exclude);
 
     // ---- 1. Static parse + vulnerability scan ----
     const spinner = ora('Parsing codebase…').start();
@@ -126,12 +131,15 @@ export class Orchestrator {
     const staticIssues: StaticScanIssues = { unreadable: [] };
     const staticFindings = await VulnerabilityDetector.scan(projectPath, staticIssues);
     Orchestrator.recordStaticIssues(cov, staticIssues);
+    const excludedCount = FileWalker.lastExcludedCount;
+    if (excludedCount) graph.excludedCount = excludedCount;
     spinner.succeed(
       `Static analysis done — ${graph.fileCount} files, ${graph.routes.length} routes, ${staticFindings.length} findings.`,
     );
     if (!opts.json && graph.gitignoreSkipped) {
       logger.info(`Skipped ${graph.gitignoreSkipped} path(s) listed in .gitignore.`);
     }
+    if (!opts.json && excludedCount) logger.info(`Skipped ${excludedCount} path(s) excluded by config.`);
     if (!opts.json) {
       if (graph.specFiles?.length) {
         logger.info(`Read routes from OpenAPI/Swagger file(s) on disk: ${graph.specFiles.join(', ')}.`);
@@ -185,6 +193,13 @@ export class Orchestrator {
     const deduped = dedupeAgainstNative([...staticFindings, ...sb.staticFindings, ...fb.staticFindings], eng.findings);
     if (!opts.json) for (const r of eng.runs) if (r.status === 'error') logger.warn(`Engine ${r.id} incomplete: ${r.reason}`);
     recordEngineCoverage(cov, eng.runs, opts.engines);
+    // Honest counts: "N advisories in M packages" instead of the engine's raw finding count.
+    const depEntry = cov.get('dependencies');
+    if (depEntry?.state === 'passed') {
+      let reason = depEntry.reason;
+      for (const r of eng.runs) if (r.summary) reason = reason.replace(`ran (${r.findings} finding(s))`, `ran (${r.summary})`);
+      if (reason !== depEntry.reason) cov.set('dependencies', 'passed', reason, depEntry.requested ? { requested: true } : {});
+    }
 
     // ---- 3. Aggregate (active findings are dynamic-sourced) ----
     let agg = IssueAggregator.process(
@@ -216,7 +231,10 @@ export class Orchestrator {
     }
 
     // ---- 5b. Coverage + release state (separate from the score) ----
-    report = withRelease({ ...report, coverage: buildCoverage(report, cov) }, await Orchestrator.releaseContext(opts));
+    const coverage = buildCoverage(report, cov).map((a) =>
+      a.kind === 'static' && excludedCount ? { ...a, reason: `${a.reason} ${excludedCount} paths excluded by config.` } : a,
+    );
+    report = withRelease({ ...report, coverage }, await Orchestrator.releaseContext(opts));
 
     // ---- 6. Present + export ----
     if (!opts.json) IssuePresenter.display(report);
@@ -278,6 +296,16 @@ export class Orchestrator {
     return { enabled, nonInteractive, hint: !enabled };
   }
 
+  /** `--url` (loopback only, else it throws) when given, otherwise the first common local port that answers. */
+  private static async findDynamicTarget(ports: number[], opts: AnalyzeOptions): Promise<{ port: number; baseUrl: string } | null> {
+    if (opts.url) return LocalhostDetector.fromUrl(opts.url);
+    return LocalhostDetector.find(ports);
+  }
+
+  private static noServerMessage(opts: AnalyzeOptions, what: string): string {
+    return opts.url ? `No server answered at ${opts.url} — ${what}.` : `No local server found listening on common ports — ${what}. If your app uses another port, pass --url http://127.0.0.1:<port>.`;
+  }
+
   private static async runDynamic(
     routes: ScanReport['graph']['routes'],
     opts: AnalyzeOptions,
@@ -300,9 +328,9 @@ export class Orchestrator {
       // The normal scan sends nothing here, so there is no first prompt; the probe asks for its own consent.
       const config = await ConfigManager.load();
       const detect = ora('Looking for a local server on localhost…').start();
-      const app = await LocalhostDetector.find(config.defaultPorts);
+      const app = await Orchestrator.findDynamicTarget(config.defaultPorts, opts);
       if (!app) {
-        detect.info('No local server found listening on common ports — skipping the common-path probe.');
+        detect.info(Orchestrator.noServerMessage(opts, 'skipping the common-path probe'));
         return skipped;
       }
       detect.succeed(`Found a local server listening on port ${app.port} (${app.baseUrl}).`);
@@ -318,10 +346,10 @@ export class Orchestrator {
     }
     const config = await ConfigManager.load();
     const detectSpinner = ora('Looking for a local server on localhost…').start();
-    const app = await LocalhostDetector.find(config.defaultPorts);
+    const app = await Orchestrator.findDynamicTarget(config.defaultPorts, opts);
     if (!app) {
-      detectSpinner.info('No local server found listening on common ports — skipping live tests.');
-      cov.set('dynamic', 'untested', 'No local server found listening on the configured ports.');
+      detectSpinner.info(Orchestrator.noServerMessage(opts, 'skipping live tests'));
+      cov.set('dynamic', 'untested', opts.url ? `No server answered at ${opts.url}.` : 'No local server found listening on the configured ports.');
       return undefined;
     }
     detectSpinner.succeed(`Found a local server listening on port ${app.port} (${app.baseUrl}).`);
@@ -446,6 +474,9 @@ export class Orchestrator {
     opts: AnalyzeOptions,
     cov: CoverageRecorder,
   ): Promise<{ findings: Finding[]; authz?: AuthzMatrix }> {
+    // `--url` (loopback, already validated) names the app; the active scan targets it too
+    // unless `--active-url` says otherwise.
+    if (!opts.activeUrl && opts.url) opts = { ...opts, activeUrl: opts.url };
     const project = await loadProjectActiveConfig(projectPath);
     if (project.error) logger.warn(`Ignoring the project config: ${project.error}.`);
     const config = mergeActiveConfig(await ConfigManager.load(), project);

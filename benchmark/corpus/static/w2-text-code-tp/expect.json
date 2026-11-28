@@ -1,0 +1,7 @@
+{
+  "description": "Real interpolated SQL and a literal JWT secret in code are still reported next to the text-context filtering",
+  "expected": [
+    { "rule": "sql-injection", "present": true, "file": "db.ts" },
+    { "rule": "jwt-hardcoded-secret", "present": true, "file": "db.ts" }
+  ]
+}

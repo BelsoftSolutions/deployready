@@ -17,7 +17,8 @@ export function assertLoopback(rawUrl: string): URL {
   } catch {
     throw new Error(`Invalid URL: ${rawUrl}`);
   }
-  const host = url.hostname;
+  // WHATWG URL keeps IPv6 brackets in hostname (`[::1]`).
+  const host = url.hostname.replace(/^\[(.*)\]$/, '$1');
   const isLoopback = LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost');
   if (!isLoopback) {
     throw new Error(

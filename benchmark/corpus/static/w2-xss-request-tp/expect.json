@@ -1,0 +1,4 @@
+{
+  "description": "A request/URL-derived value assigned to innerHTML is still reported",
+  "expected": [{ "rule": "xss-sink", "present": true, "file": "view.js" }]
+}

@@ -20,6 +20,11 @@ import type { AppConfig } from '../types';
 const CONFIG_DIR = path.join(os.homedir(), '.deployready');
 const CONFIG_PATH = path.join(CONFIG_DIR, 'config.json');
 
+/** Ports the live scan looks for a local app on, unless the user configured their own. */
+export const DEFAULT_PORTS: number[] = [3000, 5000, 8000, 8080, 4000, 5173, 3001, 4200, 4321, 8787, 8888, 5001];
+/** The list `init` wrote before 0.6.1; a saved copy of it is upgraded to DEFAULT_PORTS on load. */
+const LEGACY_DEFAULT_PORTS = '3000,5000,8000,8080,4000';
+
 const DEFAULTS: AppConfig = {
   model: 'claude',
   claudeApiKey: null,
@@ -30,7 +35,7 @@ const DEFAULTS: AppConfig = {
   cliModel: null,
   codexEnabled: true,
   warnBeforeExternalSend: true,
-  defaultPorts: [3000, 5000, 8000, 8080, 4000],
+  defaultPorts: [...DEFAULT_PORTS],
   probeCommonPaths: false,
 };
 
@@ -55,6 +60,9 @@ export class ConfigManager {
     }
 
     const merged: AppConfig = { ...DEFAULTS, ...fromFile };
+    if (Array.isArray(merged.defaultPorts) && merged.defaultPorts.join(',') === LEGACY_DEFAULT_PORTS) {
+      merged.defaultPorts = [...DEFAULT_PORTS];
+    }
 
     // Only plain strings may reach the CLI providers; anything else is dropped. (Further validation
     // of the command path and model name happens where they are used.)
