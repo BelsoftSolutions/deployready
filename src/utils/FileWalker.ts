@@ -44,10 +44,13 @@ const EXTRA_FILES = new Set([
  * Config / key files that commonly hold credentials. They are kept apart from `files`
  * (source scanners never see them) and get secret detection only.
  */
-const SECRET_FILE_EXTS = new Set(['.json', '.yml', '.yaml', '.toml', '.ini', '.cfg', '.conf', '.properties', '.pem', '.key', '.p8', '.ppk', '.http', '.tfvars']);
+const SECRET_FILE_EXTS = new Set(['.tf', '.json', '.yml', '.yaml', '.toml', '.ini', '.cfg', '.conf', '.properties', '.pem', '.key', '.p8', '.ppk', '.http', '.tfvars']);
 const SECRET_FILE_NAMES = new Set(['id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519', 'deploy_key', '.npmrc', '.pypirc', '.netrc', '.git-credentials', '.dockercfg', 'credentials']);
 const NOT_SECRET_FILES = /^(?:package-lock\.json|npm-shrinkwrap\.json|composer\.lock|tsconfig(?:\.[\w-]+)?\.json|jsconfig\.json|\.eslintrc(?:\.json)?|renovate\.json|.*\.min\.json|.*\.map)$/i;
 const MAX_SECRET_FILE_BYTES = 512 * 1024;
+
+/** Dockerfile variants (`Dockerfile.dev`, `app.dockerfile`, `Containerfile`): scanned as source, but .gitignore still applies. */
+const DOCKERFILE_VARIANT = /^(?:dockerfile\.(?!(?:md|txt|rst)$)[\w.-]+|[\w.-]+\.dockerfile|containerfile(?:\.[\w.-]+)?)$/i;
 
 /** True for config / key files that get secret-only scanning. */
 export function isSecretFileName(name: string): boolean {
@@ -241,7 +244,7 @@ export class FileWalker {
       if (inWorkflows) {
         if (!WORKFLOW_EXTS.has(ext)) continue;
       } else {
-        const isSource = SOURCE_EXTS.has(ext);
+        const isSource = SOURCE_EXTS.has(ext) || DOCKERFILE_VARIANT.test(entry.name);
         const isExtra = EXTRA_FILES.has(entry.name) || isEnvFile(entry.name);
         if (!isSource && !isExtra) {
           if (isSecretFileName(entry.name)) await FileWalker.collectSecretFile(abs, relPath, realRoot, scopes, result);

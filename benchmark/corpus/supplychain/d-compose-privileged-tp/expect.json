@@ -1,0 +1,10 @@
+{
+  "description": "Compose service is privileged, uses host networking and mounts the Docker socket",
+  "expected": [
+    {
+      "rule": "compose-privileged",
+      "present": true,
+      "file": "docker-compose.yml"
+    }
+  ]
+}

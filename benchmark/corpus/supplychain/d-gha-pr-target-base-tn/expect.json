@@ -1,0 +1,31 @@
+{
+  "description": "pull_request_target that only checks out the base branch and labels the PR (no PR code runs)",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "gha-pull-request-target-checkout",
+      "present": false,
+      "file": ".github/workflows/label.yml"
+    },
+    {
+      "rule": "gha-secrets-in-pr-workflow",
+      "present": false,
+      "file": ".github/workflows/label.yml"
+    },
+    {
+      "rule": "gha-script-injection",
+      "present": false,
+      "file": ".github/workflows/label.yml"
+    },
+    {
+      "rule": "gha-unpinned-action",
+      "present": false,
+      "file": ".github/workflows/label.yml"
+    },
+    {
+      "rule": "gha-excessive-permissions",
+      "present": false,
+      "file": ".github/workflows/label.yml"
+    }
+  ]
+}

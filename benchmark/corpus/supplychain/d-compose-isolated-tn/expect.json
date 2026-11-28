@@ -1,0 +1,11 @@
+{
+  "description": "Normal service with port mapping, no privileges, no socket mount",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "compose-privileged",
+      "present": false,
+      "file": "compose.yaml"
+    }
+  ]
+}

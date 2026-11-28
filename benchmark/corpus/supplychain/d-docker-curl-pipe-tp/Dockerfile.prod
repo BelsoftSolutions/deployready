@@ -1,0 +1,6 @@
+FROM ubuntu:22.04
+RUN apt-get update && \
+    curl -fsSL https://get.example.test/install.sh | bash
+ADD https://example.test/tool.tar.gz /opt/tool.tar.gz
+RUN useradd -m app
+USER app

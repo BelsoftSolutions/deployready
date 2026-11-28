@@ -1,0 +1,22 @@
+name: Triage
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+permissions:
+  issues: write
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Log title
+        env:
+          TITLE: ${{ github.event.issue.title }}
+          COMMENT: ${{ github.event.comment.body }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          echo "New issue $TITLE (run ${{ github.run_id }}, by ${{ github.actor }})"
+          ./scripts/handle.sh "$COMMENT"
+      - if: contains(github.event.issue.title, 'urgent')
+        run: echo "urgent"

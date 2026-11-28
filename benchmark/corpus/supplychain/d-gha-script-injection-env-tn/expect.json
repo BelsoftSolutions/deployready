@@ -1,0 +1,11 @@
+{
+  "description": "Untrusted event text passed through env and used as quoted shell variables; trusted contexts inline",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "gha-script-injection",
+      "present": false,
+      "file": ".github/workflows/triage.yml"
+    }
+  ]
+}

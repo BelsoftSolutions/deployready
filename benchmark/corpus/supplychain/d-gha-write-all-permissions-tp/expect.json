@@ -1,0 +1,10 @@
+{
+  "description": "Workflow grants write-all to the token on a privileged trigger",
+  "expected": [
+    {
+      "rule": "gha-excessive-permissions",
+      "present": true,
+      "file": ".github/workflows/ci.yml"
+    }
+  ]
+}
