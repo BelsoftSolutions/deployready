@@ -122,6 +122,8 @@ npx deployready@latest config                            # show the active confi
 | `-y, --yes` | auto-approve prompts (non-interactive). Does **not** approve sending data to an external AI provider: see `--allow-external-ai` |
 | `--fix` | apply the safe deterministic fixes (backed up), re-scan, and report the new score; works with `--json` and `--fail-on` (asks once unless `--yes`/`--json`) |
 | `--no-dynamic` | skip live localhost testing |
+| `--url <url>` | where your app runs for the live scan, e.g. `http://127.0.0.1:5173` (loopback only; default: the first app found on the configured ports) |
+| `--exclude <glob>` | skip paths (gitignore-style, repeatable), e.g. `--exclude 'fixtures/**'`; also `"exclude": [...]` in `.deployready.json`. The count is shown in coverage |
 | `--no-ai` | skip AI analysis (local results only) |
 | `--allow-external-ai` | allow sending the redacted findings report to an external AI provider (Claude/OpenAI API or the claude/codex CLI) without a prompt. Needed for AI in `--yes`/`--json`/CI runs; without it those runs skip AI and record it as untested coverage. Same as `"allowExternalAi": true` in config. Ollama (local) needs no consent |
 | `--aggressive` | enable aggressive tests (rate-limit burst) |
@@ -136,9 +138,9 @@ npx deployready@latest config                            # show the active confi
 | `--strict-baseline` | with `--baseline`, also fail on stale suppressions (entries with no matching finding) |
 | `--write-baseline <file>` | write the current findings to a baseline file and exit `0` (accept current state) |
 | `--active` | run **active** authenticated authorization tests (needs `--token`, or identities + a policy in `.deployready.json`, see [docs/AUTHZ.md](docs/AUTHZ.md); consented, loopback-only unless `--i-own-this-target`) |
-| `--token <jwt>` | bearer JWT for the active scan (your logged-in test user) |
-| `--token-b <jwt>` | a second user's JWT — enables tenant / IDOR isolation tests |
-| `--active-url <url>` | base URL for the active scan (default: the app found on localhost) |
+| `--token <jwt>` | bearer JWT for the active scan (your logged-in test user). Prefer `DEPLOYREADY_TOKEN` in the environment: a token on the command line is visible in `ps` and shell history |
+| `--token-b <jwt>` | a second user's JWT — enables tenant / IDOR isolation tests (or `DEPLOYREADY_TOKEN_B`) |
+| `--active-url <url>` | base URL for the active scan (default: `--url`, else the app found on localhost) |
 | `--i-own-this-target <host>` | confirm you own a non-loopback host so active probes may target it (repeatable, exact host) |
 | `--safety-level <level>` | active-scan safety level: `passive`, `read-only` (default), `controlled-active` (adds the write-route probe), `stateful` (needs a disposable target) |
 | `--dry-run` | list the active requests (or the authorization-matrix plan) that would be sent, without sending any |
@@ -203,7 +205,7 @@ Baseline v2 (diff-friendly, sorted JSON, safe to commit) identifies a finding by
 permissions: { contents: read, security-events: write, pull-requests: write }
 steps:
   - uses: actions/checkout@v4
-  - uses: BelsoftSolutions/deployready@v0.6.0
+  - uses: BelsoftSolutions/deployready@v0.6.1
     with: { fail-on: critical }
 ```
 
@@ -292,7 +294,8 @@ The optional trailing path sets the server root for tool calls (default: the cur
 With your app running locally, DeployReady can act as a logged-in user and try to break access control — the checks you'd otherwise do by hand in Burp/Postman:
 
 ```bash
-npx deployready@latest analyze . --active --token "<your-JWT>" --token-b "<second-user-JWT>"
+export DEPLOYREADY_TOKEN="<your-JWT>" DEPLOYREADY_TOKEN_B="<second-user-JWT>"
+npx deployready@latest analyze . --active --url http://127.0.0.1:3000
 ```
 
 - **Broken object-level auth (IDOR/BOLA)** — swaps resource ids to reach another user's data.

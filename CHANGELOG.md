@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.6.1
+
+This release fixes problems found by running DeployReady 0.6.0 on real public projects: OWASP NodeGoat and Juice Shop, vercel/ai-chatbot, vercel/nextjs-subscription-payments, supabase-community/chatgpt-your-files, firebase/friendlyeats-web, tiangolo/full-stack-fastapi-template, an Express RealWorld app, and our own website. Each problem has a regression test. On those 9 projects, critical findings went from 112 to 67 (offline static scan). The remaining ones are in the deliberately vulnerable apps (NodeGoat, Juice Shop) or are real committed keys and open Firebase rules. Please upgrade: 0.6.0 under-reported dependency advisories.
+
+### Bugs
+- **Dependency advisories were collapsed into one finding.** All advisories in a lockfile have the same file and no line, so they were de-duplicated into a single finding. On NodeGoat, 1 of 84 advisories was shown, so a CI gate could pass while critical advisories were hidden. Each (package, advisory) is now its own finding, with the chain that pulls it in ("Pulled in by: a > b"). Coverage counts advisories and packages. Baseline fingerprints for these findings no longer shift when one advisory is fixed.
+- **Next.js routes were dropped when `next.config` computes `basePath`** (e.g. `process.env.X ? "/demo" : ""`). The route checks then never ran. Routes are now discovered with no basePath and a note; set the real one with `"next": { "basePath": "/x" }` in `.deployready.json`.
+- **The live scan only looked at a few ports.** New `--url <url>` (loopback only) names where your app runs; `--active-url` and `--url` now serve as the default target for each other. Default ports now also include 5173 (Vite), 3001, 4200, 4321, 8787, 8888 and 5001. A saved copy of the old default list is upgraded.
+- **`analyze --active` now reads `DEPLOYREADY_TOKEN` / `DEPLOYREADY_TOKEN_B`.** A token passed on the command line prints a warning, because it is visible in `ps` and shell history.
+- `http://[::1]` is accepted as loopback.
+
+### Fewer false alarms
+- `session.exec(...)`, `cursor.execute(...)`, `regex.exec(...)` and other method calls are no longer reported as `eval`/`exec`. This removed 16 criticals on the FastAPI template.
+- Dependency versions (`"jsonwebtoken": "^9.0.2"`) are not secrets. Neither are UI text ("Invalid password"), field and env-var names (`passwordError`, `tokenEnv: "DR_TOKEN"`), ternary values, fetch options (`credentials: 'same-origin'`), or Stripe-style example keys with sequential bodies. Detection only: redaction still masks everything it masked before.
+- In JS/TS, prose and code samples inside strings, template literals and JSX text no longer trigger code rules (SQL injection, JWT secret, RLS disabled, service_role). SQL injection needs a real `${}` interpolation or a non-literal concatenation.
+- `.env.example` / `.env.local.example` / `.env.sample` templates are not "committed .env". A tracked `.env` that holds only placeholder values (`changethis`, `${VAR}`, localhost URLs) is a warning, not critical.
+- Publishable-by-design variables (`NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`, anon keys, site keys, analytics ids, Sentry DSN) are not exposed secrets. A service-role key behind a public prefix stays critical.
+- XSS sinks: constants, string literals and sanitized values are skipped. `JSON.stringify` (JSON-LD) is info with advice to escape `<`. Request-derived values are critical, everything else is a warning that asks you to confirm the HTML is trusted.
+- Findings in test code (`tests/`, `*.test.*`, `test_*.py`, fixtures, mocks, stories) are info ("in test code, not deployed"). Findings in examples and docs are capped at warning. Committed provider keys and committed `.env` files keep their full severity.
+
+### New
+- `--exclude <glob>` (repeatable) and `"exclude": [...]` in `.deployready.json` skip paths. Excluded files are never read, and the count is shown in coverage.
+
 ## 0.6.0
 
 ### Real authorization testing (role/permission matrix)
