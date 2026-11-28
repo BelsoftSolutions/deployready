@@ -1,0 +1,11 @@
+{
+  "description": "Signed-in user's id is available but the Pinecone query has no filter or namespace",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rag-no-tenant-filter",
+      "present": true,
+      "file": "app/api/ask/route.ts"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "description": "Python: model output passed to subprocess with shell=True and to eval",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "llm-output-to-sink",
+      "present": true,
+      "file": "agent.py"
+    },
+    {
+      "rule": "py-shell-injection",
+      "present": true,
+      "file": "agent.py"
+    }
+  ]
+}

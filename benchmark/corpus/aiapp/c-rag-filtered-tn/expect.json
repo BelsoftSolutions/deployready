@@ -1,0 +1,10 @@
+{
+  "description": "Hard negative: vector search filtered by user id / per-user namespace",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rag-no-tenant-filter",
+      "present": false
+    }
+  ]
+}

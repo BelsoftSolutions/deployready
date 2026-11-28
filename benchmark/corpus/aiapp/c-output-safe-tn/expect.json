@@ -1,0 +1,18 @@
+{
+  "description": "Hard negative: markdown rendering, parameterized SQL with a schema-checked object, allowlisted command",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "llm-output-to-sink",
+      "present": false
+    },
+    {
+      "rule": "agent-tool-dangerous-capability",
+      "present": false
+    },
+    {
+      "rule": "prompt-injection-system-prompt",
+      "present": false
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "Vercel AI SDK tool runs a shell command and writes files from model-chosen arguments",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "agent-tool-dangerous-capability",
+      "present": true,
+      "file": "lib/tools.ts"
+    }
+  ]
+}

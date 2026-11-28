@@ -1,0 +1,14 @@
+{
+  "description": "Hard negative: OpenAI function tools that only call fixed endpoints or use parameterized queries",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "agent-tool-dangerous-capability",
+      "present": false
+    },
+    {
+      "rule": "llm-output-to-sink",
+      "present": false
+    }
+  ]
+}

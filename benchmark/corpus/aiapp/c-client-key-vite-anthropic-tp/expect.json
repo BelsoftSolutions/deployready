@@ -1,0 +1,16 @@
+{
+  "description": "Vite front-end builds an Anthropic client from a VITE_ env key",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "llm-key-in-client",
+      "present": true,
+      "file": "src/lib/ai.ts"
+    },
+    {
+      "rule": "next-public-secret",
+      "present": true,
+      "file": "src/lib/ai.ts"
+    }
+  ]
+}

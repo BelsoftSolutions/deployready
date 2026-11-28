@@ -1,0 +1,11 @@
+{
+  "description": "Vercel AI SDK route interpolates a request field into the system prompt",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "prompt-injection-system-prompt",
+      "present": true,
+      "file": "app/api/chat/route.ts"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "description": "Hard negative: AI SDK chat route with auth, Upstash rate limit and a token cap; FastAPI route with Depends(auth) and slowapi",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "llm-route-no-auth-or-limit",
+      "present": false
+    },
+    {
+      "rule": "llm-no-max-tokens",
+      "present": false
+    },
+    {
+      "rule": "prompt-injection-system-prompt",
+      "present": false
+    },
+    {
+      "rule": "llm-output-to-sink",
+      "present": false
+    }
+  ]
+}

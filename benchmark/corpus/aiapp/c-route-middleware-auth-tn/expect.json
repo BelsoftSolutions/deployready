@@ -1,0 +1,14 @@
+{
+  "description": "Hard negative: auth and rate limiting live in Next.js middleware, so the route itself is protected",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "llm-route-no-auth-or-limit",
+      "present": false
+    },
+    {
+      "rule": "llm-no-max-tokens",
+      "present": false
+    }
+  ]
+}
