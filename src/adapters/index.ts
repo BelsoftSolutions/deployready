@@ -63,7 +63,7 @@ export async function runEngines(projectRoot: string, o: EngineStepOptions = {},
       const det = await a.detect();
       if (!det.installed) {
         // An explicitly requested engine that is missing is an error; an auto engine is just not applicable.
-        if (named.has(a.id)) skip(`${a.id} is not installed`, 'error');
+        if (named.has(a.id)) skip(a.installHint ?? `${a.id} is not installed (see docs/ENGINES.md)`, 'error');
         else skip(`${a.id} not installed (optional; see docs/ENGINES.md)`);
         continue;
       }

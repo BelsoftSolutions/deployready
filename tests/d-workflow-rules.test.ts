@@ -114,12 +114,23 @@ describe('gha-script-injection', () => {
 
 describe('gha-unpinned-action', () => {
   const src = (uses: string) => `on: push\npermissions: read-all\njobs:\n  a:\n    steps:\n      - uses: ${uses}\n`;
-  it('warns for third-party tags and branches', () => {
+  it('warns for third-party tags and branches in a workflow that holds secrets or write access', () => {
+    const withSecret = (u: string) => `on: push\njobs:\n  a:\n    steps:\n      - uses: ${u}\n        with:\n          token: \${{ secrets.DEPLOY_TOKEN }}\n`;
+    const withWrite = (u: string) => `on: push\npermissions:\n  contents: write\njobs:\n  a:\n    steps:\n      - uses: ${u}\n`;
     for (const u of ['someorg/deploy@v1', 'someorg/deploy@main', 'someorg/deploy/sub@v2.3']) {
-      const f = find(src(u), 'gha-unpinned-action');
-      expect(f).toHaveLength(1);
-      expect(f[0]!.severity).toBe('warning');
+      for (const text of [withSecret(u), withWrite(u)]) {
+        const f = find(text, 'gha-unpinned-action');
+        expect(f).toHaveLength(1);
+        expect(f[0]!.severity).toBe('warning');
+      }
     }
+  });
+  it('is info for third-party tags in a read-only workflow without secrets (GITHUB_TOKEN does not count)', () => {
+    for (const u of ['someorg/deploy@v1', 'someorg/deploy@main']) {
+      expect(find(src(u), 'gha-unpinned-action')[0]!.severity).toBe('info');
+    }
+    const ghToken = `on: push\njobs:\n  a:\n    steps:\n      - uses: someorg/x@v1\n        with:\n          token: \${{ secrets.GITHUB_TOKEN }}\n`;
+    expect(find(ghToken, 'gha-unpinned-action')[0]!.severity).toBe('info');
   });
   it('is info for actions/* and github/*', () => {
     expect(find(src('actions/checkout@v4'), 'gha-unpinned-action')[0]!.severity).toBe('info');

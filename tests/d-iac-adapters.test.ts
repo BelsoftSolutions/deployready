@@ -147,3 +147,14 @@ process.stdout.write(a[0]==='config'?${JSON.stringify(TRIVY)}:'FATAL unknown fla
     expect((await trivyAdapter.run(proj, opts)).coverage.errors[0]).toContain('trivy.dev');
   });
 });
+
+describe('missing opt-in IaC engine named in --engines', () => {
+  it('reports the install hint, not a bare "not installed"', async () => {
+    const { runEngines } = await import('../src/adapters');
+    const { trivyAdapter } = await import('../src/adapters/trivy');
+    const fake = { ...trivyAdapter, detect: async () => ({ installed: false }) } as typeof trivyAdapter;
+    const proj = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'dr-iac-'));
+    const r = await runEngines(proj, { engines: 'trivy' }, [fake]);
+    expect(JSON.stringify(r.runs)).toContain('trivy.dev');
+  });
+});

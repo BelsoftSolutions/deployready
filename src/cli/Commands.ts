@@ -123,7 +123,7 @@ export function buildProgram(): Command {
     .option('--active-url <url>', 'base URL for the active scan (default: the app found on localhost); non-loopback needs --i-own-this-target')
     .option('--exclude <glob>', 'skip paths matching this gitignore-style glob (repeatable; also "exclude" in .deployready.json); excluded paths are never read', collect, [] as string[])
     .option('--no-deps', 'skip dependency-vulnerability engines (npm/pnpm audit, OSV-Scanner, pip-audit)')
-    .option('--engines <list>', 'comma-separated engines to run (npm-audit, osv-scanner, pip-audit, semgrep, all); semgrep runs only when named; see docs/ENGINES.md')
+    .option('--engines <list>', 'comma-separated engines to run (npm-audit, osv-scanner, pip-audit, semgrep, trivy, checkov, all); semgrep, trivy and checkov run only when named; see docs/ENGINES.md')
     .option('--offline', 'skip engines that contact a network service (they send package names/versions, never source code)', false)
     .option('--semgrep-config <path-or-registry>', 'rules for the opt-in semgrep engine (never defaulted; metrics are off)')
     .option(

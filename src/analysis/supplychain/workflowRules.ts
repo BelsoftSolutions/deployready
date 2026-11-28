@@ -165,6 +165,11 @@ export function workflowFindings(relPath: string, source: string): Finding[] {
     if (job.uses) uses.push({ v: job.uses.value, line: job.uses.line });
     for (const s of job.steps) if (s.uses) uses.push({ v: s.uses.value, line: s.uses.line });
   }
+  // A moved tag matters most where the workflow holds something worth stealing: repository
+  // secrets, write permissions, or a privileged trigger. Elsewhere it is hardening advice (info).
+  const holdsSecrets =
+    RISKY_PERMISSION_TRIGGERS.some((t) => wf.triggers.has(t)) ||
+    wf.rawLines.some((l) => /\bsecrets\.(?!GITHUB_TOKEN\b)[A-Za-z_]/.test(l) || /^\s*(?:permissions:\s*write-all|[\w-]+:\s*write)\s*(?:#.*)?$/.test(l));
   const seenUses = new Set<string>();
   for (const u of uses) {
     if (seenUses.has(u.v)) continue; // the same action@ref twice in one file is one fix
@@ -180,7 +185,7 @@ export function workflowFindings(relPath: string, source: string): Finding[] {
       makeFinding({
         ...base('gha-unpinned-action', relPath),
         title: `${name} is pinned to "${ref}", not a commit SHA`,
-        severity: official ? 'info' : 'warning',
+        severity: official || !holdsSecrets ? 'info' : 'warning',
         line: u.line,
         owasp: 'A03:2025',
         cwe: 'CWE-829',

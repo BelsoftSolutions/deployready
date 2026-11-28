@@ -64,6 +64,7 @@ export const checkovAdapter: EngineAdapter = {
   id: ID,
   label: 'Checkov (infrastructure-as-code misconfiguration)',
   capabilities: ['sast'],
+  installHint: CHECKOV_INSTALL_HINT,
   networked: false,
   optIn: true,
   detect: () => detectBinary('checkov'),

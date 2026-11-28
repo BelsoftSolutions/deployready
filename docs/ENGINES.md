@@ -11,11 +11,13 @@ installed for you.
 | `osv-scanner` | `osv-scanner scan source --format json -r .` (v2) | `osv-scanner` is on PATH and a known manifest exists | Apache-2.0 (not verified here: not installed in the build container) | Package names + versions go to api.osv.dev. No source code. |
 | `pip-audit` | `pip-audit -f json --no-deps --disable-pip -r requirements.txt` | `pip-audit` is on PATH and `requirements.txt` exists | Apache-2.0 (not verified here: not installed in the build container) | Package names + versions go to PyPI / the OSV service. No source code. |
 | `semgrep` (opt-in) | `semgrep scan --config <yours> --metrics=off` | Only with `--engines semgrep` **and** `--semgrep-config` | Semgrep CE: LGPL-2.1 (not verified here; the rules you load carry their own licenses) | Local rules path: nothing. Registry id (`p/...`): rules are downloaded from semgrep.dev; your code is not uploaded. |
+| `trivy` (opt-in) | `trivy fs --scanners misconfig --format json --quiet --skip-check-update .` (falls back to `trivy config`) | Only with `--engines trivy` | Apache-2.0 (not verified here: not installed in the build container) | Nothing: only misconfiguration scanning runs, the vulnerability database is not used |
+| `checkov` (opt-in) | `checkov -d . -o json --quiet --compact --skip-download` | Only with `--engines checkov` | Apache-2.0 (not verified here: not installed in the build container) | Nothing (`--skip-download`). Exit code 1 means failed checks, a normal run |
 
 ## Flags (`deployready analyze`)
 
 - `--no-deps` skips all dependency engines.
-- `--engines <list>` runs only the named engines (`npm-audit,osv-scanner,pip-audit,semgrep` or `all`). `semgrep` never runs unless named here.
+- `--engines <list>` runs only the named engines (`npm-audit,osv-scanner,pip-audit,semgrep,trivy,checkov` or `all`). `semgrep`, `trivy` and `checkov` never run unless named here.
 - `--offline` skips every engine that contacts a network service, and records it as skipped. Native checks are unaffected. (Dependency engines are on by default, so use `--offline` for a fully offline run.)
 - `--semgrep-config <path-or-registry>` is required for Semgrep. DeployReady ships no rules and never picks a registry for you. `auto` is refused because Semgrep requires metrics for it; DeployReady always passes `--metrics=off` and disables the version check.
 
@@ -25,6 +27,32 @@ installed for you.
 - OSV-Scanner: `go install github.com/google/osv-scanner/v2/cmd/osv-scanner@latest` or a release binary from https://github.com/google/osv-scanner/releases (DeployReady does not download it).
 - pip-audit: `pipx install pip-audit`.
 - Semgrep CE: `pipx install semgrep`.
+- Trivy: see https://trivy.dev/latest/getting-started/installation/.
+- Checkov: `pipx install checkov`.
+
+DeployReady never downloads or bundles any of these tools.
+
+## IaC engines (Trivy, Checkov)
+
+Both report infrastructure-as-code misconfigurations (Terraform, Kubernetes, Dockerfiles, CloudFormation, ...) as `iac-misconfiguration` findings. The tool's check ID is in the title and in the de-duplication key.
+
+| Tool severity | DeployReady severity |
+|---|---|
+| Trivy CRITICAL | critical |
+| Trivy HIGH, MEDIUM | warning |
+| Trivy LOW, UNKNOWN | info |
+| Checkov failed check | warning (Checkov reports a severity only with a platform API key; LOW/INFO map to info) |
+
+DeployReady's own Dockerfile, compose and GitHub Actions checks are native: they need no tool and run on every scan.
+
+## SBOM
+
+`deployready sbom [path] [--output file] [--timestamp]` writes a CycloneDX 1.5 JSON software bill of materials, offline, built from your lockfiles:
+
+- **Inputs:** `package-lock.json` v1–v3, `pnpm-lock.yaml`, `yarn.lock` (v1 and Berry), `requirements.txt` (`==` pins only), `poetry.lock` and `uv.lock`.
+- **Scope:** dev and optional packages are `scope: optional`, everything else is `required`. For yarn and pnpm, dev/prod comes from `package.json` and the lockfile graph. When the lockfile cannot say, the package is listed as required. `uv.lock` and `requirements.txt` carry no dev information.
+- **Hashes:** taken from npm `integrity` fields.
+- **Reproducible:** the output is sorted and has no timestamp unless you pass `--timestamp`, so the same lockfile gives the same file.
 
 ## Severity mapping (dependency advisories)
 

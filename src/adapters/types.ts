@@ -47,6 +47,8 @@ export interface EngineAdapter {
   networked: boolean;
   /** Opt-in engines run only when named in --engines. */
   optIn?: boolean;
+  /** Shown when the engine was named in --engines but is not installed. */
+  installHint?: string;
   detect(): Promise<EngineDetection>;
   /** Cheap check on the project: does this engine apply (e.g. a lockfile exists)? */
   applicable(projectRoot: string, opts: EngineRunOptions): boolean;

@@ -60,6 +60,7 @@ export const trivyAdapter: EngineAdapter = {
   id: ID,
   label: 'Trivy (infrastructure-as-code misconfiguration)',
   capabilities: ['sast'],
+  installHint: TRIVY_INSTALL_HINT,
   networked: false,
   optIn: true,
   detect: () => detectBinary('trivy'),
