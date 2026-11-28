@@ -1,0 +1,10 @@
+{
+  "description": "Next.js route creates a PaymentIntent for an amount sent by the browser",
+  "expected": [
+    {
+      "rule": "payment-amount-from-client",
+      "present": true,
+      "file": "app/api/pay/route.ts"
+    }
+  ]
+}

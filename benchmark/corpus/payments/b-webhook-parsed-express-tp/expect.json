@@ -1,0 +1,14 @@
+{
+  "description": "Express webhook passes req.body (already parsed by express.json) to constructEvent",
+  "expected": [
+    {
+      "rule": "stripe-webhook-parsed-body",
+      "present": true,
+      "file": "app.js"
+    },
+    {
+      "rule": "stripe-webhook-unverified",
+      "present": false
+    }
+  ]
+}

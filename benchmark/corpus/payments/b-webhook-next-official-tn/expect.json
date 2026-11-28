@@ -1,0 +1,14 @@
+{
+  "description": "Official Next.js App Router webhook: raw text body + constructEvent with env secret",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "stripe-webhook-unverified",
+      "present": false
+    },
+    {
+      "rule": "stripe-webhook-parsed-body",
+      "present": false
+    }
+  ]
+}

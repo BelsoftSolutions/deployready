@@ -1,0 +1,10 @@
+{
+  "description": "FastAPI endpoint charges the amount sent in the request model",
+  "expected": [
+    {
+      "rule": "payment-amount-from-client",
+      "present": true,
+      "file": "main.py"
+    }
+  ]
+}

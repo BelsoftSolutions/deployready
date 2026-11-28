@@ -1,0 +1,10 @@
+{
+  "description": "Checkout success/cancel URLs built from the Origin header",
+  "expected": [
+    {
+      "rule": "stripe-redirect-url-from-request",
+      "present": true,
+      "file": "app/api/checkout/route.ts"
+    }
+  ]
+}
