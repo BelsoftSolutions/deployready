@@ -1,0 +1,5 @@
+{
+  "description": "Publishable / anon / analytics keys behind NEXT_PUBLIC_ are public by design",
+  "strict": true,
+  "expected": [{ "rule": "next-public-secret", "present": false }]
+}

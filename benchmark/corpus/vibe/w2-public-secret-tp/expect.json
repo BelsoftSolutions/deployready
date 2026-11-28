@@ -1,0 +1,4 @@
+{
+  "description": "A secret key behind a NEXT_PUBLIC_ name is still reported",
+  "expected": [{ "rule": "next-public-secret", "present": true, "file": "config.ts" }]
+}
