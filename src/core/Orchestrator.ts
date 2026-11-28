@@ -474,6 +474,9 @@ export class Orchestrator {
     opts: AnalyzeOptions,
     cov: CoverageRecorder,
   ): Promise<{ findings: Finding[]; authz?: AuthzMatrix }> {
+    // `--url` (loopback, already validated) names the app; the active scan targets it too
+    // unless `--active-url` says otherwise.
+    if (!opts.activeUrl && opts.url) opts = { ...opts, activeUrl: opts.url };
     const project = await loadProjectActiveConfig(projectPath);
     if (project.error) logger.warn(`Ignoring the project config: ${project.error}.`);
     const config = mergeActiveConfig(await ConfigManager.load(), project);

@@ -320,6 +320,14 @@ describe('Orchestrator: active (authenticated) scan gates', () => {
     expect(r.findings.map((f) => f.rule).sort()).toEqual(['eval-use', 'idor']);
   });
 
+  it('targets --url (not the default ports) when --active-url is absent', async () => {
+    mockActiveRun.mockResolvedValue([activeFinding]);
+    const r = await Orchestrator.analyze(dir, { ...opts, url: 'http://127.0.0.1:3456', token: fakeJwt({ sub: 'user-1' }), yes: true });
+    expect(mockFind).not.toHaveBeenCalled();
+    expect(mockActiveRun).toHaveBeenCalled();
+    expect(r.findings.map((f) => f.rule)).toContain('idor');
+  });
+
   it('a failing active scan degrades to the other results', async () => {
     mockFind.mockResolvedValue(app);
     mockActiveRun.mockRejectedValue(new Error('adapter down'));
