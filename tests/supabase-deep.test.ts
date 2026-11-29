@@ -193,6 +193,21 @@ describe('postgres/deep — views, triggers, Realtime, grants', () => {
     expect(rules(INV + 'create view public.v with ("security_invoker"=\'true\') as select * from public.invoices; alter view public.v reset ("security_invoker");')).toEqual(['view-rls-bypass:critical']);
   });
 
+  it('a sign-up trigger that writes a fixed role and puts metadata only into other columns is not an escalation (real-app benchmark 0.7.1)', () => {
+    const base = `create table public.users (id uuid primary key, username text, role text, timezone text);
+create or replace function public.handle_new_user() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.users (id, username, role, timezone)
+  values (new.id, new.raw_user_meta_data->>'username', ROLE_EXPR, coalesce(new.raw_user_meta_data->>'timezone', 'UTC'));
+  return new;
+end; $$;
+create trigger on_auth_user_created after insert on auth.users for each row execute function public.handle_new_user();`;
+    const esc = (role: string) => rules(base.replace('ROLE_EXPR', role)).filter((r) => r.startsWith('trigger-privilege-escalation'));
+    expect(esc("'user'")).toEqual([]);
+    expect(esc("coalesce(new.raw_user_meta_data->>'role', 'user')")).toEqual(['trigger-privilege-escalation:critical']);
+    expect(esc('_role')).toEqual(['trigger-privilege-escalation:critical']);
+  });
+
   it('flags a definer trigger copying new.role into a roles table, not a fixed value or app metadata', () => {
     const t = `create table public.profiles (id uuid primary key, role text default 'user');
       alter table public.profiles enable row level security;

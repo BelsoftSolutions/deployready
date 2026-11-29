@@ -442,6 +442,32 @@ interface WriteStmt {
   columns: string[];
   text: string;
   line: number;
+  /** Column -> the tokens of the value written to it, when the statement lines them up (INSERT ... VALUES). */
+  values?: Map<string, Token[]>;
+}
+
+/** Token texts of a parenthesised, comma-separated list starting after `(` at index `k`; returns the items and the index after `)`. */
+function listItems(toks: Token[], k: number): { items: Token[][]; end: number } {
+  const items: Token[][] = [];
+  let depth = 0;
+  let cur: Token[] = [];
+  let j = k;
+  for (; j < toks.length; j++) {
+    const t = toks[j]!;
+    if (t.type === 'punct' && t.value === '(') depth++;
+    if (t.type === 'punct' && t.value === ')') {
+      if (depth === 0) break;
+      depth--;
+    }
+    if (depth === 0 && t.type === 'punct' && t.value === ',') {
+      items.push(cur);
+      cur = [];
+      continue;
+    }
+    cur.push(t);
+  }
+  items.push(cur);
+  return { items, end: j + 1 };
 }
 
 /** INSERT / UPDATE statements in a function body, with target, columns written and the whole statement text (an enclosing IF condition counts as input). */
@@ -462,7 +488,18 @@ function bodyWrites(f: FunctionState): WriteStmt[] {
             if (v) cols.push(v);
           }
         }
-        out.push({ table: parts, columns: cols, text: st.text, line: st.line });
+        // INSERT INTO t (a, b) VALUES (x, y): pair each column with its value so only the role column's value counts.
+        let values: Map<string, Token[]> | undefined;
+        let after = end;
+        if (cols.length) {
+          while (after < toks.length && !(toks[after]!.type === 'punct' && toks[after]!.value === ')')) after++;
+          after++;
+          if (toks[after]?.type === 'word' && toks[after]!.value === 'values' && toks[after + 1]?.type === 'punct' && toks[after + 1]!.value === '(') {
+            const { items } = listItems(toks, after + 2);
+            if (items.length === cols.length) values = new Map(cols.map((c, i) => [c.toLowerCase(), items[i]!]));
+          }
+        }
+        out.push({ table: parts, columns: cols, text: st.text, line: st.line, values });
       } else if (t.value === 'update' && !(toks[k - 1]?.type === 'word' && (toks[k - 1]!.value === 'do' || toks[k - 1]!.value === 'for'))) {
         const { parts, end } = nameAt(toks, k + 1);
         if (!parts || toks[end]?.value !== 'set') continue;
@@ -518,7 +555,17 @@ function triggerChecks(model: DbModel, exposed: Set<string>, out: DeepIssue[]): 
         const privTable = words(target).some((x) => PRIV_TABLE_WORDS.has(x));
         const privCols = w.columns.filter((c) => PRIV_COLUMN_RE.test(c.toLowerCase()));
         if (!privTable && !privCols.length) continue;
-        const m = USER_INPUT_RE.exec(w.text);
+        // When the values line up with the columns, only input that reaches a privileged column (or any column of a
+        // role table) counts: `timezone = new.raw_user_meta_data->>'tz'` next to `role = 'user'` is not an escalation.
+        // A value that is a local variable (`_role`) may have been read from the metadata earlier: keep the whole statement.
+        const privVals = w.values && !privTable ? privCols.map((c) => w.values!.get(c.toLowerCase()) ?? []) : null;
+        const text = (v: Token[]): string => v.map((t) => t.value).join(' ');
+        // Traceable: a literal ('user', 1, null, default, 'user'::app_role) or an expression over new.<column>.
+        const literal = (v: Token[]): boolean =>
+          v.length > 0 && (v[0]!.type === 'string' || v[0]!.type === 'number' || (v.length === 1 && v[0]!.type === 'word' && /^(?:null|true|false|default)$/.test(v[0]!.value)));
+        const traceable = privVals?.every((v) => literal(v) || /\bnew\s*\./i.test(text(v)));
+        const scope = privVals && traceable ? privVals.map(text).join(' , ') : w.text;
+        const m = USER_INPUT_RE.exec(scope);
         if (!m) continue;
         const src = `new.${m[1]!.toLowerCase()}`;
         const tname = qn(t.schema, t.name);

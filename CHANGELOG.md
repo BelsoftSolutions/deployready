@@ -32,6 +32,8 @@ A trust release: fewer false alarms on real AI-built apps, one level of cross-fi
 - `cors-wildcard`: info on Supabase Edge Functions, which authenticate with a bearer token.
 - `supabase-service-role`: generated Supabase types and server paths (`lib/supabase/server.ts`, `*-server/`) are not reported. `test-utils/` and `test-helpers/` count as test code.
 - Supabase: pg_dump's quoted `WITH ("security_invoker"='true')` is read, so such views are not reported.
+- Supabase sign-up triggers: only the value written to the role column is checked, so `raw_user_meta_data` copied into a name column next to a fixed `'user'` role is not privilege escalation.
+- Encrypted env files (dotenvx, sops, gpg, age) are not reported as a committed `.env`. Feedback and waitlist POST routes are public.
 - `missing-auth-route`: Clerk `createRouteMatcher` in `middleware.ts`, shared-secret header checks, router factories mounted behind auth, and FastAPI `Annotated[..., Depends(auth)]` aliases count as guards. HTTP client calls (`axios.get('/x')`) are no longer mistaken for routes.
 - Secrets: the Supabase demo key (also as a service-role literal), the Userback widget token, storage signed-URL tokens (also in a `?token=` query), local dev database URLs, the Firebase web `apiKey`, `Basic user:pass` and word-built fixture tokens are not reported. Everything stays redacted in every output.
 
