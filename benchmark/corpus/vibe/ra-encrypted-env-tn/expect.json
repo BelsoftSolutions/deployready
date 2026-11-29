@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): an encrypted env file (dotenvx / sops) is committed on purpose",
+  "strict": true,
+  "expected": [{ "rule": "env-not-ignored", "present": false }, { "rule": "env-committed", "present": false }]
+}

@@ -72,6 +72,8 @@ const ENV_TEMPLATES = new Set(['.env.example', '.env.sample', '.env.template']);
 
 /** `.env` or any `.env.<suffix>` (staging, development, local, ...). */
 export function isEnvFile(name: string): boolean {
+  // An encrypted env (dotenvx / sops / gpg / age) is meant to be committed and holds no readable secret.
+  if (/\.(?:encrypted|enc|gpg|age|asc|sops|vault)$/i.test(name)) return false;
   return name === '.env' || name.startsWith('.env.');
 }
 
