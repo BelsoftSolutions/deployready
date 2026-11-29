@@ -31,6 +31,8 @@ export interface TextSpan {
   expressionStarts: number[];
   /** String or template literal that is an operand of a `+` chain that also has a non-literal operand. */
   concatenatedWithNonLiteral: boolean;
+  /** Template literal used as a tagged template (`sql\`...\``): the tag's source text, e.g. `sql`, `Prisma.sql`. */
+  tag?: string;
 }
 
 export interface CodeContext {
@@ -89,6 +91,7 @@ function build(source: string): CodeContext | null {
 
   const spans: TextSpan[] = [];
   const concatenated = new Set<Ast>();
+  const tags = new Map<Ast, string>();
 
   const isLiteralOperand = (n: Ast): boolean =>
     n.type === 'StringLiteral' ||
@@ -145,6 +148,11 @@ function build(source: string): CodeContext | null {
       case 'JSXText':
         push({ kind: 'jsx', start, end, literalStart: start, literalEnd: end, expressionStarts: [], concatenatedWithNonLiteral: false }, start, end);
         break;
+      case 'TaggedTemplateExpression': {
+        const tag = n.tag as Ast;
+        tags.set(n.quasi as Ast, source.slice(tag.start ?? 0, tag.end ?? 0));
+        break;
+      }
       case 'TemplateLiteral': {
         const exprs = n.expressions as Ast[];
         const expressionStarts = exprs.map((e) => e.start ?? 0);
@@ -163,6 +171,7 @@ function build(source: string): CodeContext | null {
               literalEnd: end,
               expressionStarts,
               concatenatedWithNonLiteral: concatenated.has(n),
+              ...(tags.has(n) ? { tag: tags.get(n) } : {}),
             },
             start,
             end,

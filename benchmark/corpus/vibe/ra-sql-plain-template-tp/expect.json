@@ -1,0 +1,10 @@
+{
+  "description": "Twin of ra-neon-sql-tag-tn: an untagged single-line template passed to pool.query interpolates the value",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": true
+    }
+  ]
+}

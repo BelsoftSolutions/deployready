@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): Neon / postgres.js sql`` tagged templates bind ${} values as parameters",
+  "strict": true,
+  "expected": [{ "rule": "sql-injection", "present": false }]
+}

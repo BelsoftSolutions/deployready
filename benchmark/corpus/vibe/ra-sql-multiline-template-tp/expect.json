@@ -1,0 +1,11 @@
+{
+  "description": "Twin: a plain (untagged) template passed to db.query interpolates the value into the SQL text",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": true
+    }
+  ],
+  "knownGap": "Multi-line plain template: the ${} value sits on a line without an SQL keyword, and the line rule only looks at expressions on the keyword line (0.7.1 known gap)"
+}

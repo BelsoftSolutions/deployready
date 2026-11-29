@@ -113,6 +113,9 @@ function sqlStringIsBuilt(c: RuleContext): boolean {
   if (span.kind === 'jsx') return false;
   if (span.concatenatedWithNonLiteral) return true;
   if (span.kind === 'string') return false;
+  // sql`... ${x}` (postgres.js, Neon, @vercel/postgres, Drizzle, Slonik, Prisma.sql / $queryRaw): the tag receives the
+  // values separately and binds them as parameters. String.raw is plain text, so it does not count.
+  if (span.tag !== undefined && !/^String\.raw$/.test(span.tag)) return false;
   const from = cc.offsetOf(c.lineNo, col);
   const lineEnd = cc.offsetOf(c.lineNo, c.line.length);
   return span.expressionStarts.some((e) => e > from && e <= lineEnd);
