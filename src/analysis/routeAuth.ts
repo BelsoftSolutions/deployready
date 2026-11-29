@@ -46,6 +46,11 @@ const GUARD_RE = new RegExp(
     '\\bcurrent_user\\b',
     '\\breq\\.(?:user|auth|session\\.user)\\b',
     '\\brequest\\.user\\b',
+    // Shared-secret / API-key checks: reading an auth or secret header in the handler (`x-admin-secret`, `authorization`).
+    '\\.headers\\.get\\(\\s*[\'"](?:authorization|x-[\\w-]*(?:secret|api-?key|token|auth)[\\w-]*)[\'"]\\s*\\)',
+    '\\bgetAuth\\w*\\s*\\(',
+    '\\bverify\\w*(?:Auth|Admin|Secret|Signature|Session|Token|Key)\\w*\\s*\\(',
+    '\\bisAdmin\\w*\\s*\\(',
   ].join('|'),
 );
 
@@ -108,10 +113,45 @@ function handlerHasGuard(route: Route, source: string | undefined, aliases: Set<
   return GUARD_RE.test(handlerSource(route, source));
 }
 
+const MIDDLEWARE_FILE_RE = /^(?:src\/)?(?:middleware|proxy)\.[cm]?[jt]s$/;
+const ROUTE_MATCHER_RE = /\b(?:const|let)\s+(\w+)\s*=\s*createRouteMatcher\s*\(\s*\[([^\]]{0,2000})\]/g;
+const MIDDLEWARE_ENFORCES_RE = /\.protect\s*\(|redirect\s*\(|status\s*:\s*40[13]|sessionClaims|\brole\b|has\s*\(\s*\{/;
+
+/**
+ * Next.js middleware guards (Clerk `createRouteMatcher(['/admin(.*)'])` used with `auth.protect()` / a role check /
+ * a redirect): the URL patterns it protects, as regexes. Public-route matchers (`isPublicRoute`) are not guards.
+ */
+export function nextMiddlewareGuards(sources: Map<string, string>): RegExp[] {
+  const out: RegExp[] = [];
+  for (const [file, src] of sources) {
+    if (!MIDDLEWARE_FILE_RE.test(file) || !MIDDLEWARE_ENFORCES_RE.test(src)) continue;
+    ROUTE_MATCHER_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = ROUTE_MATCHER_RE.exec(src)) !== null) {
+      const name = m[1]!;
+      if (/public|ignored|open|unprotected/i.test(name) || !/admin|protect|private|auth|dashboard|secure|member|user|app/i.test(name)) continue;
+      if (!new RegExp(`\\b${name}\\s*\\(`).test(src.slice(m.index + m[0].length))) continue;
+      for (const lit of m[2]!.matchAll(/['"`]([^'"`]{1,200})['"`]/g)) {
+        const pat = lit[1]!;
+        if (!pat.startsWith('/')) continue;
+        // Clerk/path-to-regexp style: '/admin(.*)', '/dashboard/:path*'. Anything else is matched literally.
+        const re = pat.replace(/[.+?^${}|[\]\\]/g, (c) => (c === '.' ? '\\.' : `\\${c}`)).replace(/\\\(\\\.\*\\\)|\(\\\.\*\)/g, '.*').replace(/:\w+\*/g, '.*').replace(/:\w+/g, '[^/]+');
+        try {
+          out.push(new RegExp(`^${re}$`));
+        } catch {
+          /* unreadable pattern: no guard */
+        }
+      }
+    }
+  }
+  return out;
+}
+
 export function unauthenticatedRoutes(routes: Route[], sources: Map<string, string>): UnauthRoute[] {
   const code = routes.filter((r) => r.source !== 'openapi');
   const projectUsesAuth = code.some((r) => r.guarded) || [...sources.values()].some((s) => GUARD_RE.test(s));
   const aliases = authAliases(sources);
+  const middleware = nextMiddlewareGuards(sources);
   const out: UnauthRoute[] = [];
   const seen = new Set<string>();
 
@@ -124,6 +164,7 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     if (!admin && !mutating) continue;
     if (!admin && method !== 'DELETE' && (!projectUsesAuth || PUBLIC_POST_RE.test(r.path))) continue;
     if (handlerHasGuard(r, sources.get(r.file), aliases)) continue;
+    if (middleware.some((re) => re.test(r.path))) continue;
 
     const key = `${method} ${r.path} ${r.file}`;
     if (seen.has(key)) continue;
