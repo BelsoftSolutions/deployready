@@ -45,6 +45,9 @@ export function jwtPayload(token: string): Record<string, unknown> | null {
   }
 }
 
+/** Lower-case words joined by _ or - (`not_a_valid_l402_token`): how people write fixtures, not how tokens look. */
+const WORDY_FIXTURE_RE = /^[a-z0-9]+(?:[_-][a-z0-9]+){2,}$/;
+const FIXTURE_WORD_RE = /(?:^|[_-])(?:invalid|not|fake|dummy|test|bad|wrong|expired|example|sample|mock|placeholder|bogus|garbage)(?:$|[_-])/;
 const mixed = (s: string): boolean => /\d/.test(s) && /[a-z]/.test(s) && /[A-Z]/.test(s);
 
 export const DETECTORS: Detector[] = [
@@ -156,6 +159,8 @@ export const DETECTORS: Detector[] = [
     group: 1,
     confidence: 'high',
     validate: (m) => {
+      // `Bearer not_a_valid_token`, `Bearer fake-test-token-123`: a fixture written in words, not a credential.
+      if (WORDY_FIXTURE_RE.test(m[1] ?? '') && FIXTURE_WORD_RE.test(m[1] ?? '')) return { confidence: 'low', secret: false, id: 'fixture-token' };
       // `Authorization: Bearer <Supabase anon key>` (or a local demo key) is the public key, not a credential.
       const payload = jwtPayload(m[1] ?? '');
       if (payload?.iss === 'supabase-demo') return { confidence: 'low', secret: false, id: 'supabase-demo-jwt' };
@@ -172,7 +177,10 @@ export const DETECTORS: Detector[] = [
     validate: (m) => {
       try {
         const dec = Buffer.from(m[1] ?? '', 'base64').toString('utf8');
-        return /^[\x20-\x7e]{1,200}:[\x20-\x7e]{1,200}$/.test(dec) ? { confidence: 'high', secret: true } : null;
+        if (!/^[\x20-\x7e]{1,200}:[\x20-\x7e]{1,200}$/.test(dec)) return null;
+        // `Basic dXNlcjpwYXNz` is user:pass, the textbook example.
+        if (/^(?:user(?:name)?|admin|test|foo|demo|john|alice|bob):(?:pass(?:word)?|secret|test|bar|demo|123456|changeme)$/i.test(dec)) return { confidence: 'low', secret: false, id: 'fixture-basic-auth' };
+        return { confidence: 'high', secret: true };
       } catch {
         return null;
       }
