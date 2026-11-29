@@ -123,6 +123,22 @@ function assignments(lines: string[], from: number, to: number): Array<{ name: s
   return out;
 }
 
+/**
+ * URL taint of a sink argument, following one plain assignment when the argument is a bare name:
+ * `url = f"https://api.github.com/repos/{owner}/{repo}"` then `client.get(url)` fixes the origin (path taint only).
+ * Reassigned or appended-to names are not followed.
+ */
+export function pyResolvedUrlTaint(fn: PyFunction, lines: string[], lineIdx: number, expr: string, names: Set<string>): UrlTaint {
+  const direct = pyUrlTaint(expr, names);
+  const name = /^\s*(\w+)\s*$/.exec(expr)?.[1];
+  if (direct !== 'origin' || !name) return direct;
+  const asg = assignments(lines, fn.defLine + 1, lineIdx - 1).filter((a) => a.name === name);
+  if (asg.length !== 1) return direct;
+  if (new RegExp(`^\\s*${name}\\s*\\+=`).test(pyCode(lines[asg[0]!.line]!))) return direct;
+  const via = pyUrlTaint(asg[0]!.rhs, names);
+  return via === 'origin' ? direct : via;
+}
+
 /** Names inside a function that hold request data (taint-lite: direct reads, route parameters, simple propagation). */
 export function pyTaintedNames(fn: PyFunction, lines: string[]): Set<string> {
   const names = new Set<string>();

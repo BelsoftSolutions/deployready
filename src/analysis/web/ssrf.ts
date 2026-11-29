@@ -5,7 +5,7 @@
 import type { Finding } from '../../types';
 import { webFinding, pyCode } from './common';
 import { collectImports, calleeName, chainOf, guardStrength, isJsPath, lineOf, parseCached, scopeChain, snippet, unwrap, urlTaint, walk, type N, type Scope } from './taint';
-import { findPyFunctions, pyGuard, pyTaintedNames, pyUrlTaint } from './pyTaint';
+import { findPyFunctions, pyGuard, pyTaintedNames, pyUrlTaint, pyResolvedUrlTaint } from './pyTaint';
 
 const HTTP_MODULES = new Set(['axios', 'got', 'needle', 'request', 'undici', 'node-fetch', 'cross-fetch', 'isomorphic-fetch', 'superagent', 'ky', 'ofetch', 'http', 'https', 'node:http', 'node:https', 'phin', 'bent', 'urllib', 'follow-redirects', 'node:undici']);
 const CLIENT_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'del', 'head', 'options', 'request', 'fetch', 'stream', 'send']);
@@ -187,7 +187,7 @@ export function ssrfPython(relPath: string, source: string, lines: string[]): Fi
       let urlArg: string = args.find((a) => /^url\s*=/.test(a))?.replace(/^url\s*=\s*/, '') ?? '';
       if (!urlArg) urlArg = (isRequestFn && args.length > 1 && /^["'][A-Za-z]+["']$/.test(args[0]!) ? args[1] : args[0]) ?? '';
       if (/^\w+\s*=/.test(urlArg) && !/^url\s*=/.test(urlArg)) continue; // keyword argument that is not the URL
-      const t = pyUrlTaint(urlArg, names);
+      const t = pyResolvedUrlTaint(fn, lines, i, urlArg, names);
       if (t !== 'origin') continue;
       if (pyGuard(lines, fn, i, urlArg, names, 'request') === 'strong') continue;
       if (seen.has(i)) continue;
