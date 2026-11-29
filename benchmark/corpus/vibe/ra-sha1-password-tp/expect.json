@@ -1,0 +1,5 @@
+{
+  "description": "Real-app benchmark counterpart: SHA-1 used to store a password is still a warning",
+  "strict": false,
+  "expected": [{ "rule": "weak-hash", "severity": "warning", "present": true, "file": "lib/users.js" }]
+}

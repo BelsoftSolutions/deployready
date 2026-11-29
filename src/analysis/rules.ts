@@ -40,6 +40,20 @@ export interface RuleRefinement {
   recommendation?: string;
 }
 
+/**
+ * MD5 / SHA-1 are mostly used for ids, cache keys and dedupe (fine). A warning only when the surrounding lines are about
+ * passwords, tokens or signatures; the HaveIBeenPwned range API requires SHA-1 and is skipped.
+ */
+const WEAK_HASH_SECURITY_RE = /passw|passwd|\bpwd\b|secret|token|signature|\bsign(?:ed|ing)?\b|hmac|credential|\botp\b|\bauth/i;
+function refineWeakHash({ source, lineNo }: RuleContext): RuleRefinement | undefined {
+  const lines = source.split('\n');
+  const near = (k: number): string => lines.slice(Math.max(0, lineNo - 1 - k), lineNo + k).join('\n');
+  if (/pwned|hibp/i.test(near(5))) return { skip: true };
+  if (/usedforsecurity\s*=\s*False/.test(near(0))) return { skip: true };
+  if (!WEAK_HASH_SECURITY_RE.test(near(2))) return { severity: 'info', title: 'MD5/SHA-1 hash (fine for ids and cache keys, not for passwords or signatures)' };
+  return undefined;
+}
+
 export interface LineRule {
   rule: string;
   title: string;
@@ -363,6 +377,7 @@ const JS_RULES: LineRule[] = [
     category: 'security',
     re: /createHash\s*\(\s*['"](?:md5|sha1)['"]/i,
     exts: JS,
+    refine: refineWeakHash,
     owasp: 'A04:2025',
     cwe: 'CWE-327',
     recommendation:
@@ -611,6 +626,7 @@ const PY_RULES: LineRule[] = [
     category: 'security',
     re: /hashlib\.(?:md5|sha1)\s*\(/,
     exts: PY,
+    refine: refineWeakHash,
     owasp: 'A04:2025',
     cwe: 'CWE-327',
     recommendation: 'Use hashlib.sha256+ for integrity and bcrypt/argon2/scrypt for passwords — never MD5/SHA1.',

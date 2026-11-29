@@ -23,7 +23,7 @@ export interface UnauthRoute {
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 export const ADMIN_PATH_RE = /(?:^|\/)admin(?:$|[/_-])/i;
 const PUBLIC_POST_RE =
-  /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth|token|refresh|session|webhooks?|callback|contact|subscribe|newsletter|forgot[-_]?password|reset[-_]?password|verify|health|graphql|\[\.\.\.nextauth\])(?:$|[/_.-])/i;
+  /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth|token|refresh|session|webhooks?|callback|contact|subscribe|newsletter|forgot[-_]?password|reset[-_]?password|verify|health|graphql|(?:re)?captcha|\[\.\.\.nextauth\])(?:$|[/_.-])/i;
 
 /** In-handler guard calls and decorators the route graph does not model. */
 const GUARD_RE = new RegExp(
