@@ -423,6 +423,15 @@ export class BabelAdapter implements ParserAdapter {
         fileMounts.push({ obj, scope, prefixes, source: src, guarded, guardNames });
         return;
       }
+      // Router factories: `v1.use('/budgets', auth, budgetRoutes(controllers))` / `require('./budgets')(deps)`.
+      if (target.type === 'CallExpression') {
+        const callee = target.callee as Node;
+        const viaRequire = moduleSource(callee);
+        const viaImport = callee.type === 'Identifier' ? bindings.get(callee.name) : undefined;
+        const factory = viaRequire ?? (viaImport && (viaImport.startsWith('.') || isRouterSpecifier(viaImport)) ? viaImport : undefined);
+        if (factory) fileMounts.push({ obj, scope, prefixes, source: factory, guarded, guardNames });
+        return;
+      }
       if (allowFunctions && (target.type === 'FunctionExpression' || target.type === 'ArrowFunctionExpression')) {
         addLocalMount(target, { obj, scope, prefixes });
         return;
