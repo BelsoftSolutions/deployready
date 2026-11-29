@@ -1,0 +1,10 @@
+{
+  "description": "Hard negative: the helper only fetches hosts from an allowlist",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "ssrf",
+      "present": false
+    }
+  ]
+}

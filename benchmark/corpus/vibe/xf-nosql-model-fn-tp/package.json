@@ -1,0 +1,9 @@
+{
+  "name": "xf-case",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "express": "^4.19.0",
+    "mongoose": "^8.0.0"
+  }
+}

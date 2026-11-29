@@ -1,0 +1,10 @@
+{
+  "description": "Hard negative: the model reply goes to a helper that only logs it or uses it as text, never as code, SQL or HTML",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "llm-output-to-sink",
+      "present": false
+    }
+  ]
+}

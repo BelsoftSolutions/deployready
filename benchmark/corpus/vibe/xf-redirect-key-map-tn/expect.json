@@ -1,0 +1,10 @@
+{
+  "description": "Hard negative: the helper maps a short key to a fixed internal URL; other callers pass constants",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "open-redirect",
+      "present": false
+    }
+  ]
+}

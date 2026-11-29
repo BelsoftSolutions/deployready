@@ -1,0 +1,10 @@
+{
+  "description": "Route passes req.query.url to an imported helper that fetches it (SSRF across files)",
+  "expected": [
+    {
+      "rule": "ssrf",
+      "present": true,
+      "file": "routes/preview.js"
+    }
+  ]
+}

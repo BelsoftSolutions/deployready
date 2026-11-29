@@ -80,7 +80,7 @@ function keyName(p: N): string | null {
 
 export function nosqlJs(relPath: string, source: string, ctx: { mongo: boolean; sanitized: boolean }): Finding[] {
   if (!isJsPath(relPath)) return [];
-  if (!/\$where|\.(?:find|findOne|update|updateOne|updateMany|deleteOne|deleteMany|remove|count|countDocuments|replaceOne|findOneAnd\w+|distinct)\s*\(/.test(source)) return [];
+  if (!NOSQL_PREFILTER.test(source)) return [];
   const ast = parseCached(relPath, source);
   if (!ast) return [];
   const out: Finding[] = [];
@@ -117,52 +117,68 @@ export function nosqlJs(relPath: string, source: string, ctx: { mongo: boolean; 
       return;
     }
     // (b) operator injection
-    if (n.type !== 'CallExpression' || !ctx.mongo || ctx.sanitized) return;
-    const callee = unwrap(n.callee);
-    if (callee.type !== 'MemberExpression' || callee.computed || callee.property.type !== 'Identifier') return;
-    if (!FILTER_METHODS.has(callee.property.name)) return;
-    const recv = chainOf(callee.object);
-    const recvName = recv ? recv[recv.length - 1]! : unwrap(callee.object).type === 'CallExpression' && unwrap(callee.object).callee.property?.name === 'collection' ? 'collection' : '';
-    if (!recvName || !MONGO_RECEIVER(recvName)) return;
-    const filter = n.arguments[0] ? unwrap(n.arguments[0]) : null;
-    if (!filter || isFunctionNode(filter)) return;
-    const chain = scopeChain(ancestors, ast);
-    let reason: string | null = null;
-    if (isTainted(filter, chain, { objectish: true }) && filter.type !== 'ObjectExpression') reason = 'the whole filter comes from the request';
-    else if (filter.type === 'ObjectExpression') {
-      for (const p of filter.properties) {
-        if (p.type === 'SpreadElement' && isTainted(p.argument, chain, { objectish: true })) reason = 'the filter spreads request data';
-        else if (p.type === 'ObjectProperty' && !p.computed) {
-          const v = unwrap(p.value);
-          if (v.type !== 'ObjectExpression' && isTainted(v, chain, { objectish: true }) && !typeChecked(v, ancestors, chain)) reason = `the "${keyName(p) ?? 'field'}" value is taken from the request without a type check`;
-        }
-        if (reason) break;
-      }
-    }
+    if (!ctx.mongo || ctx.sanitized) return;
+    const reason = nosqlFilterReason(n, ancestors, ast);
     if (!reason) return;
-    // `{ _id: req.body.id, author: user.email }`: another condition pins the query to the caller
-    if (filter.type === 'ObjectExpression' && filter.properties.some((p: N) => p.type === 'ObjectProperty' && !p.computed && isCallerScope(unwrap(p.value), chain))) return;
     const line = lineOf(n);
     const fnNode = [...ancestors].reverse().find((a) => isFunctionNode(a));
     if (seen.has(line) || (fnNode && reported.has(fnNode))) return;
     if (fnNode) reported.add(fnNode);
     seen.add(line);
-    out.push(
-      webFinding({
-        rule: 'nosql-injection',
-        title: 'NoSQL operator injection: request data used directly in a query filter',
-        severity: 'warning',
-        file: relPath,
-        line,
-        description: `A MongoDB filter is built so that ${reason}. With JSON bodies or qs-style query strings an attacker can send { "$ne": null } or { "$gt": "" } instead of a string, matching other users' records or bypassing a login check.`,
-        recommendation: 'Cast request values to the expected type before querying (String(x), Number(x), ObjectId), validate the body with zod/joi, or add express-mongo-sanitize.',
-        cwe: 'CWE-943',
-        owasp: 'A05:2025',
-        evidence: snippet(source, n),
-      }),
-    );
+    out.push(nosqlOperatorFinding(relPath, line, reason, snippet(source, n)));
   });
   return out;
+}
+
+export const NOSQL_PREFILTER = /\$where|\.(?:find|findOne|update|updateOne|updateMany|deleteOne|deleteMany|remove|count|countDocuments|replaceOne|findOneAnd\w+|distinct)\s*\(/;
+
+export function nosqlOperatorFinding(file: string, line: number, reason: string, evidence: string): Finding {
+  return webFinding({
+    rule: 'nosql-injection',
+    title: 'NoSQL operator injection: request data used directly in a query filter',
+    severity: 'warning',
+    file,
+    line,
+    description: `A MongoDB filter is built so that ${reason}. With JSON bodies or qs-style query strings an attacker can send { "$ne": null } or { "$gt": "" } instead of a string, matching other users' records or bypassing a login check.`,
+    recommendation: 'Cast request values to the expected type before querying (String(x), Number(x), ObjectId), validate the body with zod/joi, or add express-mongo-sanitize.',
+    cwe: 'CWE-943',
+    owasp: 'A05:2025',
+    evidence,
+  });
+}
+
+/**
+ * Is `n` a MongoDB filter call (`col.findOne(filter)`) whose filter carries request-controlled objects under `chain`?
+ * Returns the reason text, or null. Reusable sink matcher: the cross-file flow check calls it with a scope chain where
+ * one parameter is tainted. The caller decides whether the project uses MongoDB / a sanitizer.
+ */
+export function nosqlFilterReason(n: N, ancestors: N[], ast: N, chainIn?: Scope[]): string | null {
+  if (n.type !== 'CallExpression') return null;
+  const callee = unwrap(n.callee);
+  if (callee.type !== 'MemberExpression' || callee.computed || callee.property.type !== 'Identifier') return null;
+  if (!FILTER_METHODS.has(callee.property.name)) return null;
+  const recv = chainOf(callee.object);
+  const recvName = recv ? recv[recv.length - 1]! : unwrap(callee.object).type === 'CallExpression' && unwrap(callee.object).callee.property?.name === 'collection' ? 'collection' : '';
+  if (!recvName || !MONGO_RECEIVER(recvName)) return null;
+  const filter = n.arguments[0] ? unwrap(n.arguments[0]) : null;
+  if (!filter || isFunctionNode(filter)) return null;
+  const chain = chainIn ?? scopeChain(ancestors, ast);
+  let reason: string | null = null;
+  if (isTainted(filter, chain, { objectish: true }) && filter.type !== 'ObjectExpression') reason = 'the whole filter comes from the request';
+  else if (filter.type === 'ObjectExpression') {
+    for (const p of filter.properties) {
+      if (p.type === 'SpreadElement' && isTainted(p.argument, chain, { objectish: true })) reason = 'the filter spreads request data';
+      else if (p.type === 'ObjectProperty' && !p.computed) {
+        const v = unwrap(p.value);
+        if (v.type !== 'ObjectExpression' && isTainted(v, chain, { objectish: true }) && !typeChecked(v, ancestors, chain)) reason = `the "${keyName(p) ?? 'field'}" value is taken from the request without a type check`;
+      }
+      if (reason) break;
+    }
+  }
+  if (!reason) return null;
+  // `{ _id: req.body.id, author: user.email }`: another condition pins the query to the caller
+  if (filter.type === 'ObjectExpression' && filter.properties.some((p: N) => p.type === 'ObjectProperty' && !p.computed && isCallerScope(unwrap(p.value), chain))) return null;
+  return reason;
 }
 
 function isConstantish(e: N, chain: Scope[]): boolean {
@@ -179,7 +195,7 @@ function isConstantish(e: N, chain: Scope[]): boolean {
 }
 
 /** `typeof x === 'string'` somewhere in the function around the call, or a Number/String cast, counts as a type check. */
-function typeChecked(value: N, ancestors: N[], chain: Scope[]): boolean {
+export function typeChecked(value: N, ancestors: N[], chain: Scope[]): boolean {
   void value;
   void chain;
   for (let i = ancestors.length - 1; i >= 0; i--) {
