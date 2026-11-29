@@ -99,6 +99,12 @@ export function analyzeSql(files: SqlFile[], opts: RlsOptions = {}): SqlAnalysis
   }
 }
 
+/**
+ * An INSERT-only open policy lets anyone add rows (spam, forged records under another user's id) but not read or
+ * change existing ones: a warning. Unless inserting a row *grants* something: a role, a membership, credits, a plan.
+ */
+const GRANTS_ACCESS_RE = /role|permission|admin|member|subscription|premium|entitle|credit|balance|wallet|plan|tier|grant|invit|session|token|key|auth|access/i;
+
 export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue[] {
   const cfg = opts.config ?? {};
   const exposed = new Set((cfg.exposedSchemas ?? DEFAULT_EXPOSED).map((s) => s.trim().replace(/"/g, '')));
@@ -146,7 +152,8 @@ export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue
       const reads = list.filter((o) => o.cmd === 'select');
       const writes = list.filter((o) => o.cmd !== 'select');
       let severity: RlsSeverity | null = null;
-      if (verdict.level === 'sensitive') severity = 'critical';
+      const insertOnly = list.every((o) => o.cmd === 'insert');
+      if (verdict.level === 'sensitive') severity = insertOnly && !GRANTS_ACCESS_RE.test(t.name) ? 'warning' : 'critical';
       else if (writes.length > 0) severity = 'warning';
       else if (verdict.level === 'unknown') severity = 'warning';
       if (!severity) continue; // a public table that is only readable: intended

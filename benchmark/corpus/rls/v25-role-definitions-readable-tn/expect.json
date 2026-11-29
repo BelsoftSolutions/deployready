@@ -1,0 +1,8 @@
+{
+  "description": "Role definitions (no per-user column) readable by signed-in users so the UI can show plans and menus: intended",
+  "strict": true,
+  "expected": [
+    { "rule": "rls-permissive-policy", "present": false },
+    { "rule": "rls-not-enabled", "present": false }
+  ]
+}

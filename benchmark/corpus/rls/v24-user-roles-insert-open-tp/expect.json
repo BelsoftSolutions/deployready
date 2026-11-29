@@ -1,0 +1,7 @@
+{
+  "description": "INSERT with check (true) on user_roles: any signed-in user can make themselves admin. Insert-only, but the row grants access, so critical",
+  "strict": true,
+  "expected": [
+    { "rule": "rls-permissive-policy", "present": true, "severity": "critical", "file": "supabase/migrations/20240101000000_init.sql" }
+  ]
+}
