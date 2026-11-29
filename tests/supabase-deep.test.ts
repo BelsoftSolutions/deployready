@@ -159,6 +159,11 @@ describe('postgres/deep — SECURITY DEFINER functions', () => {
     expect(rules(INV + "create function public.who(u uuid) returns jsonb language sql security definer set search_path = '' as $$ select to_jsonb(i) from public.invoices i where user_id = u $$;")).toEqual(['security-definer-rls-bypass:critical']);
   });
 
+  it('pg_dump quoting: RETURNS "trigger" is a trigger function (not an RPC), RETURNS "boolean" a scalar', () => {
+    expect(rules(INV + 'CREATE OR REPLACE FUNCTION "public"."on_new"() RETURNS "trigger" LANGUAGE "plpgsql" SECURITY DEFINER SET "search_path" TO \'public\' AS $$ begin insert into public.invoices (user_id) values (new.id); return new; end $$;')).toEqual([]);
+    expect(rules(INV + 'CREATE FUNCTION "public"."has"("u" "uuid") RETURNS "boolean" LANGUAGE "sql" SECURITY DEFINER SET "search_path" TO \'\' AS $$ select exists (select 1 from public.invoices where user_id = u) $$;')).toEqual(['security-definer-rls-bypass:warning']);
+  });
+
   it('missing search_path is a CWE-426 warning in any project schema, not in Supabase-owned ones', () => {
     const i = objects('create function private.h() returns int language sql security definer as $$ select 1 $$;');
     expect(i.map((x) => [x.rule, x.severity, x.cwe])).toEqual([['security-definer-search-path', 'warning', 'CWE-426']]);

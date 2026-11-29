@@ -1117,7 +1117,8 @@ class Replayer {
     };
     while (!c.done()) {
       if (c.eat('returns')) {
-        f.returns = textOf(this.optionValue(c), this.src).toLowerCase();
+        // pg_dump quotes type names: RETURNS "trigger", RETURNS SETOF "public"."t", RETURNS "uuid".
+        f.returns = textOf(this.optionValue(c), this.src).toLowerCase().replace(/"/g, '');
         continue;
       }
       if (c.eat('language')) {
