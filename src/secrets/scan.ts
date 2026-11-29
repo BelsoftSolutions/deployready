@@ -5,7 +5,7 @@
  *   - redaction masks every candidate whose value is not a clear placeholder;
  *   - detection reports only spans that survive stricter, confidence-based checks.
  */
-import { DETECTORS, type Confidence } from './detectors';
+import { DETECTORS, jwtPayload, type Confidence } from './detectors';
 import { entropy, isBenignConfigValue, isCodeLike, isExampleKeyBody, isMetaKey, isNonSecretValue, isPasswordKey, isPlaceholder, isSecretKey } from './placeholder';
 
 export type SpanKind = 'shape' | 'url-credentials' | 'query' | 'header' | 'kv';
@@ -237,8 +237,12 @@ export function detectionConfidence(s: SecretSpan): Confidence | null {
       if (s.id === 'url-token') return 'low';
       if (s.id === 'connection-string-dev-default') return null;
       return s.id === 'connection-string-credentials' ? 'high' : 'low';
-    case 'query':
+    case 'query': {
+      // A Supabase Storage signed-URL token (`?token=<jwt with url/iat/exp>`) grants read of one object: not a secret.
+      const p = /^eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+$/.test(v) ? jwtPayload(v) : null;
+      if (p && typeof p.url === 'string' && p.role === undefined && p.sub === undefined) return null;
       return v.length >= 16 && entropy(v) >= 3.5 ? 'low' : null;
+    }
     case 'header':
       return v.length >= 8 ? 'low' : null;
     case 'kv': {
