@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): Bolt keeps migrations the user discarded in .bolt/supabase_discarded_migrations; they never ran",
+  "strict": true,
+  "expected": [{ "rule": "rls-not-enabled", "present": false }]
+}

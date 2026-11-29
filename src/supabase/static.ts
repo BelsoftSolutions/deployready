@@ -93,10 +93,20 @@ export function isClientFile(relPath: string, source: string, vite: boolean): bo
   return vite && /^(?:src|app|components)\//.test(relPath);
 }
 
+function isSupabaseDemoJwt(jwt: string): boolean {
+  try {
+    const payload = JSON.parse(Buffer.from(jwt.split('.')[1] ?? '', 'base64url').toString('utf8'));
+    return payload?.iss === 'supabase-demo';
+  } catch {
+    return false;
+  }
+}
+
 function hasServiceKeyLiteral(line: string): boolean {
   if (SB_SECRET_RE.test(line)) return true;
   for (const m of line.matchAll(JWT_RE)) {
-    if (classifyKey(m[0]).kind === 'service_role') return true;
+    // The local `supabase start` demo keys (iss "supabase-demo") are the same on every machine and only open a local stack.
+    if (classifyKey(m[0]).kind === 'service_role' && !isSupabaseDemoJwt(m[0])) return true;
   }
   return false;
 }

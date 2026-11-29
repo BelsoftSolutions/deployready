@@ -44,6 +44,8 @@ export interface CodeContext {
   templateHasExpressions(line: number, column: number): boolean;
   /** Absolute offset of a 1-based line / 0-based column. */
   offsetOf(line: number, column: number): number;
+  /** True when the position is inside a `//` or `/* *\/` comment. */
+  inComment(line: number, column: number): boolean;
   /** Source text before the literal that holds the position, for "is this an argument of query(...)" checks. */
   readonly source: string;
 }
@@ -66,15 +68,30 @@ export function getCodeContext(relPath: string, source: string): CodeContext | n
 
 function build(source: string): CodeContext | null {
   let ast: unknown;
+  let comments: Array<{ start: number; end: number }> = [];
   try {
-    ast = parse(source, {
+    const file = parse(source, {
       sourceType: 'unambiguous',
       errorRecovery: true,
       plugins: ['typescript', 'jsx', 'decorators-legacy', 'classProperties', 'topLevelAwait', 'importAssertions'],
-    }).program;
+    });
+    ast = file.program;
+    comments = (file.comments ?? []).map((c) => ({ start: c.start ?? 0, end: c.end ?? 0 })).sort((a, b) => a.start - b.start);
   } catch {
     return null;
   }
+  const inComment = (offset: number): boolean => {
+    let lo = 0;
+    let hi = comments.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const c = comments[mid]!;
+      if (offset < c.start) hi = mid - 1;
+      else if (offset >= c.end) lo = mid + 1;
+      else return true;
+    }
+    return false;
+  };
 
   const lineStarts = [0];
   for (let i = source.indexOf('\n'); i >= 0; i = source.indexOf('\n', i + 1)) lineStarts.push(i + 1);
@@ -224,6 +241,7 @@ function build(source: string): CodeContext | null {
     offsetOf,
     textAt: (line, column) => find(offsetOf(line, column)),
     inText: (line, column) => find(offsetOf(line, column)) !== null,
+    inComment: (line, column) => inComment(offsetOf(line, column)),
     templateHasExpressions: (line, column) => {
       const s = find(offsetOf(line, column));
       return Boolean(s && s.kind === 'template' && s.expressionStarts.length > 0);

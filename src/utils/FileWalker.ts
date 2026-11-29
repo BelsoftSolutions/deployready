@@ -31,6 +31,8 @@ const SKIP_DIRS = new Set([
   '.nuxt',
   '.output',
   '.turbo',
+  // Bolt.new metadata, including supabase_discarded_migrations/ (migrations the user threw away).
+  '.bolt',
 ]);
 
 const WORKFLOW_EXTS = new Set(['.yml', '.yaml']);
