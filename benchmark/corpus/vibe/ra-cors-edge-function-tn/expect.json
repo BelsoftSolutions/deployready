@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): the documented Supabase Edge Function corsHeaders with '*' is info, not a warning",
+  "strict": true,
+  "expected": [{ "rule": "cors-wildcard", "severity": "warning", "present": false }]
+}

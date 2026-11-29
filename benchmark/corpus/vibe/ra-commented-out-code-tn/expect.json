@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): a public-prefixed token and eval() only appear in commented-out code",
+  "strict": true,
+  "expected": [{ "rule": "next-public-secret", "present": false }, { "rule": "eval-usage", "present": false }]
+}

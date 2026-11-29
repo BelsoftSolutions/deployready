@@ -1,0 +1,10 @@
+{
+  "description": "Chat route passes the model reply to an imported helper that runs it through a shell",
+  "expected": [
+    {
+      "rule": "llm-output-to-sink",
+      "present": true,
+      "file": "routes/agent.js"
+    }
+  ]
+}

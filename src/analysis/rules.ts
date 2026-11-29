@@ -40,6 +40,25 @@ export interface RuleRefinement {
   recommendation?: string;
 }
 
+/**
+ * MD5 / SHA-1 are mostly used for ids, cache keys and dedupe (fine). A warning only when the surrounding lines are about
+ * passwords, tokens or signatures; the HaveIBeenPwned range API requires SHA-1 and is skipped.
+ */
+const WEAK_HASH_SECURITY_RE = /passw|passwd|\bpwd\b|secret|token|signature|\bsign(?:ed|ing)?\b|hmac|credential|\botp\b|\bauth/i;
+function refineWeakHash({ source, lineNo }: RuleContext): RuleRefinement | undefined {
+  const lines = source.split('\n');
+  const near = (k: number): string => lines.slice(Math.max(0, lineNo - 1 - k), lineNo + k).join('\n');
+  if (/pwned|hibp/i.test(near(5))) return { skip: true };
+  if (/usedforsecurity\s*=\s*False/.test(near(0))) return { skip: true };
+  if (!WEAK_HASH_SECURITY_RE.test(near(2))) return { severity: 'info', title: 'MD5/SHA-1 hash (fine for ids and cache keys, not for passwords or signatures)' };
+  return undefined;
+}
+
+/** Supabase CLI / Lovable generated database types. */
+const SUPABASE_TYPES_FILE_RE = /(?:^|\/)(?:(?:database|supabase|db)[.-]types?|types\/(?:database|supabase))\.ts$|(?:^|\/)integrations\/supabase\/types\.ts$/i;
+/** A path that only runs on a server: a `server` directory or app, or a `*.server.ts` / `server.ts` module. */
+const SERVER_PATH_RE = /(?:^|\/)(?:[\w-]*-)?server(?:-[\w-]*)?\/|(?:^|\/|\.)server\.[cm]?[jt]s$/i;
+
 export interface LineRule {
   rule: string;
   title: string;
@@ -87,7 +106,7 @@ const PY = ['.py'];
 
 
 /** Names that are public by design even with a NEXT_PUBLIC_/VITE_ prefix (checked after the prefix). */
-const PUBLIC_BY_DESIGN_RE = /PUBLISHABLE|ANON_KEY|PUBLIC_KEY|SITE_KEY|MEASUREMENT_ID|(?:^|_)GA_ID|GTM_ID|POSTHOG_KEY|SENTRY_DSN|MAPBOX_TOKEN/;
+const PUBLIC_BY_DESIGN_RE = /PUBLISHABLE|ANON_KEY|PUBLIC_KEY|SITE_KEY|MEASUREMENT_ID|(?:^|_)GA_ID|GTM_ID|POSTHOG_KEY|SENTRY_DSN|MAPBOX_TOKEN|USERBACK_(?:ACCESS_)?TOKEN/;
 const CLIENT_PREFIX_RE = /^(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC)_/;
 
 const CLIENT_SERVICE_ROLE_RE = /\b(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC)_[A-Z0-9_]*SERVICE_ROLE/;
@@ -113,6 +132,9 @@ function sqlStringIsBuilt(c: RuleContext): boolean {
   if (span.kind === 'jsx') return false;
   if (span.concatenatedWithNonLiteral) return true;
   if (span.kind === 'string') return false;
+  // sql`... ${x}` (postgres.js, Neon, @vercel/postgres, Drizzle, Slonik, Prisma.sql / $queryRaw): the tag receives the
+  // values separately and binds them as parameters. String.raw is plain text, so it does not count.
+  if (span.tag !== undefined && !/^String\.raw$/.test(span.tag)) return false;
   const from = cc.offsetOf(c.lineNo, col);
   const lineEnd = cc.offsetOf(c.lineNo, c.line.length);
   return span.expressionStarts.some((e) => e > from && e <= lineEnd);
@@ -149,7 +171,8 @@ function closeParen(s: string, open: number): number {
 
 /** Read the expression that starts at `from`: up to a depth-0 `,` `;` `)` `}` `]` or a line end that is not mid-expression. */
 function readExpression(source: string, from: number): string {
-  const end = Math.min(source.length, from + 1200);
+  // A template literal can be a whole page of static HTML (a privacy policy): read it to its end.
+  const end = Math.min(source.length, from + (source[from] === '`' ? 1_000_000 : 1200));
   let depth = 0;
   let quote = '';
   let i = from;
@@ -213,8 +236,65 @@ function xssRefinement(c: RuleContext): RuleRefinement | undefined {
         "If this data can contain user-provided content, escape `<` so a \"</script>\" inside it cannot break out, e.g. JSON.stringify(data).replace(/</g, '\\u003c'). Static JSON-LD you control is fine.",
     };
   }
-  if (REQUESTISH_RE.test(x)) return { severity: 'critical' };
+  const code = dynamicCode(x);
+  if (code !== null && !/[a-z_$]/.test(code)) return { skip: true }; // only literals, constants, sanitized values, dates
+  if (REQUESTISH_RE.test(code ?? x)) return { severity: 'critical' };
   return xssWarning();
+}
+
+const SANITIZER_ANY_RE = /(?:[\w$]+\.)*(?:sanitize\w*|escapeHtml|escapeHTML|escape|xss|filterXSS|encodeURIComponent)\s*\(/g;
+const HARMLESS_CODE_RE = /new\s+Date\s*\([^()]*\)(?:\.\w+\(\))*|(?<![.\w$])[A-Z][A-Z0-9_]*\b|\b\d+(?:\.\d+)?\b|\btrue\b|\bfalse\b|\bnull\b/g;
+
+/**
+ * The code parts of an HTML-sink value, with string / template text removed and sanitizer calls blanked:
+ * `'<p class="error-message">' + escapeHtml(e.message)` has no code left, `\`<b>${name}</b>\`` leaves `name`.
+ * null when the value cannot be split safely.
+ */
+function dynamicCode(x: string): string | null {
+  let v = x;
+  for (let guard = 0; guard < 50; guard++) {
+    SANITIZER_ANY_RE.lastIndex = 0;
+    const m = SANITIZER_ANY_RE.exec(v);
+    if (!m) break;
+    const open = m.index + m[0].length - 1;
+    const close = closeParen(v, open);
+    if (close < 0) return null;
+    v = v.slice(0, m.index) + ' 0 ' + v.slice(close);
+  }
+  let out = '';
+  for (let i = 0; i < v.length; i++) {
+    const ch = v[i]!;
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < v.length && v[j] !== ch) j += v[j] === '\\' ? 2 : 1;
+      if (j >= v.length) return null;
+      i = j;
+      out += ' 0 ';
+    } else if (ch === '`') {
+      let j = i + 1;
+      while (j < v.length && v[j] !== '`') {
+        if (v[j] === '\\') { j += 2; continue; }
+        if (v[j] === '$' && v[j + 1] === '{') {
+          let depth = 1;
+          let k = j + 2;
+          while (k < v.length && depth > 0) {
+            if (v[k] === '{') depth++;
+            else if (v[k] === '}') depth--;
+            else if (v[k] === '`') return null; // nested template: give up
+            if (depth > 0) k++;
+          }
+          if (depth !== 0) return null;
+          out += ` (${v.slice(j + 2, k)}) `;
+          j = k + 1;
+          continue;
+        }
+        j++;
+      }
+      if (j >= v.length) return null;
+      i = j;
+    } else out += ch;
+  }
+  return out.replace(HARMLESS_CODE_RE, ' 0 ');
 }
 
 function xssWarning(): RuleRefinement {
@@ -277,6 +357,12 @@ const JS_RULES: LineRule[] = [
     re: /Access-Control-Allow-Origin['"]?\s*[:,]\s*['"]\*|cors\s*\(\s*\{[^}]*origin\s*:\s*['"]\*/,
     exts: JS,
     context: 'any', // the header name is itself a string
+    // Supabase Edge Functions authenticate with the Authorization bearer token, which another site does not have;
+    // `*` is the documented setting there (browsers never send cookies to a `*` origin).
+    refine: ({ relPath }) =>
+      /(?:^|\/)supabase\/functions\//.test(relPath)
+        ? { severity: 'info', title: 'CORS allows any origin (*) on a Supabase Edge Function (fine with bearer-token auth)' }
+        : undefined,
     owasp: 'A02:2025',
     cwe: 'CWE-942',
     recommendation:
@@ -302,6 +388,7 @@ const JS_RULES: LineRule[] = [
     category: 'security',
     re: /createHash\s*\(\s*['"](?:md5|sha1)['"]/i,
     exts: JS,
+    refine: refineWeakHash,
     owasp: 'A04:2025',
     cwe: 'CWE-327',
     recommendation:
@@ -377,6 +464,68 @@ const JS_RULES: LineRule[] = [
   },
 ];
 
+/** `{TABLES[kind]}`, `{OPEN_STATUSES}`: module constants (or a lookup in one) can only produce the values you wrote. */
+const PY_CONST_EXPR_RE = /^[A-Z][A-Z0-9_]*(?:\[[^\[\]]+\])*(?:\.\w+)?$/;
+/** `{table}`, `{where_clause}`, `{' AND '.join(conditions)}`: SQL identifiers / clauses the code composes itself. */
+const PY_CLAUSE_EXPR_RE =
+  /^(?:(?:['"][^'"]*['"])\.join\(\s*[\w.]+\s*\)|\w*(?:where|clause|condition|filter|placeholder|column|cols|field|set_sql|sets|updates|order_by|orderby|sort|table|tbl|schema)\w*)$/i;
+
+/** The `{...}` expressions of the f-string a py-sql-fstring match starts in (single-line f-strings only). */
+function pyFstringExprs(line: string, index: number): string[] | null {
+  const m = /^(?:rb|br|fr|rf|f)(['"])/i.exec(line.slice(index));
+  if (!m) return null;
+  const q = m[1]!;
+  if (line.slice(index + m[0].length, index + m[0].length + 2) === q + q) return null; // triple-quoted: may span lines
+  const out: string[] = [];
+  let i = index + m[0].length;
+  while (i < line.length && line[i] !== q) {
+    if (line[i] === '\\') { i += 2; continue; }
+    if (line[i] === '{' && line[i + 1] === '{') { i += 2; continue; }
+    if (line[i] === '{') {
+      let depth = 1;
+      let j = i + 1;
+      while (j < line.length && depth > 0) {
+        if (line[j] === '{') depth++;
+        else if (line[j] === '}') depth--;
+        if (depth > 0) j++;
+      }
+      if (depth !== 0) return null;
+      out.push(line.slice(i + 1, j).replace(/![rsa]$|:[^'"\]\)]*$/, '').trim());
+      i = j + 1;
+      continue;
+    }
+    i++;
+  }
+  return i < line.length ? out : null;
+}
+
+/**
+ * f-string SQL whose holes are only module constants is not injectable: drop it. Holes that are identifiers or
+ * clauses the code composes (table names, a WHERE built from literal fragments with ? placeholders) cannot be
+ * parameterized anyway: a warning to check they come from a fixed list. Anything else stays critical.
+ */
+/** `{', '.join('?' * len(xs))}`, `{','.join(['%s'] * n)}`, `{', '.join('?' for _ in ids)}`: generated placeholders. */
+const PY_PLACEHOLDERS_EXPR_RE =
+  /^(['"])[^'"]*\1\.join\(\s*(?:\[?\s*(['"])(?:\?|%s)\2\s*\]?\s*\*\s*[\w.()\s]+|(['"])(?:\?|%s)\3\s+for\s+\w+\s+in\s+[\w.()\s]+)\s*\)$/;
+/** `{', '.join(f'{f} = ?' for f in fields)}`: a SET / WHERE list of `column = ?` built from field names. */
+const PY_ASSIGN_LIST_EXPR_RE = /^(['"])[^'"]*\1\.join\(\s*f(['"])\{\w+\}\s*=\s*(?:\?|%s|:\w+)\2\s+for\s+\w+\s+in\s+[\w.()\s]+\)$/;
+
+function refinePySqlFstring(c: RuleContext): RuleRefinement | undefined {
+  const exprs = pyFstringExprs(c.line, c.index);
+  if (!exprs || exprs.length === 0) return undefined;
+  const constLike = (e: string): boolean => PY_CONST_EXPR_RE.test(e) || PY_PLACEHOLDERS_EXPR_RE.test(e);
+  if (exprs.every(constLike)) return { skip: true };
+  if (exprs.every((e) => constLike(e) || PY_CLAUSE_EXPR_RE.test(e) || PY_ASSIGN_LIST_EXPR_RE.test(e))) {
+    return {
+      severity: 'warning',
+      title: 'SQL f-string interpolates a table name or clause (check it comes from a fixed list)',
+      recommendation:
+        'Values belong in parameters (cursor.execute(sql, params)). Table / column names and clause fragments cannot be parameters: pick them from a fixed allowlist (a dict of known tables, a set of sortable columns) and never from request input; psycopg users can use psycopg.sql.Identifier.',
+    };
+  }
+  return undefined;
+}
+
 /** Python rules. */
 const PY_RULES: LineRule[] = [
   {
@@ -386,7 +535,8 @@ const PY_RULES: LineRule[] = [
     category: 'security',
     // The builtins only: `session.exec(stmt)`, `cursor.execute(q)`, `def exec(self)` are not code injection.
     // `builtins.exec(code)` IS the builtin, so it is still reported.
-    re: /(?:(?<![.\w$])|(?<=\bbuiltins\.))(?<!\bdef\s+)(?:eval|exec)\s*\(/,
+    // The leading lookahead keeps the variable-length lookbehind from running at every position (quadratic on long lines).
+    re: /(?=eval|exec)(?:(?<![.\w$])|(?<=\bbuiltins\.))(?<!\bdef\s+)(?:eval|exec)\s*\(/,
     exts: PY,
     owasp: 'A05:2025',
     cwe: 'CWE-95',
@@ -441,6 +591,7 @@ const PY_RULES: LineRule[] = [
     cwe: 'CWE-89',
     recommendation: 'Use parameterized queries (cursor.execute(sql, params)) instead of building SQL with f-strings/format.',
     evidence: true,
+    refine: (c) => refinePySqlFstring(c),
   },
   {
     rule: 'py-yaml-load',
@@ -493,6 +644,7 @@ const PY_RULES: LineRule[] = [
     category: 'security',
     re: /hashlib\.(?:md5|sha1)\s*\(/,
     exts: PY,
+    refine: refineWeakHash,
     owasp: 'A04:2025',
     cwe: 'CWE-327',
     recommendation: 'Use hashlib.sha256+ for integrity and bcrypt/argon2/scrypt for passwords — never MD5/SHA1.',
@@ -641,8 +793,13 @@ const GENERIC_RULES: LineRule[] = [
     // Prose that merely mentions the role ("never expose the service_role key") is not a use of the key; identifiers,
     // env var names and a string that is exactly a name or the role value are kept.
     context: 'any',
+    // Generated Supabase types (`is_service_role: { Args ... }`) and server apps / server modules by path
+    // (`lib/supabase/server.ts`, `apps/api-server/`) are not a client exposure either.
     skip: ({ relPath, source, line, span }) =>
-      /\.sql$/i.test(relPath) || isProseText(span) || (!CLIENT_ENV_RE.test(line) && isServerOnlyModule(relPath, source)),
+      /\.sql$/i.test(relPath) ||
+      isProseText(span) ||
+      SUPABASE_TYPES_FILE_RE.test(relPath) ||
+      (!CLIENT_ENV_RE.test(line) && (isServerOnlyModule(relPath, source) || SERVER_PATH_RE.test(relPath))),
     // A service_role key behind a NEXT_PUBLIC_/VITE_ name is inlined into the public bundle: that is a leak, not a review item.
     refine: ({ line }) =>
       CLIENT_SERVICE_ROLE_RE.test(line)

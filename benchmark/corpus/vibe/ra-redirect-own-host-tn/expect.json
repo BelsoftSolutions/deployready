@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): the Supabase auth callback template redirects to X-Forwarded-Host, which the victim's browser sets to this site",
+  "strict": true,
+  "expected": [{ "rule": "open-redirect", "present": false }]
+}

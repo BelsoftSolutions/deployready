@@ -23,6 +23,16 @@ const SKIP_DIRS = new Set([
   '.venv',
   'venv',
   '.cache',
+  // Build / deploy caches with bundled copies of the app (Firebase Hosting, Vercel, Netlify, SvelteKit, Nuxt, Turbo).
+  '.firebase',
+  '.vercel',
+  '.netlify',
+  '.svelte-kit',
+  '.nuxt',
+  '.output',
+  '.turbo',
+  // Bolt.new metadata, including supabase_discarded_migrations/ (migrations the user threw away).
+  '.bolt',
 ]);
 
 const WORKFLOW_EXTS = new Set(['.yml', '.yaml']);
@@ -62,6 +72,8 @@ const ENV_TEMPLATES = new Set(['.env.example', '.env.sample', '.env.template']);
 
 /** `.env` or any `.env.<suffix>` (staging, development, local, ...). */
 export function isEnvFile(name: string): boolean {
+  // An encrypted env (dotenvx / sops / gpg / age) is meant to be committed and holds no readable secret.
+  if (/\.(?:encrypted|enc|gpg|age|asc|sops|vault)$/i.test(name)) return false;
   return name === '.env' || name.startsWith('.env.');
 }
 

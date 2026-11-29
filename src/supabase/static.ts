@@ -12,6 +12,7 @@
  * and detects the project's Supabase URL, anon key and migration tables for the
  * live checks. Key values never leave this file unredacted.
  */
+import { hasLeadingDirective } from '../utils/directive';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { FileWalker, isEnvFile } from '../utils/FileWalker';
@@ -64,7 +65,6 @@ const CREATE_TABLE_RE = /create\s+table\s+(?:if\s+not\s+exists\s+)?(?:"?public"?
 const SERVER_PATH_RE =
   /(?:^|\/)(?:api|server|servers|functions|supabase|scripts|migrations|lib\/server|middleware)(?:\/|$)|\.server\.[cm]?[jt]sx?$|(?:^|\/)route\.[cm]?[jt]s$|(?:^|\/)middleware\.[cm]?[jt]s$/;
 const CODE_EXT_RE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/;
-const USE_CLIENT_RE = /^\s*(?:(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/)\s*)*['"]use client['"]/;
 
 const OWASP = 'A02:2025';
 const CWE = 'CWE-200';
@@ -89,14 +89,24 @@ export function isViteProject(files: SourceFile[]): boolean {
 export function isClientFile(relPath: string, source: string, vite: boolean): boolean {
   if (!CODE_EXT_RE.test(relPath)) return false;
   if (SERVER_PATH_RE.test(relPath)) return false;
-  if (USE_CLIENT_RE.test(source)) return true;
+  if (hasLeadingDirective(source, 'use client')) return true;
   return vite && /^(?:src|app|components)\//.test(relPath);
+}
+
+function isSupabaseDemoJwt(jwt: string): boolean {
+  try {
+    const payload = JSON.parse(Buffer.from(jwt.split('.')[1] ?? '', 'base64url').toString('utf8'));
+    return payload?.iss === 'supabase-demo';
+  } catch {
+    return false;
+  }
 }
 
 function hasServiceKeyLiteral(line: string): boolean {
   if (SB_SECRET_RE.test(line)) return true;
   for (const m of line.matchAll(JWT_RE)) {
-    if (classifyKey(m[0]).kind === 'service_role') return true;
+    // The local `supabase start` demo keys (iss "supabase-demo") are the same on every machine and only open a local stack.
+    if (classifyKey(m[0]).kind === 'service_role' && !isSupabaseDemoJwt(m[0])) return true;
   }
   return false;
 }
@@ -198,7 +208,7 @@ export function scanSupabaseFiles(files: SourceFile[]): StaticResult {
           f,
           i + 1,
           line,
-          `${f.relPath} runs in the browser (${USE_CLIENT_RE.test(f.source) ? '"use client"' : 'Vite client source'}) and contains a key whose decoded role is service_role (or an sb_secret_ key). That key bypasses Row-Level Security, so anyone can read or modify every table.`,
+          `${f.relPath} runs in the browser (${hasLeadingDirective(f.source, 'use client') ? '"use client"' : 'Vite client source'}) and contains a key whose decoded role is service_role (or an sb_secret_ key). That key bypasses Row-Level Security, so anyone can read or modify every table.`,
         );
       }
     });

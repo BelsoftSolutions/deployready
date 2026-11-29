@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.7.1
+
+A trust release: fewer false alarms on real AI-built apps, one level of cross-file data flow, and a hardened CLI. No new runtime dependencies.
+
+### Cross-file data flow (JS/TS)
+- User input that enters in a route and reaches the dangerous call in an imported helper (DAO, lib, util) is now followed one call deep for `ssrf`, `open-redirect`, `nosql-injection`, `llm-output-to-sink` and `server-action-no-auth`. Such findings carry `crossFile: true` and `related` locations in JSON, and `relatedLocations` in SARIF.
+
+### Fewer false positives, from a hand review of 48 public AI-built apps
+- Supabase: read-only `SECURITY DEFINER` helpers that return one boolean / number / id (`has_role`, `is_admin`) are a warning, not critical. Writes and row returns stay critical.
+- Supabase: an `INSERT ... WITH CHECK (true)` policy (contact form, feedback, page views) is a warning, with a note on forged rows. Insert policies on tables whose row grants something (roles, memberships, credits, plans) stay critical. `roles`, `permissions` and `subscription_plans` tables with no per-user column are treated as reference data.
+- Supabase: RLS and definer findings are info when the project talks to Postgres only through its own server code (Prisma, Drizzle, pg) and has no Supabase client.
+- Edge Functions: sign-up, OAuth callback and email-link functions that read their state / token / code are a warning to review, not critical.
+- `sql-injection`: tagged templates (`sql```, `Prisma.sql`, `$queryRaw```) are parameterized and no longer reported.
+- `py-sql-fstring`: f-strings whose holes are module constants are not reported; table names and WHERE clauses composed from fixed fragments are a warning.
+- `xss-sink`: only the code parts of the value are judged. Static HTML templates and literal HTML around an escaped value are not reported.
+- `open-redirect`: targets that stay on the site (Host / X-Forwarded-Host as origin, `new URL(req.url)`, Flask `url_for(...) + "#tab"`, values passed through a `safe_*` helper) are not reported.
+- `ssrf` (Python): a URL variable built on a fixed https host is path control only.
+- Supabase: pg_dump schemas that write `RETURNS "trigger"` are read as trigger functions, not callable RPCs.
+- Line rules ignore matches inside comments (commented-out code). Secret detection still reads comments.
+- Injection and eval findings in `scripts/` are capped at warning, and the test-file downgrade is no longer undone for `sql-injection` / `command-injection`.
+- The walker skips deploy and framework caches (`.firebase`, `.vercel`, `.netlify`, `.svelte-kit`, `.nuxt`, `.output`, `.turbo`) and Bolt's `.bolt` folder (discarded migrations). One real app went from 18 s and 1.2 GB to under 2 s.
+- More in-handler guard shapes: `requireCapability(...)`, `withAuth(...)`, `getCurrentUser()`, Python `request.headers.get("authorization", "")`.
+- `missing-auth-route`: Clerk middleware that runs `auth.protect()` for every route outside `isPublicRoute` counts as sign-in; an admin path under it is a warning to add a role check. Captcha verify routes are public.
+- `idor-missing-ownership-check`: project access helpers (`_require_*_access(...)`, `check_*_permission(...)`) count as the ownership check.
+- GitHub workflows: `choice`, `boolean` and `number` dispatch inputs are not script injection, and `secrets: inherit` is not a secret.
+- `stripe-webhook-parsed-body`: the body variable is resolved in the handler that verifies it; `req.body` in a controller whose route is mounted elsewhere is info (check that the mount uses `express.raw()`).
+- `payment-entitlement-on-redirect`: recording the checkout as `status: 'pending'` is not granting access.
+- `weak-hash` / `py-weak-hash`: MD5 / SHA-1 for ids and cache keys is info; the HaveIBeenPwned range check is not reported.
+- `py-sql-fstring`: generated `?` placeholders are not reported; a `field = ?` list is a warning.
+- `cors-wildcard`: info on Supabase Edge Functions, which authenticate with a bearer token.
+- `supabase-service-role`: generated Supabase types and server paths (`lib/supabase/server.ts`, `*-server/`) are not reported. `test-utils/` and `test-helpers/` count as test code.
+- Supabase: pg_dump's quoted `WITH ("security_invoker"='true')` is read, so such views are not reported.
+- Supabase sign-up triggers: only the value written to the role column is checked, so `raw_user_meta_data` copied into a name column next to a fixed `'user'` role is not privilege escalation.
+- Encrypted env files (dotenvx, sops, gpg, age) are not reported as a committed `.env`. Feedback and waitlist POST routes are public.
+- `missing-auth-route`: Clerk `createRouteMatcher` in `middleware.ts`, shared-secret header checks, router factories mounted behind auth, and FastAPI `Annotated[..., Depends(auth)]` aliases count as guards. HTTP client calls (`axios.get('/x')`) are no longer mistaken for routes.
+- Secrets: the Supabase demo key (also as a service-role literal), the Userback widget token, storage signed-URL tokens (also in a `?token=` query), local dev database URLs, the Firebase web `apiKey`, `Basic user:pass` and word-built fixture tokens are not reported. Everything stays redacted in every output.
+
+### Fixes
+- A commented-out file could hang the scan for minutes (exponential regex backtracking in `'use client'` detection). Detection is now linear.
+
+### Hardening
+- `publish.yml` actions pinned by SHA and npm pinned; Dependabot for actions and npm.
+- HTML report has a Content-Security-Policy with a hashed inline script.
+- File edits are atomic (temp file + rename).
+- `.deployready.json` is validated with a schema; its permissions are repaired; endpoint paths with `//`, `\` or an encoded authority are refused.
+- `missing-auth-route` findings carry `endpoint` and a `METHOD path` dedupe key, so different routes no longer collapse into one.
+
 ## 0.7.0
 
 New checks, built and tested against real public projects. Every rule has vulnerable and safe benchmark cases, and every hit on the real projects below was read by hand.

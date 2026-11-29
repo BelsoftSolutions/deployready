@@ -161,6 +161,16 @@ describe('postgres/sensitivity + config', () => {
     expect(classifyTable(t('invoices'), { publicTables: ['invoices'] }).level).toBe('public');
   });
 
+  it('role / permission / plan definition tables without a per-user column are reference data', () => {
+    expect(classifyTable(t('roles', ['id', 'name']), {}).level).toBe('public');
+    expect(classifyTable(t('role_permissions', ['role_id', 'permission_id']), {}).level).toBe('public');
+    expect(classifyTable(t('subscription_plans', ['id', 'price_cents']), {}).level).toBe('public');
+    expect(classifyTable(t('user_roles', ['user_id', 'role']), {}).level).toBe('sensitive');
+    expect(classifyTable(t('roles', ['id', 'user_id']), {}).level).toBe('sensitive');
+    expect(classifyTable(t('subscriptions', ['id', 'plan']), {}).level).toBe('sensitive');
+    expect(classifyTable(t('roles'), {}).level).toBe('public');
+  });
+
   it('parses .deployready.json (top level or under "rls") and supabase/config.toml', async () => {
     expect(parseRlsConfig({ rls: { publicTables: ['a', 7], exposedSchemas: ['public', 'api'] } })).toEqual({ publicTables: ['a'], exposedSchemas: ['public', 'api'] });
     expect(parseRlsConfig('nope')).toEqual({});
@@ -201,6 +211,14 @@ describe('analyzeRls — final-state evaluation', () => {
   it('reports which roles and commands a policy opens, with the clause', () => {
     const [i] = rls(enable('orders') + "create policy p on orders for all using (auth.role() = 'authenticated');");
     expect([i!.severity, i!.roles, i!.commands, i!.clause]).toEqual(['critical', ['authenticated'], ['select', 'insert', 'update', 'delete'], "using (auth.role() = 'authenticated')"]);
+  });
+
+  it('an INSERT-only open policy is a warning (rows get in, none get out) unless the row grants access', () => {
+    const tbl = (n: string) => `create table ${n} (id int, user_id uuid, body text); alter table ${n} enable row level security;\n`;
+    const [c] = rls(tbl('contact_messages') + 'create policy p on contact_messages for insert to anon with check (true);');
+    expect([c!.severity, c!.commands]).toEqual(['warning', ['insert']]);
+    expect(rls(tbl('user_roles') + 'create policy p on user_roles for insert to authenticated with check (true);').map((i) => i.severity)).toEqual(['critical']);
+    expect(rls(tbl('messages') + 'create policy p on messages for all to anon using (true);').map((i) => i.severity)).toEqual(['critical']);
   });
 
   it('exposed schemas come from config; other schemas are ignored', () => {

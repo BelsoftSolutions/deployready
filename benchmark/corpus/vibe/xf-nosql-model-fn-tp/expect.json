@@ -1,0 +1,10 @@
+{
+  "description": "Express route passes req.body.email to a model helper that uses it as a Mongoose filter",
+  "expected": [
+    {
+      "rule": "nosql-injection",
+      "present": true,
+      "file": "routes/auth.js"
+    }
+  ]
+}

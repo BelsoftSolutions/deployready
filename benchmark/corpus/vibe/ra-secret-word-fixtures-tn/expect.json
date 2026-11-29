@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): test fixtures 'Basic dXNlcjpwYXNz' (user:pass) and 'Bearer not_a_valid_session_token' are not credentials",
+  "strict": true,
+  "expected": [{ "rule": "hardcoded-secret", "present": false }]
+}

@@ -143,10 +143,25 @@ describe('postgres/deep — SECURITY DEFINER functions', () => {
   });
 
   it('revoking from PUBLIC alone leaves anon (Supabase default); revoking from anon and authenticated closes it', () => {
-    const fn = "create function public.inv(u uuid) returns bigint language sql security definer set search_path = '' as $$ select count(*) from public.invoices where user_id = u $$;\n";
+    const fn = "create function public.inv(u uuid) returns setof public.invoices language sql security definer set search_path = '' as $$ select * from public.invoices where user_id = u $$;\n";
     expect(rules(INV + fn + 'revoke execute on function public.inv(uuid) from public;')).toEqual(['security-definer-rls-bypass:critical']);
     expect(rules(INV + fn + 'revoke execute on function public.inv(uuid) from public, anon, authenticated;')).toEqual([]);
     expect(rules(INV + fn + "alter function public.inv(uuid) security invoker;")).toEqual([]);
+  });
+
+  it('a read-only definer helper that returns one boolean / number / id is a warning, not critical; writes stay critical', () => {
+    const hasRole = "create function public.has_role(u uuid) returns boolean language sql stable security definer set search_path = '' as $$ select exists (select 1 from public.invoices where user_id = u) $$;";
+    const i = objects(INV + hasRole);
+    expect(i.map((x) => [x.rule, x.severity])).toEqual([['security-definer-rls-bypass', 'warning']]);
+    expect(i[0]!.description).toMatch(/returns a value computed from rows/);
+    expect(rules(INV + "create function public.n(u uuid) returns bigint language sql security definer set search_path = '' as $$ select count(*) from public.invoices where user_id = u $$;")).toEqual(['security-definer-rls-bypass:warning']);
+    expect(rules(INV + "create function public.bump(u uuid) returns void language sql security definer set search_path = '' as $$ update public.invoices set amount_cents = 0 where user_id = u $$;")).toEqual(['security-definer-rls-bypass:critical']);
+    expect(rules(INV + "create function public.who(u uuid) returns jsonb language sql security definer set search_path = '' as $$ select to_jsonb(i) from public.invoices i where user_id = u $$;")).toEqual(['security-definer-rls-bypass:critical']);
+  });
+
+  it('pg_dump quoting: RETURNS "trigger" is a trigger function (not an RPC), RETURNS "boolean" a scalar', () => {
+    expect(rules(INV + 'CREATE OR REPLACE FUNCTION "public"."on_new"() RETURNS "trigger" LANGUAGE "plpgsql" SECURITY DEFINER SET "search_path" TO \'public\' AS $$ begin insert into public.invoices (user_id) values (new.id); return new; end $$;')).toEqual([]);
+    expect(rules(INV + 'CREATE FUNCTION "public"."has"("u" "uuid") RETURNS "boolean" LANGUAGE "sql" SECURITY DEFINER SET "search_path" TO \'\' AS $$ select exists (select 1 from public.invoices where user_id = u) $$;')).toEqual(['security-definer-rls-bypass:warning']);
   });
 
   it('missing search_path is a CWE-426 warning in any project schema, not in Supabase-owned ones', () => {
@@ -171,6 +186,26 @@ describe('postgres/deep — views, triggers, Realtime, grants', () => {
     expect(rules(INV + 'create view public.v as select * from public.invoices; revoke all on public.v from anon, authenticated;')).toEqual([]);
     expect(rules(INV + 'create schema private; create view private.v as select * from public.invoices;')).toEqual([]);
     expect(rules(INV + 'create materialized view public.mv as select * from public.invoices;')).toEqual(['view-rls-bypass:critical']);
+  });
+
+  it('reads pg_dump\'s quoted view options: WITH ("security_invoker"=\'true\') (real-app benchmark 0.7.1)', () => {
+    expect(rules(INV + 'CREATE OR REPLACE VIEW "public"."v" WITH ("security_invoker"=\'true\') AS SELECT * FROM "public"."invoices";')).toEqual([]);
+    expect(rules(INV + 'create view public.v with ("security_invoker"=\'true\') as select * from public.invoices; alter view public.v reset ("security_invoker");')).toEqual(['view-rls-bypass:critical']);
+  });
+
+  it('a sign-up trigger that writes a fixed role and puts metadata only into other columns is not an escalation (real-app benchmark 0.7.1)', () => {
+    const base = `create table public.users (id uuid primary key, username text, role text, timezone text);
+create or replace function public.handle_new_user() returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.users (id, username, role, timezone)
+  values (new.id, new.raw_user_meta_data->>'username', ROLE_EXPR, coalesce(new.raw_user_meta_data->>'timezone', 'UTC'));
+  return new;
+end; $$;
+create trigger on_auth_user_created after insert on auth.users for each row execute function public.handle_new_user();`;
+    const esc = (role: string) => rules(base.replace('ROLE_EXPR', role)).filter((r) => r.startsWith('trigger-privilege-escalation'));
+    expect(esc("'user'")).toEqual([]);
+    expect(esc("coalesce(new.raw_user_meta_data->>'role', 'user')")).toEqual(['trigger-privilege-escalation:critical']);
+    expect(esc('_role')).toEqual(['trigger-privilege-escalation:critical']);
   });
 
   it('flags a definer trigger copying new.role into a roles table, not a fixed value or app metadata', () => {
@@ -266,6 +301,18 @@ describe('supabase/edgeFunctions', () => {
     ).toEqual([]);
     // anon key + forwarded Authorization header: RLS applies as the caller
     expect(run([fn('hook', `const c = createClient(u, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization')! } } }); await c.from('orders').select();`)])).toEqual([]);
+  });
+
+  it('a sign-up / OAuth callback / unsubscribe flow that reads its one-time value is a warning to review, not critical', () => {
+    const t = (name: string) => `[functions.${name}]\nverify_jwt = false\n`;
+    const run = (name: string, src: string) => analyzeEdgeFunctions('supabase/config.toml', parseFunctionsToml(t(name)), [fn(name, SERVICE + src)]).findings;
+    const cb = run('xero-callback', "Deno.serve(async (req) => { const u = new URL(req.url); const state = u.searchParams.get('state'); await admin.from('connections').upsert({ state }); return new Response('ok'); });");
+    expect(cb.map((f) => f.severity)).toEqual(['warning']);
+    expect(cb[0]!.description).toMatch(/state, token or code/);
+    expect(run('handle-email-unsubscribe', "Deno.serve(async (req) => { const token = new URL(req.url).searchParams.get('token'); await admin.from('subs').update({ off: true }).eq('token', token); return new Response('ok'); });").map((f) => f.severity)).toEqual(['warning']);
+    // same name, but nothing one-time is read: still critical; a non-flow name stays critical
+    expect(run('process-document-callback', "Deno.serve(async (req) => { const { docId } = await req.json(); await admin.from('docs').update({ done: true }).eq('id', docId); return new Response('ok'); });").map((f) => f.severity)).toEqual(['critical']);
+    expect(run('ai-answer-bot', "Deno.serve(async (req) => { const { token } = await req.json(); await admin.from('tickets').insert({ token }); return new Response('ok'); });").map((f) => f.severity)).toEqual(['critical']);
   });
 
   it('reports functions whose code is missing, and skips verify_jwt = true', () => {

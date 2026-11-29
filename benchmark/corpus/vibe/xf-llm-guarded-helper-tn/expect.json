@@ -1,0 +1,10 @@
+{
+  "description": "Hard negative: the helper only runs read-only SQL that passes a validation check",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "llm-output-to-sink",
+      "present": false
+    }
+  ]
+}

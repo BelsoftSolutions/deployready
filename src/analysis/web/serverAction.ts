@@ -8,7 +8,7 @@ import { calleeName, chainOf, fnName, isFunctionNode, isJsPath, lineOf, parseCac
 
 const AUTH_CALL = /(?:^auth$|getAuth|authenticate|authorize|currentUser|current_?user|getUser|getSession|getServerSession|getCurrent\w*|requireUser|require\w*(?:User|Auth|Session|Login|Admin|Role)|ensure\w*|assert\w*(?:Auth|User|Login|Session|Admin)|verifySession|verifyAuth|verifyToken|validateRequest|checkAuth|checkSession|checkUser|withAuth|protect|isAuthenticated|isLoggedIn|getToken|session|clerk|getKindeServerSession|useSession|hasPermission|checkPermission|can[A-Z]\w*|isAdmin|requireAdmin|getAuthUser|getMe\b|whoami)/i;
 const AUTH_STRING = /unauthori[sz]ed|not\s+(?:logged|signed)\s*in|not\s+authenticated|must\s+be\s+(?:logged|signed)|sign.?in required|login required|forbidden|\/login|\/sign-?in|\/auth\b/i;
-const PUBLIC_NAME = /(?:login|log.?in|sign.?in|sign.?up|signup|register|contact|subscribe|newsletter|waitlist|forgot|reset|confirm|webhook|feedback|oauth|callback|verify|invite|demo|lead|checkout|guest|public|anonymous|submit.?form|request.?access)/i;
+export const PUBLIC_NAME = /(?:login|log.?in|sign.?in|sign.?up|signup|register|contact|subscribe|newsletter|waitlist|forgot|reset|confirm|webhook|feedback|oauth|callback|verify|invite|demo|lead|checkout|guest|public|anonymous|submit.?form|request.?access)/i;
 
 const WRITE_METHODS = new Set(['insert', 'update', 'delete', 'upsert', 'create', 'createMany', 'updateMany', 'deleteMany', 'destroy', 'remove', 'insertMany', 'insertOne', 'updateOne', 'deleteOne', 'findOneAndUpdate', 'findOneAndDelete', 'findByIdAndUpdate', 'findByIdAndDelete', 'bulkCreate', 'save', 'replaceOne']);
 const DB_ROOTS = /^(?:prisma|db|database|supabase|supabaseAdmin|sb|client|drizzle|knex|pool|sql|kv|redis|firestore|admin|mongo|orm|tx|trx|ctx|em|repo|repository|dbClient|adminClient|serviceClient)$/i;
@@ -16,7 +16,7 @@ const NOT_DB = new Set(['Object', 'Array', 'Promise', 'JSON', 'Math', 'Date', 'N
 const SQL_WRITE = /^\s*(?:insert\s+into|update\s+\S+\s+set|delete\s+from|merge\s+into|upsert)/i;
 
 /** First write call in a function body (not descending into nested functions), or null. */
-function findWrite(fn: N): N | null {
+export function findWrite(fn: N): N | null {
   let hit: N | null = null;
   walkShallow(fn.body, (n) => {
     if (hit) return;
@@ -57,7 +57,7 @@ function findWrite(fn: N): N | null {
   return hit;
 }
 
-function hasAuth(fn: N): boolean {
+export function hasAuth(fn: N): boolean {
   let found = false;
   walk(fn, (n) => {
     if (found) return false;
@@ -79,18 +79,42 @@ function hasAuth(fn: N): boolean {
   return found;
 }
 
-function hasDirective(body: N, name: string): boolean {
+export function hasDirective(body: N, name: string): boolean {
   return !!body?.directives?.some((d: N) => d.value?.value === name);
+}
+
+/** Files whose path says they are public entry points (login, marketing, ...) are not checked. */
+export function isPublicActionPath(relPath: string): boolean {
+  return /(?:^|\/)\((?:auth|marketing|public)\)\//.test(relPath) || /(?:^|\/)(?:login|signin|sign-in|signup|sign-up|register|auth)\//i.test(relPath);
+}
+
+/** Every server action function in a parsed file: function-level 'use server', or exported functions of a 'use server' file. */
+export function forEachServerAction(ast: N, cb: (fn: N, name: string | null) => void): void {
+  const program = ast.program;
+  const fileLevel = hasDirective(program, 'use server');
+  walk(program, (n, anc) => {
+    if (!isFunctionNode(n) || n.body?.type !== 'BlockStatement') return;
+    if (hasDirective(n.body, 'use server')) {
+      cb(n, fnName(n, anc));
+      return;
+    }
+    if (!fileLevel) return;
+    // file-level: exported functions only
+    const parent = anc[anc.length - 1];
+    const grand = anc[anc.length - 2];
+    if (n.type === 'FunctionDeclaration' && (parent?.type === 'ExportNamedDeclaration' || parent?.type === 'ExportDefaultDeclaration')) cb(n, n.id?.name ?? null);
+    else if ((n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression') && parent?.type === 'VariableDeclarator' && grand?.type === 'VariableDeclaration' && anc[anc.length - 3]?.type === 'ExportNamedDeclaration') {
+      cb(n, parent.id?.name ?? null);
+    } else if ((n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression') && parent?.type === 'ExportDefaultDeclaration') cb(n, null);
+  });
 }
 
 export function serverActionJs(relPath: string, source: string): Finding[] {
   if (!isJsPath(relPath)) return [];
   if (!/['"]use server['"]/.test(source)) return [];
-  if (/(?:^|\/)\((?:auth|marketing|public)\)\//.test(relPath) || /(?:^|\/)(?:login|signin|sign-in|signup|sign-up|register|auth)\//i.test(relPath)) return [];
+  if (isPublicActionPath(relPath)) return [];
   const ast = parseCached(relPath, source);
   if (!ast) return [];
-  const program = ast.program;
-  const fileLevel = hasDirective(program, 'use server');
   const out: Finding[] = [];
   const seen = new Set<number>();
 
@@ -104,37 +128,25 @@ export function serverActionJs(relPath: string, source: string): Finding[] {
     const line = lineOf(write);
     if (seen.has(line)) return;
     seen.add(line);
-    out.push(
-      webFinding({
-        rule: 'server-action-no-auth',
-        title: `Server action${name ? ` ${name}()` : ''} writes data without checking the user`,
-        severity: 'warning',
-        file: relPath,
-        line,
-        description:
-          'Server actions are public HTTP endpoints: anyone can POST to them with any arguments, logged in or not. This action changes data in the database but never checks who is calling it, so an anonymous visitor can create, modify or delete records (often another user\'s, if an id is passed in).',
-        recommendation: 'Resolve the session at the top of the action (auth(), getServerSession(), supabase.auth.getUser()), return or redirect when there is no user, and scope the write to that user\'s id instead of an id passed from the client.',
-        cwe: 'CWE-862',
-        owasp: 'A01:2025',
-        evidence: snippet(source, write),
-      }),
-    );
+    out.push(serverActionFinding(relPath, line, name, snippet(source, write)));
   };
 
-  walk(program, (n, anc) => {
-    if (!isFunctionNode(n) || n.body?.type !== 'BlockStatement') return;
-    if (hasDirective(n.body, 'use server')) {
-      check(n, fnName(n, anc));
-      return;
-    }
-    if (!fileLevel) return;
-    // file-level: exported functions only
-    const parent = anc[anc.length - 1];
-    const grand = anc[anc.length - 2];
-    if (n.type === 'FunctionDeclaration' && (parent?.type === 'ExportNamedDeclaration' || parent?.type === 'ExportDefaultDeclaration')) check(n, n.id?.name ?? null);
-    else if ((n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression') && parent?.type === 'VariableDeclarator' && grand?.type === 'VariableDeclaration' && anc[anc.length - 3]?.type === 'ExportNamedDeclaration') {
-      check(n, parent.id?.name ?? null);
-    } else if ((n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression') && parent?.type === 'ExportDefaultDeclaration') check(n, null);
-  });
+  forEachServerAction(ast, check);
   return out;
+}
+
+export function serverActionFinding(file: string, line: number, name: string | null, evidence: string): Finding {
+  return webFinding({
+    rule: 'server-action-no-auth',
+    title: `Server action${name ? ` ${name}()` : ''} writes data without checking the user`,
+    severity: 'warning',
+    file,
+    line,
+    description:
+      'Server actions are public HTTP endpoints: anyone can POST to them with any arguments, logged in or not. This action changes data in the database but never checks who is calling it, so an anonymous visitor can create, modify or delete records (often another user\'s, if an id is passed in).',
+    recommendation: 'Resolve the session at the top of the action (auth(), getServerSession(), supabase.auth.getUser()), return or redirect when there is no user, and scope the write to that user\'s id instead of an id passed from the client.',
+    cwe: 'CWE-862',
+    owasp: 'A01:2025',
+    evidence,
+  });
 }

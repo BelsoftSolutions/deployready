@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): the URL variable is an f-string on a fixed https host; the caller only picks path segments",
+  "strict": true,
+  "expected": [{ "rule": "ssrf", "present": false }]
+}

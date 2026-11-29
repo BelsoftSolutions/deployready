@@ -321,3 +321,16 @@ describe('invalid analyze target', () => {
     expect(err.trim().split('\n')).toHaveLength(1);
   });
 });
+
+describe('deploy caches (real-app benchmark, 0.7.1)', () => {
+  it('skips .firebase / .vercel / .netlify / .svelte-kit build copies of the app', async () => {
+    const dir = project({
+      'app/page.tsx': 'export default function P() { return null }\n',
+      '.firebase/site/hosting/_next/static/chunks/a.js': 'var a=1;\n',
+      '.vercel/output/static/b.js': 'var b=1;\n',
+      '.netlify/functions/c.js': 'var c=1;\n',
+      '.svelte-kit/output/d.js': 'var d=1;\n',
+    });
+    expect(await walked(dir)).toEqual(['app/page.tsx']);
+  });
+});

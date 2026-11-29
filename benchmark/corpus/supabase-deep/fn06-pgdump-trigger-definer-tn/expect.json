@@ -1,0 +1,8 @@
+{
+  "description": "Hard negative (real-app benchmark): pg_dump writes RETURNS \"trigger\" with quotes; a trigger function cannot be called through /rest/v1/rpc",
+  "strict": true,
+  "expected": [
+    { "rule": "security-definer-rls-bypass", "present": false },
+    { "rule": "security-definer-exposed", "present": false }
+  ]
+}

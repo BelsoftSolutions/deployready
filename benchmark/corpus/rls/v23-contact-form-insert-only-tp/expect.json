@@ -1,0 +1,8 @@
+{
+  "description": "Contact form: anyone may INSERT, nobody may read. Spam / forged user_id is a real but minor issue, so warning, not critical",
+  "strict": true,
+  "expected": [
+    { "rule": "rls-permissive-policy", "present": true, "severity": "warning", "file": "supabase/migrations/20240101000000_init.sql" },
+    { "rule": "rls-not-enabled", "present": false }
+  ]
+}

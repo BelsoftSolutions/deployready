@@ -1,0 +1,10 @@
+{
+  "description": "Model-written SQL is passed to an imported helper that executes it",
+  "expected": [
+    {
+      "rule": "llm-output-to-sink",
+      "present": true,
+      "file": "src/ask.ts"
+    }
+  ]
+}

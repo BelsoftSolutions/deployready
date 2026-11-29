@@ -18,12 +18,14 @@ export interface UnauthRoute {
   route: Route;
   severity: 'critical' | 'warning';
   reason: 'admin' | 'delete' | 'mutating';
+  /** Middleware requires a signed-in user for this path, but no admin / role check was seen. */
+  signedInOnly?: boolean;
 }
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 export const ADMIN_PATH_RE = /(?:^|\/)admin(?:$|[/_-])/i;
 const PUBLIC_POST_RE =
-  /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth|token|refresh|session|webhooks?|callback|contact|subscribe|newsletter|forgot[-_]?password|reset[-_]?password|verify|health|graphql|\[\.\.\.nextauth\])(?:$|[/_.-])/i;
+  /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth|token|refresh|session|webhooks?|callback|contact|feedback|subscribe|newsletter|waitlist|forgot[-_]?password|reset[-_]?password|verify|health|graphql|(?:re)?captcha|\[\.\.\.nextauth\])(?:$|[/_.-])/i;
 
 /** In-handler guard calls and decorators the route graph does not model. */
 const GUARD_RE = new RegExp(
@@ -40,12 +42,18 @@ const GUARD_RE = new RegExp(
     '\\bgetSession\\s*\\(',
     '\\bverifyToken\\s*\\(',
     '\\bjwt\\.verify\\s*\\(',
-    '\\b(?:require|ensure|check|with)(?:Auth|Admin|User|Login|Session)\\w*\\b',
+    '\\b(?:require|ensure|check|with)(?:Auth|Admin|User|Login|Session|Role|Permission|Capability|Scope|Access)\\w*\\b',
     '\\bisAuthenticated\\b',
     '\\bauthenticate\\w*\\b',
     '\\bcurrent_user\\b',
     '\\breq\\.(?:user|auth|session\\.user)\\b',
     '\\brequest\\.user\\b',
+    // Shared-secret / API-key checks: reading an auth or secret header in the handler (`x-admin-secret`, `authorization`).
+    '\\.headers\\.get\\(\\s*[\'"](?:authorization|x-[\\w-]*(?:secret|api-?key|token|auth)[\\w-]*)[\'"]\\s*[,)]',
+    '\\bgetAuth\\w*\\s*\\(',
+    '\\bverify\\w*(?:Auth|Admin|Secret|Signature|Session|Token|Key)\\w*\\s*\\(',
+    '\\bisAdmin\\w*\\s*\\(',
+    '\\bget(?:Caller|CurrentUser|SessionUser|AuthenticatedUser)\\w*\\s*\\(',
   ].join('|'),
 );
 
@@ -77,8 +85,30 @@ function handlerSource(route: Route, source: string): string {
   return lines.slice(from, to).join('\n');
 }
 
-function handlerHasGuard(route: Route, source: string | undefined): boolean {
+/** FastAPI dependency aliases that authenticate: `CurrentUser = Annotated[User, Depends(get_current_user)]`. */
+const ANNOTATED_ALIAS_RE = /^([A-Za-z_]\w*)\s*(?::\s*[\w.]+\s*)?=\s*Annotated\s*\[[^\n]*?\b(?:Depends|Security)\s*\(\s*([\w.]+)/gm;
+const AUTH_DEP_NAME_RE = /(?:current|auth|user|login|token|session|verify|require|admin|owner|member|account|principal|business|tenant|org)/i;
+
+export function authAliases(sources: Map<string, string>): Set<string> {
+  const out = new Set<string>();
+  for (const [file, src] of sources) {
+    if (!/\.py$/i.test(file) || !src.includes('Annotated')) continue;
+    ANNOTATED_ALIAS_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = ANNOTATED_ALIAS_RE.exec(src)) !== null) {
+      const dep = m[2]!.split('.').pop()!;
+      if (AUTH_DEP_NAME_RE.test(dep) && !/^(?:get_)?(?:db|session|settings|config)$/i.test(dep)) out.add(m[1]!);
+    }
+  }
+  return out;
+}
+
+function handlerHasGuard(route: Route, source: string | undefined, aliases: Set<string> = new Set()): boolean {
   if (!source) return false;
+  if (aliases.size > 0 && /\.py$/i.test(route.file) && route.line) {
+    const text = handlerSource(route, source);
+    for (const a of aliases) if (new RegExp(`:\\s*${a}\\b`).test(text)) return true;
+  }
   // Next.js route handlers / API pages, or no line info: the whole file is the handler module.
   if (!route.line || /(?:^|\/)route\.[jt]sx?$/.test(route.file) || /(?:^|\/)pages\/api\//.test(route.file)) {
     return GUARD_RE.test(source);
@@ -86,9 +116,75 @@ function handlerHasGuard(route: Route, source: string | undefined): boolean {
   return GUARD_RE.test(handlerSource(route, source));
 }
 
+const MIDDLEWARE_FILE_RE = /^(?:src\/)?(?:middleware|proxy)\.[cm]?[jt]s$/;
+const ROUTE_MATCHER_RE = /\b(?:const|let)\s+(\w+)\s*=\s*createRouteMatcher\s*\(\s*\[([^\]]{0,2000})\]/g;
+const MIDDLEWARE_ENFORCES_RE = /\.protect\s*\(|redirect\s*\(|status\s*:\s*40[13]|sessionClaims|\brole\b|has\s*\(\s*\{/;
+
+/** Clerk/path-to-regexp style matcher ('/admin(.*)', '/dashboard/:path*') as a regex; anything else matches literally. */
+function matcherPattern(pat: string): RegExp | null {
+  if (!pat.startsWith('/')) return null;
+  const re = pat.replace(/[.+?^${}|[\]\\]/g, (c) => (c === '.' ? '\\.' : `\\${c}`)).replace(/\\\(\\\.\*\\\)|\(\\\.\*\)/g, '.*').replace(/:\w+\*/g, '.*').replace(/:\w+/g, '[^/]+');
+  try {
+    return new RegExp(`^${re}$`);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Clerk "protect everything except the public routes": `if (!isPublicRoute(req)) await auth.protect()`. Returns the
+ * public patterns (every other path requires a signed-in user), or null when the middleware has no such rule.
+ */
+export function nextMiddlewarePublicOnly(sources: Map<string, string>): RegExp[] | null {
+  for (const [file, src] of sources) {
+    if (!MIDDLEWARE_FILE_RE.test(file)) continue;
+    ROUTE_MATCHER_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = ROUTE_MATCHER_RE.exec(src)) !== null) {
+      const name = m[1]!;
+      if (!/public|ignored|open|unprotected/i.test(name)) continue;
+      const neg = new RegExp(`!\\s*${name}\\s*\\([^)]*\\)\\s*\\)?\\s*(?:\\{|&&)?[\\s\\S]{0,300}?\\bauth(?:\\(\\s*\\))?\\.protect\\s*\\(`);
+      if (!neg.test(src)) continue;
+      const pats: RegExp[] = [];
+      for (const lit of m[2]!.matchAll(/['"`]([^'"`]{1,200})['"`]/g)) {
+        const re = matcherPattern(lit[1]!);
+        if (re) pats.push(re);
+      }
+      return pats;
+    }
+  }
+  return null;
+}
+
+/**
+ * Next.js middleware guards (Clerk `createRouteMatcher(['/admin(.*)'])` used with `auth.protect()` / a role check /
+ * a redirect): the URL patterns it protects, as regexes. Public-route matchers (`isPublicRoute`) are not guards.
+ */
+export function nextMiddlewareGuards(sources: Map<string, string>): RegExp[] {
+  const out: RegExp[] = [];
+  for (const [file, src] of sources) {
+    if (!MIDDLEWARE_FILE_RE.test(file) || !MIDDLEWARE_ENFORCES_RE.test(src)) continue;
+    ROUTE_MATCHER_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = ROUTE_MATCHER_RE.exec(src)) !== null) {
+      const name = m[1]!;
+      if (/public|ignored|open|unprotected/i.test(name) || !/admin|protect|private|auth|dashboard|secure|member|user|app/i.test(name)) continue;
+      if (!new RegExp(`\\b${name}\\s*\\(`).test(src.slice(m.index + m[0].length))) continue;
+      for (const lit of m[2]!.matchAll(/['"`]([^'"`]{1,200})['"`]/g)) {
+        const re = matcherPattern(lit[1]!);
+        if (re) out.push(re);
+      }
+    }
+  }
+  return out;
+}
+
 export function unauthenticatedRoutes(routes: Route[], sources: Map<string, string>): UnauthRoute[] {
   const code = routes.filter((r) => r.source !== 'openapi');
   const projectUsesAuth = code.some((r) => r.guarded) || [...sources.values()].some((s) => GUARD_RE.test(s));
+  const aliases = authAliases(sources);
+  const middleware = nextMiddlewareGuards(sources);
+  const publicOnly = nextMiddlewarePublicOnly(sources);
   const out: UnauthRoute[] = [];
   const seen = new Set<string>();
 
@@ -100,13 +196,18 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     const mutating = MUTATING.has(method) || (method === 'ALL' && !/\.py$/i.test(r.file));
     if (!admin && !mutating) continue;
     if (!admin && method !== 'DELETE' && (!projectUsesAuth || PUBLIC_POST_RE.test(r.path))) continue;
-    if (handlerHasGuard(r, sources.get(r.file))) continue;
+    if (handlerHasGuard(r, sources.get(r.file), aliases)) continue;
+    if (middleware.some((re) => re.test(r.path))) continue;
+    // Middleware requires sign-in for every non-public path: only an admin path can still be missing its role check.
+    const signedIn = publicOnly !== null && /^\//.test(r.path) && !publicOnly.some((re) => re.test(r.path)) && /(?:^|\/)(?:src\/)?(?:app|pages)\//.test(r.file);
+    if (signedIn && !admin) continue;
 
     const key = `${method} ${r.path} ${r.file}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const reason = admin ? 'admin' : method === 'DELETE' ? 'delete' : 'mutating';
-    out.push({ route: r, severity: reason === 'mutating' ? 'warning' : 'critical', reason });
+    if (signedIn) out.push({ route: r, severity: 'warning', reason, signedInOnly: true });
+    else out.push({ route: r, severity: reason === 'mutating' ? 'warning' : 'critical', reason });
   }
   return out;
 }

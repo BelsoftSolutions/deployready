@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): pg_dump writes WITH (\"security_invoker\"='true') with quotes; the view applies the caller's RLS",
+  "strict": true,
+  "expected": [{ "rule": "view-rls-bypass", "present": false }]
+}

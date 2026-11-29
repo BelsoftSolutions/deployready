@@ -85,8 +85,20 @@ export class EndpointMapper {
         return `needs a value for path parameter "${m[0]}" that the scan cannot supply (values are never invented)`;
       }
     }
-    if (PATTERN_CHARS.test(path)) {
+    // A concrete query string (?a=1&b=2) is fine; a bare or wildcard `?` is a pattern.
+    const pathOnly = path.replace(/\?(?:[\w.~%-]+=[\w.~%-]*)(?:&[\w.~%-]+=[\w.~%-]*)*$/, '');
+    if (PATTERN_CHARS.test(pathOnly)) {
       return 'path is a pattern or wildcard, not a concrete URL (the scan never invents a concrete path)';
+    }
+    if (path.startsWith('//') || path.includes('\\') || /%2f%2f|%5c|\/%2e%2e\/|%2e%2e%2f|\.\./i.test(path)) {
+      return 'path could redirect the request to another host or outside the app (authority/traversal tricks are never requested)';
+    }
+    try {
+      if (new URL(path, 'http://127.0.0.1').origin !== 'http://127.0.0.1') {
+        return 'path would resolve to a different origin than the local app';
+      }
+    } catch {
+      return 'path is not a valid URL path';
     }
     return null;
   }

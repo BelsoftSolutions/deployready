@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): MD5 builds a dedupe id for scraped jobs; it is at most info",
+  "strict": true,
+  "expected": [{ "rule": "py-weak-hash", "severity": "warning", "present": false }]
+}

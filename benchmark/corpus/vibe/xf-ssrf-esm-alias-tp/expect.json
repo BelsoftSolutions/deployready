@@ -1,0 +1,10 @@
+{
+  "description": "Next route handler passes a searchParams value to a helper imported through the @/ alias",
+  "expected": [
+    {
+      "rule": "ssrf",
+      "present": true,
+      "file": "src/app/api/proxy/route.ts"
+    }
+  ]
+}

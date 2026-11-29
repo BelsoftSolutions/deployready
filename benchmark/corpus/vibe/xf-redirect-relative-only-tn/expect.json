@@ -1,0 +1,10 @@
+{
+  "description": "Hard negative: the helper only redirects to same-site relative paths",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "open-redirect",
+      "present": false
+    }
+  ]
+}

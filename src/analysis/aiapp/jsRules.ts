@@ -17,11 +17,11 @@ export interface JsFile {
   fnByName: Map<string, N>;
 }
 
-export function loadJsFile(relPath: string, source: string): JsFile | null {
+export function loadJsFile(relPath: string, source: string, requireLlm = true): JsFile | null {
   const parsed = parseJs(relPath, source);
   if (!parsed) return null;
   const info = jsSdkInfo(parsed.ast);
-  if (!info.usesLlm) return null;
+  if (requireLlm && !info.usesLlm) return null;
   const fnByName = new Map<string, N>();
   walk(parsed.ast, (n) => {
     if (n.type === 'FunctionDeclaration' && n.id) fnByName.set(n.id.name, n);

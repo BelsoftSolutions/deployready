@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): the sign-up trigger writes a fixed role; user metadata only fills username and timezone",
+  "strict": false,
+  "expected": [{ "rule": "trigger-privilege-escalation", "present": false }]
+}

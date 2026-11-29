@@ -31,6 +31,8 @@ export interface TextSpan {
   expressionStarts: number[];
   /** String or template literal that is an operand of a `+` chain that also has a non-literal operand. */
   concatenatedWithNonLiteral: boolean;
+  /** Template literal used as a tagged template (`sql\`...\``): the tag's source text, e.g. `sql`, `Prisma.sql`. */
+  tag?: string;
 }
 
 export interface CodeContext {
@@ -42,6 +44,8 @@ export interface CodeContext {
   templateHasExpressions(line: number, column: number): boolean;
   /** Absolute offset of a 1-based line / 0-based column. */
   offsetOf(line: number, column: number): number;
+  /** True when the position is inside a `//` or `/* *\/` comment. */
+  inComment(line: number, column: number): boolean;
   /** Source text before the literal that holds the position, for "is this an argument of query(...)" checks. */
   readonly source: string;
 }
@@ -64,15 +68,30 @@ export function getCodeContext(relPath: string, source: string): CodeContext | n
 
 function build(source: string): CodeContext | null {
   let ast: unknown;
+  let comments: Array<{ start: number; end: number }> = [];
   try {
-    ast = parse(source, {
+    const file = parse(source, {
       sourceType: 'unambiguous',
       errorRecovery: true,
       plugins: ['typescript', 'jsx', 'decorators-legacy', 'classProperties', 'topLevelAwait', 'importAssertions'],
-    }).program;
+    });
+    ast = file.program;
+    comments = (file.comments ?? []).map((c) => ({ start: c.start ?? 0, end: c.end ?? 0 })).sort((a, b) => a.start - b.start);
   } catch {
     return null;
   }
+  const inComment = (offset: number): boolean => {
+    let lo = 0;
+    let hi = comments.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const c = comments[mid]!;
+      if (offset < c.start) hi = mid - 1;
+      else if (offset >= c.end) lo = mid + 1;
+      else return true;
+    }
+    return false;
+  };
 
   const lineStarts = [0];
   for (let i = source.indexOf('\n'); i >= 0; i = source.indexOf('\n', i + 1)) lineStarts.push(i + 1);
@@ -89,6 +108,7 @@ function build(source: string): CodeContext | null {
 
   const spans: TextSpan[] = [];
   const concatenated = new Set<Ast>();
+  const tags = new Map<Ast, string>();
 
   const isLiteralOperand = (n: Ast): boolean =>
     n.type === 'StringLiteral' ||
@@ -145,6 +165,11 @@ function build(source: string): CodeContext | null {
       case 'JSXText':
         push({ kind: 'jsx', start, end, literalStart: start, literalEnd: end, expressionStarts: [], concatenatedWithNonLiteral: false }, start, end);
         break;
+      case 'TaggedTemplateExpression': {
+        const tag = n.tag as Ast;
+        tags.set(n.quasi as Ast, source.slice(tag.start ?? 0, tag.end ?? 0));
+        break;
+      }
       case 'TemplateLiteral': {
         const exprs = n.expressions as Ast[];
         const expressionStarts = exprs.map((e) => e.start ?? 0);
@@ -163,6 +188,7 @@ function build(source: string): CodeContext | null {
               literalEnd: end,
               expressionStarts,
               concatenatedWithNonLiteral: concatenated.has(n),
+              ...(tags.has(n) ? { tag: tags.get(n) } : {}),
             },
             start,
             end,
@@ -215,6 +241,7 @@ function build(source: string): CodeContext | null {
     offsetOf,
     textAt: (line, column) => find(offsetOf(line, column)),
     inText: (line, column) => find(offsetOf(line, column)) !== null,
+    inComment: (line, column) => inComment(offsetOf(line, column)),
     templateHasExpressions: (line, column) => {
       const s = find(offsetOf(line, column));
       return Boolean(s && s.kind === 'template' && s.expressionStarts.length > 0);

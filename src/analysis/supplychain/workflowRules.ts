@@ -33,6 +33,43 @@ const INJECTABLE = [
 const INPUT_CTX = /\b(?:github\.event\.inputs|inputs)\.[A-Za-z_][\w-]*/;
 const EXPR = /\$\{\{([\s\S]*?)\}\}/g;
 
+/**
+ * Inputs whose value GitHub constrains: `type: choice` (only the listed options are accepted), `boolean` and `number`.
+ * Read from the `inputs:` blocks under `workflow_dispatch:` / `workflow_call:` (workflow_call has no choice type, so a
+ * choice name counts only when the workflow cannot be called with a free string under the same name).
+ */
+export function constrainedInputs(rawLines: string[]): Set<string> {
+  const types = new Map<string, Set<string>>();
+  let trigIndent = -1, inputsIndent = -1, nameIndent = -1, current = '';
+  for (const raw of rawLines) {
+    const t = raw.replace(/\s+#.*$/, '');
+    if (!t.trim()) continue;
+    const ind = t.search(/\S/);
+    if (trigIndent >= 0 && ind <= trigIndent) { trigIndent = inputsIndent = nameIndent = -1; current = ''; }
+    const m = /^\s*(workflow_dispatch|workflow_call)\s*:\s*$/.exec(t);
+    if (m) { trigIndent = ind; continue; }
+    if (trigIndent < 0) continue;
+    if (inputsIndent < 0) { if (/^\s*inputs\s*:\s*$/.test(t)) inputsIndent = ind; continue; }
+    if (ind <= inputsIndent) { inputsIndent = nameIndent = -1; current = ''; continue; }
+    const key = /^\s*([A-Za-z_][\w-]*)\s*:\s*$/.exec(t);
+    if (key && (nameIndent < 0 || ind === nameIndent)) { nameIndent = ind; current = key[1]!; if (!types.has(current)) types.set(current, new Set()); continue; }
+    const ty = /^\s*type\s*:\s*['"]?(\w+)/.exec(t);
+    if (ty && current && ind > nameIndent) types.get(current)!.add(ty[1]!.toLowerCase());
+  }
+  const out = new Set<string>();
+  for (const [name, ts] of types) if (ts.size > 0 && [...ts].every((x) => x === 'choice' || x === 'boolean' || x === 'number')) out.add(name);
+  return out;
+}
+
+/** True when every input the expression reads is constrained (choice / boolean / number) and nothing else is read. */
+function onlyConstrainedInputs(expr: string, constrained: Set<string>): boolean {
+  const names = [...expr.matchAll(/\b(?:github\.event\.inputs|inputs)\.([A-Za-z_][\w-]*)/g)].map((m) => m[1]!);
+  if (names.length === 0 || !names.every((n) => constrained.has(n))) return false;
+  // Anything besides the inputs must be literals and operators: `inputs.target || 'all'`.
+  const rest = expr.replace(/\b(?:github\.event\.inputs|inputs)\.[A-Za-z_][\w-]*/g, '').replace(/'[^']*'/g, '');
+  return /^[\s|&!=()]*$/.test(rest);
+}
+
 const SHA40 = /^[0-9a-f]{40}$/i;
 
 function base(rule: string, relPath: string) {
@@ -114,6 +151,7 @@ export function workflowFindings(relPath: string, source: string): Finding[] {
 
   // 2: script injection in run: blocks.
   const dispatch = wf.triggers.has('workflow_dispatch');
+  const constrained = dispatch ? constrainedInputs(wf.rawLines) : new Set<string>();
   for (const job of wf.jobs) {
     for (const step of job.steps) {
       if (!step.run) continue;
@@ -138,7 +176,7 @@ export function workflowFindings(relPath: string, source: string): Finding[] {
                 evidence: text.trim().slice(0, 160),
               }),
             );
-          } else if (dispatch && INPUT_CTX.test(expr)) {
+          } else if (dispatch && INPUT_CTX.test(expr) && !onlyConstrainedInputs(expr, constrained)) {
             out.push(
               makeFinding({
                 ...base('gha-script-injection', relPath),

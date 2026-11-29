@@ -1,0 +1,7 @@
+{
+  "description": "OAuth callback Edge Function: must run without a session, looks the state up before using the service role. A warning to review (is the state single-use and unexpired?), not a critical",
+  "strict": true,
+  "expected": [
+    { "rule": "edge-function-no-auth", "present": true, "severity": "warning", "file": "supabase/functions/github-callback/index.ts" }
+  ]
+}

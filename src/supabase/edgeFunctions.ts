@@ -75,6 +75,11 @@ const SIGNATURE_RE =
   /webhooks\.constructEvent(?:Async)?\s*\(|\bnew\s+Webhook\s*\(|\bverifySignature\w*\s*\(|\bverifyWebhook\w*\s*\(|crypto\.subtle\.verify\s*\(|\btimingSafeEqual\s*\(|\bcreateHmac\s*\(|['"`](?:stripe-signature|x-hub-signature(?:-256)?|x-signature(?:-ed25519)?|svix-signature|webhook-signature|x-webhook-signature|x-slack-signature|x-twilio-signature|x-shopify-hmac-sha256|paddle-signature|x-razorpay-signature)['"`]/i;
 const SECRET_COMPARE_RE =
   /(?:headers\.get\([^)]*\)|\b\w*(?:secret|token|key)\w*)\s*[!=]==?\s*(?:Deno\.env\.get|process\.env)|(?:Deno\.env\.get\([^)]*\)|process\.env\.\w+)\s*[!=]==?\s*(?:req\.headers\.get|\w*(?:secret|token|key))/i;
+/** Flows that must work without a session: sign-up, password reset, OAuth callback, unsubscribe link, email confirm. */
+const PUBLIC_FLOW_NAME_RE = /(?:^|[-_])(?:sign-?up|register|login|sign-?in|password|reset|forgot|unsubscribe|verify|confirm|oauth|callback|magic-?link|invite|accept)(?:$|[-_])/i;
+/** ... that read the one-time value the flow is built on (OAuth state/code, an emailed token, an OTP, the email). */
+const ONE_TIME_INPUT_RE =
+  /searchParams\.get\(\s*['"`](?:state|token|code|otp|email)['"`]|\{[^}]*\b(?:state|token|code|otp|email)\b[^}]*\}\s*=\s*(?:await\s+)?(?:req|request)\.json\s*\(/;
 const FORWARDS_AUTH_RE = /headers\.get\(\s*['"`]authorization['"`]\s*\)/i;
 
 function lineOf(source: string, re: RegExp): number {
@@ -124,6 +129,7 @@ export function analyzeEdgeFunctions(tomlRelPath: string, configs: FunctionConfi
     if (!service && FORWARDS_AUTH_RE.test(all)) continue;
     const writes = WRITE_RE.test(all);
     const line = lineOf(entry.source, service ? SERVICE_ROLE_RE : DB_ACCESS_RE);
+    const publicFlow = PUBLIC_FLOW_NAME_RE.test(cfg.name) && ONE_TIME_INPUT_RE.test(all);
     const url = `https://<project-ref>.supabase.co/functions/v1/${cfg.name}`;
     res.findings.push(
       makeFinding({
@@ -131,7 +137,7 @@ export function analyzeEdgeFunctions(tomlRelPath: string, configs: FunctionConfi
         title: service
           ? `Edge Function "${cfg.name}" uses the service-role key with JWT verification off and no auth check`
           : `Edge Function "${cfg.name}" reads or writes data with JWT verification off and no auth check`,
-        severity: service ? 'critical' : 'warning',
+        severity: service && !publicFlow ? 'critical' : 'warning',
         category: 'security',
         source: 'static',
         file: entry.relPath,
@@ -141,7 +147,10 @@ export function analyzeEdgeFunctions(tomlRelPath: string, configs: FunctionConfi
         description:
           `Anyone on the internet can call ${url} without signing in and the function will ${writes ? 'change' : 'read'} your data${service ? ' with the service-role key, which bypasses every RLS policy' : ''}. ` +
           `${tomlRelPath}:${cfg.line} sets verify_jwt = false for "${cfg.name}", so the Supabase gateway no longer requires a valid JWT, and the code never authenticates the request ` +
-          '(no supabase.auth.getUser() / JWT verification, no webhook signature check, no shared-secret compare).',
+          '(no supabase.auth.getUser() / JWT verification, no webhook signature check, no shared-secret compare).' +
+          (publicFlow
+            ? ` "${cfg.name}" looks like a sign-up / OAuth / email-link flow, which has to work without a session, so this is a review item rather than a critical: check that the state, token or code it reads is verified server-side (looked up, unexpired, single-use, or signed) before the service-role client acts on it, and that it is rate limited.`
+            : ''),
         recommendation: service
           ? `Remove verify_jwt = false (the default is true), or authenticate inside the function before using the admin client: const { data: { user } } = await createClient(url, anonKey, { global: { headers: { Authorization: req.headers.get('Authorization')! } } }).auth.getUser(); if (!user) return new Response('Unauthorized', { status: 401 }); ` +
             'For a webhook, verify the provider\'s signature (e.g. await stripe.webhooks.constructEventAsync(body, req.headers.get(\'stripe-signature\')!, secret)).'

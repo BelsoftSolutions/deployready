@@ -11,6 +11,7 @@ const REDIRECT_KEYS = new Set(['success_url', 'cancel_url', 'return_url']);
 const DB_WRITE = new Set(['update', 'upsert', 'insert', 'updateOne', 'updateMany', 'findOneAndUpdate', 'findByIdAndUpdate', 'updateDoc', 'setDoc']);
 const ENTITLEMENT_WORD = /paid|subscri|premium|\bpro\b|isPro|plan|credit|entitle|access|tier|active|member|unlock/i;
 const VERIFY_WORD = /constructEvent|construct_event|verifyHeader|createHmac|timingSafeEqual|svix|verify\w*(?:signature|webhook|stripe|event)|(?:signature|webhook|stripe)\w*verif|(?:validate|check|isValid)\w*signature/i;
+const PENDING_STATUS_RE = /^(?:pending|created|initiated|init|open|awaiting[_-]?payment|unpaid|processing|requires[_-]payment[_-]method)$/i;
 const RAW_WORDS = new Set(['raw', 'rawBody', 'bodyParser', 'buffer', 'getRawBody', 'buf', 'text', 'arrayBuffer']);
 
 /** Property names along a callee (`stripe.checkout.sessions.create` -> [checkout, sessions, create]); root excluded. */
@@ -249,19 +250,44 @@ export function analyzeJs(relPath: string, source: string): RawHit[] {
   }
 
   // 1b. constructEvent on a parsed body (warning) ---------------------------------------------
-  const parsedNames = new Map<string, 'json' | 'body'>();
-  walk(program, (n) => {
+  // Declarations by name with their enclosing function, so `const body = await req.text()` in the webhook handler is
+  // not confused with `const body = await req.json()` in another handler of the same file.
+  const FN_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ObjectMethod', 'ClassMethod']);
+  const SCOPE_BLOCKS = new Set(['BlockStatement', 'SwitchStatement', 'ForStatement', 'ForOfStatement', 'ForInStatement', 'CatchClause']);
+  const decls = new Map<string, { fn: Node | null; kind: 'json' | 'body' | null }[]>();
+  walk(program, (n, anc) => {
     if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) {
       const init = unwrap(n.init);
-      if (init.type === 'CallExpression' && init.callee.type === 'MemberExpression' && propName(init.callee) === 'json' && /^(?:req|request|_req)$/.test(rootName(init.callee) ?? '')) parsedNames.set(n.id.name, 'json');
-      else if (init.type === 'CallExpression' && init.callee.type === 'MemberExpression' && propName(init.callee) === 'stringify' && init.callee.object.name === 'JSON') parsedNames.set(n.id.name, 'json');
-      else if (init.type === 'CallExpression' && init.callee.type === 'MemberExpression' && propName(init.callee) === 'parse' && init.callee.object.name === 'JSON') parsedNames.set(n.id.name, 'json');
-      else if (init.type === 'MemberExpression' && propName(init) === 'body' && init.object.type === 'Identifier' && /^(?:req|request|_req)$/.test(init.object.name)) parsedNames.set(n.id.name, 'body');
+      let kind: 'json' | 'body' | null = null;
+      if (init.type === 'CallExpression' && init.callee.type === 'MemberExpression' && propName(init.callee) === 'json' && /^(?:req|request|_req)$/.test(rootName(init.callee) ?? '')) kind = 'json';
+      else if (init.type === 'CallExpression' && init.callee.type === 'MemberExpression' && propName(init.callee) === 'stringify' && init.callee.object.name === 'JSON') kind = 'json';
+      else if (init.type === 'CallExpression' && init.callee.type === 'MemberExpression' && propName(init.callee) === 'parse' && init.callee.object.name === 'JSON') kind = 'json';
+      else if (init.type === 'MemberExpression' && propName(init) === 'body' && init.object.type === 'Identifier' && /^(?:req|request|_req)$/.test(init.object.name)) kind = 'body';
+      // `const` / `let` are block-scoped: the same name can be json in one `if` branch and text in another.
+      const declKind = anc?.[anc.length - 1]?.type === 'VariableDeclaration' ? anc[anc.length - 1].kind : 'var';
+      const fn = [...(anc ?? [])].reverse().find((a: Node) => FN_TYPES.has(a.type) || (declKind !== 'var' && SCOPE_BLOCKS.has(a.type))) ?? null;
+      const list = decls.get(n.id.name) ?? [];
+      list.push({ fn, kind });
+      decls.set(n.id.name, list);
     }
     return undefined;
   });
+  const kindOf = (name: string, ancestors: Node[]): 'json' | 'body' | null => {
+    const list = decls.get(name);
+    if (!list) return null;
+    // Innermost enclosing function that declares the name wins; then a module-level declaration.
+    for (const a of [...ancestors].reverse()) {
+      if (!FN_TYPES.has(a.type) && !SCOPE_BLOCKS.has(a.type)) continue;
+      const d = list.find((x) => x.fn === a);
+      if (d) return d.kind;
+    }
+    return list.find((x) => x.fn === null)?.kind ?? null;
+  };
   const hasRawMarker = words.split('\n').some((w) => RAW_WORDS.has(w));
-  for (const { node } of c.calls) {
+  // Where `req.body` is parsed is decided by the app setup. When this file shows none (a controller whose route is
+  // mounted elsewhere, maybe with express.raw()), the finding is info: check the mount.
+  const seesBodyParser = /\b(?:express|bodyParser)\s*\.\s*json\s*\(|\bonRequest\s*\(|\bhttps\s*\.\s*onRequest\b|\buse\s*\(\s*json\s*\(/.test(source);
+  for (const { node, ancestors } of c.calls) {
     const name = propName(unwrap(node.callee));
     if (name !== 'constructEvent' && name !== 'constructEventAsync') continue;
     const a0 = unwrap(node.arguments[0]);
@@ -272,10 +298,10 @@ export function analyzeJs(relPath: string, source: string): RawHit[] {
       const root = rootName(a0.callee);
       if (cp === 'stringify' && root === 'JSON') kind = 'json';
       else if (cp === 'json' && /^(?:req|request|_req)$/.test(root ?? '')) kind = 'json';
-    } else if (a0.type === 'Identifier') kind = parsedNames.get(a0.name) ?? null;
+    } else if (a0.type === 'Identifier') kind = kindOf(a0.name, ancestors);
     else if (a0.type === 'MemberExpression' && propName(a0) === 'body' && a0.object.type === 'Identifier' && /^(?:req|request|_req)$/.test(a0.object.name)) kind = 'body';
     if (kind === 'body' && hasRawMarker) kind = null;
-    if (kind) hits.push({ rule: 'stripe-webhook-parsed-body', severity: 'warning', ...PARSED_BODY, line: lineOf(node) });
+    if (kind) hits.push({ rule: 'stripe-webhook-parsed-body', severity: kind === 'body' && !seesBodyParser ? 'info' : 'warning', ...PARSED_BODY, line: lineOf(node) });
   }
 
   // 2 + 6. Payment sinks ------------------------------------------------------------------------
@@ -323,12 +349,15 @@ export function analyzeJs(relPath: string, source: string): RawHit[] {
     if (!verified) {
       for (const { node } of c.dbWrites) {
         const argWords: string[] = [];
+        // Recording the checkout as `status: 'pending'` before redirecting grants nothing: the webhook completes it.
+        let pendingRecord = false;
         for (const a of node.arguments) walk(a, (n) => {
           if (n.type === 'Identifier') argWords.push(n.name);
           else if (n.type === 'StringLiteral') argWords.push(n.value);
+          else if (n.type === 'ObjectProperty' && /^(?:status|payment_status|paymentStatus|state)$/.test(keyName(n.key) ?? '') && unwrap(n.value).type === 'StringLiteral' && PENDING_STATUS_RE.test(unwrap(n.value).value)) pendingRecord = true;
           return undefined;
         });
-        if (argWords.some((w) => ENTITLEMENT_WORD.test(w))) {
+        if (!pendingRecord && argWords.some((w) => ENTITLEMENT_WORD.test(w))) {
           hits.push({ rule: 'payment-entitlement-on-redirect', severity: 'warning', ...ENTITLEMENT, line: lineOf(node) });
           break;
         }

@@ -79,11 +79,28 @@ export function tenantColumnsOf(t: TableState, cfg: RlsProjectConfig): string[] 
   return [...t.columns].filter((c) => names.has(c.toLowerCase()));
 }
 
+/** Words that name access or plan *definitions* when the table has no per-user column: roles, permissions, subscription_plans. */
+const DEFINITION_HITS = new Set(['role', 'permission', 'subscription']);
+const DEFINITION_LAST = new Set(['role', 'permission', 'plan', 'tier', 'limit', 'price', 'pricing', 'level', 'type', 'feature']);
+
+/**
+ * `roles`, `permissions`, `role_permissions`, `subscription_plans`: reference data the app reads to render menus or a
+ * pricing page. Only when the columns are known and none of them ties a row to a user or tenant (`user_roles` has
+ * user_id, so it stays sensitive).
+ */
+function isDefinitionTable(t: TableState, ws: string[], cfg: RlsProjectConfig): boolean {
+  if (!t.columns || t.columns.size === 0) return false;
+  if (!ws.every((w) => DEFINITION_HITS.has(w) || DEFINITION_LAST.has(w))) return false;
+  if (!DEFINITION_LAST.has(ws[ws.length - 1]!)) return false;
+  return tenantColumnsOf(t, cfg).length === 0;
+}
+
 export function classifyTable(t: TableState, cfg: RlsProjectConfig): SensitivityVerdict {
   if (listed(cfg.sensitiveTables, t)) return { level: 'sensitive', reason: 'listed in sensitiveTables' };
   if (listed(cfg.publicTables, t)) return { level: 'public', reason: 'listed in publicTables' };
   const ws = words(t.name);
   const hit = ws.find((w) => SENSITIVE_WORDS.has(w));
+  if (hit && isDefinitionTable(t, ws, cfg)) return { level: 'public', reason: 'role / plan definitions (no per-user column)' };
   if (hit) return { level: 'sensitive', reason: `the name suggests private data ("${hit}")` };
   if (ws.some((w) => CATALOG_WORDS.has(w))) return { level: 'public', reason: 'catalog / reference data by name' };
   if (ws.some((w) => CONTENT_WORDS.has(w)) && t.columns && [...t.columns].some((c) => PUBLISH_COLUMNS.has(c.toLowerCase()))) {

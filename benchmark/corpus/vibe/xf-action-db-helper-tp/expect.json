@@ -1,0 +1,10 @@
+{
+  "description": "'use server' action with no auth check calls a data helper that updates the database",
+  "expected": [
+    {
+      "rule": "server-action-no-auth",
+      "present": true,
+      "file": "app/actions.ts"
+    }
+  ]
+}

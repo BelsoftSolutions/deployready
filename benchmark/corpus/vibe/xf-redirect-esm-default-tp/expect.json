@@ -1,0 +1,10 @@
+{
+  "description": "Express handler passes a body field to a default-exported redirect helper",
+  "expected": [
+    {
+      "rule": "open-redirect",
+      "present": true,
+      "file": "src/routes/auth.js"
+    }
+  ]
+}

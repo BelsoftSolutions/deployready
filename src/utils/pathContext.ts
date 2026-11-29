@@ -9,7 +9,7 @@ function norm(relPath: string): string {
   return relPath.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
-const TEST_DIR = /(?:^|\/)(?:tests?|__tests__|__mocks__|spec|specs|e2e|cypress|playwright|fixtures?|__fixtures__|testdata|test-data|mocks?)\//i;
+const TEST_DIR = /(?:^|\/)(?:tests?|__tests__|test-?utils|test-?helpers|__mocks__|spec|specs|e2e|cypress|playwright|fixtures?|__fixtures__|testdata|test-data|mocks?)\//i;
 const TEST_FILE =
   /(?:^|\/)(?:[^/]+\.(?:test|spec|e2e|cy)\.[cm]?[jt]sx?|test_[^/]+\.py|[^/]+_test\.(?:py|go)|conftest\.py|[^/]+\.stories\.[cm]?[jt]sx?)$/i;
 
@@ -30,6 +30,13 @@ export function isEnvTemplate(relPath: string): boolean {
 /** True for files under example/sample/demo/docs folders. */
 export function isExamplePath(relPath: string): boolean {
   return EXAMPLE_DIR.test(norm(relPath));
+}
+
+const SCRIPT_DIR = /(?:^|\/)scripts?\//i;
+
+/** True for files under a top-level-style `scripts/` folder: build, release and CI helpers a developer runs, not request handlers. */
+export function isScriptPath(relPath: string): boolean {
+  return SCRIPT_DIR.test(norm(relPath));
 }
 
 export type PathKind = 'test' | 'example' | 'app';

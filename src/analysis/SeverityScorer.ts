@@ -6,7 +6,9 @@
 import type { Finding, Severity } from '../types';
 import { isNote, isUnverified } from './ScoreCalculator';
 
-const ALWAYS_CRITICAL = new Set(['hardcoded-secret', 'sql-injection', 'command-injection']);
+// sql-injection / command-injection are critical by default in their rules; they are NOT forced here, because the
+// detectors lower them on purpose (test code is not deployed, a build script is not a request handler).
+const ALWAYS_CRITICAL = new Set(['hardcoded-secret']);
 
 export class SeverityScorer {
   static apply(findings: Finding[]): Finding[] {

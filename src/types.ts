@@ -49,6 +49,10 @@ export interface Finding {
    * lockfile). Engine adapters set it; the aggregator keeps findings with different keys apart.
    */
   dedupeKey?: string;
+  /** True when the source and the sink are in different files (one level of cross-file data flow, 0.7.1). */
+  crossFile?: boolean;
+  /** Other code locations that are part of this finding (e.g. the sink inside an imported helper). Repo-relative. */
+  related?: Array<{ file: string; line?: number; note?: string }>;
 }
 
 /** What was sent and what came back, so a user (or their agent) can reproduce a live finding. */

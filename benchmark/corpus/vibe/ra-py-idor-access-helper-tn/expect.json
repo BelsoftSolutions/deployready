@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): Flask handlers load a record by id, then call the project's access helper (_require_*_access / exige_acceso_*)",
+  "strict": true,
+  "expected": [{ "rule": "idor-missing-ownership-check", "present": false }]
+}

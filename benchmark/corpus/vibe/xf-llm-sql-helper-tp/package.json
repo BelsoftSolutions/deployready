@@ -1,0 +1,9 @@
+{
+  "name": "xf-case",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "openai": "^4.50.0",
+    "pg": "^8.11.0"
+  }
+}

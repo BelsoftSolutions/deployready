@@ -1117,7 +1117,8 @@ class Replayer {
     };
     while (!c.done()) {
       if (c.eat('returns')) {
-        f.returns = textOf(this.optionValue(c), this.src).toLowerCase();
+        // pg_dump quotes type names: RETURNS "trigger", RETURNS SETOF "public"."t", RETURNS "uuid".
+        f.returns = textOf(this.optionValue(c), this.src).toLowerCase().replace(/"/g, '');
         continue;
       }
       if (c.eat('language')) {
@@ -1360,7 +1361,7 @@ class Replayer {
     }
     if (c.eat('reset') && c.punct('(')) {
       const g = c.group() ?? [];
-      if (g.some((t) => t.type === 'word' && t.value === 'security_invoker')) {
+      if (g.some((t) => (t.type === 'word' || t.type === 'qident') && t.value.toLowerCase() === 'security_invoker')) {
         v.securityInvoker = false;
         v.loc = this.loc(st);
       }
@@ -1625,7 +1626,9 @@ const VIEW_STOP = new Set([
 /** `security_invoker` in a `WITH (...)` / `SET (...)` option list: true/false, or null when not mentioned. */
 function viewOption(tokens: Token[]): boolean | null {
   for (const opt of splitByComma(tokens)) {
-    if (opt[0]?.type !== 'word' || opt[0].value !== 'security_invoker') continue;
+    // pg_dump quotes both sides: WITH ("security_invoker"='true').
+    const k = opt[0];
+    if (!k || (k.type !== 'word' && k.type !== 'qident') || k.value.toLowerCase() !== 'security_invoker') continue;
     const v = opt[2];
     if (!v) return true;
     const s = v.value.toLowerCase();

@@ -268,7 +268,8 @@ describe('with the opt-in', () => {
       expect(r.dynamic?.commonPaths?.covered).toEqual(['/admin']);
       expect(r.dynamic?.commonPaths?.probed.map((p) => p.path)).not.toContain('/admin');
       expect(r.findings.filter((f) => f.rule === 'common-path-exposure' && f.endpoint === '/admin')).toEqual([]);
-      expect(stdout.join('\n')).not.toMatch(/GET \/admin\b/);
+      // The static missing-auth-route finding now names its endpoint ('GET /admin'); only a dynamic duplicate would be wrong.
+      expect(stdout.join('\n')).not.toMatch(/GET \/admin\b[^\n]*\n[^\n]*\[dynamic\]/);
     });
   });
 

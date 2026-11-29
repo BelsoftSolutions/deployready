@@ -45,6 +45,9 @@ export function jwtPayload(token: string): Record<string, unknown> | null {
   }
 }
 
+/** Lower-case words joined by _ or - (`not_a_valid_l402_token`): how people write fixtures, not how tokens look. */
+const WORDY_FIXTURE_RE = /^[a-z0-9]+(?:[_-][a-z0-9]+){2,}$/;
+const FIXTURE_WORD_RE = /(?:^|[_-])(?:invalid|not|fake|dummy|test|bad|wrong|expired|example|sample|mock|placeholder|bogus|garbage)(?:$|[_-])/;
 const mixed = (s: string): boolean => /\d/.test(s) && /[a-z]/.test(s) && /[A-Z]/.test(s);
 
 export const DETECTORS: Detector[] = [
@@ -126,10 +129,19 @@ export const DETECTORS: Detector[] = [
     confidence: 'high',
     validate: (m) => {
       const payload = jwtPayload(m[0]);
+      // The well-known keys that `supabase start` prints for every local stack (iss "supabase-demo") are not secrets.
+      if (payload?.iss === 'supabase-demo') return { confidence: 'low', secret: false, id: 'supabase-demo-jwt' };
       const role = payload?.role;
       if (role === 'service_role') return { confidence: 'high', secret: true, id: 'supabase-service-role-jwt' };
       // Supabase anon / authenticated keys are public by design (they ship in the frontend).
       if (role === 'anon') return { confidence: 'low', secret: false, id: 'supabase-anon-jwt' };
+      // Supabase Storage signed-URL token: grants read of one object until it expires (claims: url, iat, exp).
+      if (payload && typeof payload.url === 'string' && payload.role === undefined && payload.sub === undefined) {
+        return { confidence: 'low', secret: false, id: 'supabase-signed-url-token' };
+      }
+      // A token in a URL query string (`...mp4?token=eyJ...`) is usually a signed media/CDN link, not an API credential.
+      const before = m.input.slice(Math.max(0, m.index - 16), m.index);
+      if (/[?&](?:token|sig|signature|t)=$/i.test(before)) return { confidence: 'low', secret: true, id: 'url-signed-token' };
       return { confidence: 'high', secret: true };
     },
   },
@@ -146,6 +158,15 @@ export const DETECTORS: Detector[] = [
     re: /\bBearer\s+([A-Za-z0-9._~+/-]{16,4000}=*)/gi,
     group: 1,
     confidence: 'high',
+    validate: (m) => {
+      // `Bearer not_a_valid_token`, `Bearer fake-test-token-123`: a fixture written in words, not a credential.
+      if (WORDY_FIXTURE_RE.test(m[1] ?? '') && FIXTURE_WORD_RE.test(m[1] ?? '')) return { confidence: 'low', secret: false, id: 'fixture-token' };
+      // `Authorization: Bearer <Supabase anon key>` (or a local demo key) is the public key, not a credential.
+      const payload = jwtPayload(m[1] ?? '');
+      if (payload?.iss === 'supabase-demo') return { confidence: 'low', secret: false, id: 'supabase-demo-jwt' };
+      if (payload?.role === 'anon') return { confidence: 'low', secret: false, id: 'supabase-anon-jwt' };
+      return { confidence: 'high', secret: true };
+    },
   },
   {
     id: 'basic-auth-header',
@@ -156,7 +177,10 @@ export const DETECTORS: Detector[] = [
     validate: (m) => {
       try {
         const dec = Buffer.from(m[1] ?? '', 'base64').toString('utf8');
-        return /^[\x20-\x7e]{1,200}:[\x20-\x7e]{1,200}$/.test(dec) ? { confidence: 'high', secret: true } : null;
+        if (!/^[\x20-\x7e]{1,200}:[\x20-\x7e]{1,200}$/.test(dec)) return null;
+        // `Basic dXNlcjpwYXNz` is user:pass, the textbook example.
+        if (/^(?:user(?:name)?|admin|test|foo|demo|john|alice|bob):(?:pass(?:word)?|secret|test|bar|demo|123456|changeme)$/i.test(dec)) return { confidence: 'low', secret: false, id: 'fixture-basic-auth' };
+        return { confidence: 'high', secret: true };
       } catch {
         return null;
       }

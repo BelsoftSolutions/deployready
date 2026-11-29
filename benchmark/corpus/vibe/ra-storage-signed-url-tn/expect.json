@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): a seed migration stores a Supabase Storage signed URL whose ?token= is a signed-URL JWT",
+  "strict": false,
+  "expected": [{ "rule": "possible-hardcoded-secret", "present": false }, { "rule": "hardcoded-secret", "present": false }]
+}

@@ -87,6 +87,18 @@ export function toSarif(raw: ScanReport, version: string): SarifLog {
         },
       },
     ],
+    ...(f.related && f.related.length > 0
+      ? {
+          relatedLocations: f.related.map((r, i) => ({
+            id: i + 1,
+            physicalLocation: {
+              artifactLocation: { uri: toUri(r.file), uriBaseId: '%SRCROOT%' },
+              region: { startLine: r.line && r.line > 0 ? r.line : 1 },
+            },
+            ...(r.note ? { message: { text: r.note } } : {}),
+          })),
+        }
+      : {}),
     partialFingerprints: { 'deployready/v1': fingerprint(f) },
     properties: { 'security-severity': SECURITY_SEVERITY[f.severity], source: f.source },
   }));

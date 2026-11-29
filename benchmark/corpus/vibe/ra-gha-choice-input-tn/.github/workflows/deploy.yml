@@ -1,0 +1,24 @@
+name: deploy
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Firebase target (functions, hosting, all)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - functions
+          - hosting
+          - all
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: npx firebase-tools deploy --only ${{ github.event.inputs.target || 'all' }}
+  release:
+    uses: ./.github/workflows/release-shared.yml
+    secrets: inherit

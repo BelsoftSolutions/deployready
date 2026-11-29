@@ -1,0 +1,9 @@
+{
+  "description": "The has_role() helper Lovable generates: SECURITY DEFINER, read-only, returns one boolean. Anyone can ask whether a user id is admin (one bit per call), so it is a warning, not a critical row leak",
+  "strict": true,
+  "expected": [
+    { "rule": "security-definer-rls-bypass", "present": true, "file": "supabase/migrations/20240101000000_init.sql", "severity": "warning" },
+    { "rule": "security-definer-exposed", "present": false },
+    { "rule": "security-definer-search-path", "present": false }
+  ]
+}

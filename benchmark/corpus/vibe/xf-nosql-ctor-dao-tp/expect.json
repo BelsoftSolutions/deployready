@@ -1,0 +1,10 @@
+{
+  "description": "Login handler passes req.body.userName to a constructor-style DAO whose method puts it in a MongoDB filter",
+  "expected": [
+    {
+      "rule": "nosql-injection",
+      "present": true,
+      "file": "routes/session.js"
+    }
+  ]
+}

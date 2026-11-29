@@ -10,6 +10,7 @@ import { detectSecrets } from './detect';
 import type { Finding } from '../types';
 
 const LIMIT = 50;
+const FIREBASE_CONFIG_RE = /["']?(?:authDomain|projectId|messagingSenderId|appId|storageBucket)["']?\s*:/;
 
 export function secretFileFindings(relPath: string, source: string, out: Finding[]): void {
   if (!source) return;
@@ -17,6 +18,8 @@ export function secretFileFindings(relPath: string, source: string, out: Finding
   const seen = new Set<number>();
   for (const h of detectSecrets(source)) {
     if (h.confidence !== 'high' || seen.has(h.line)) continue;
+    // Firebase web config (`firebase-applet-config.json`, `google-services`-style JSON): the apiKey is a public identifier.
+    if (h.id === 'google-api-key' && /["']?apiKey["']?\s*:/.test(lines[h.line - 1] ?? '') && FIREBASE_CONFIG_RE.test(source)) continue;
     if (seen.size >= LIMIT) break;
     seen.add(h.line);
     out.push(

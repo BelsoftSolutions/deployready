@@ -4,8 +4,8 @@
  */
 import type { Finding } from '../../types';
 import { webFinding, pyCode } from './common';
-import { collectImports, calleeName, chainOf, guardStrength, isJsPath, lineOf, parseCached, scopeChain, snippet, unwrap, urlTaint, walk, type N } from './taint';
-import { findPyFunctions, pyGuard, pyTaintedNames, pyUrlTaint } from './pyTaint';
+import { collectImports, calleeName, chainOf, guardStrength, isJsPath, lineOf, parseCached, scopeChain, snippet, unwrap, urlTaint, walk, type N, type Scope } from './taint';
+import { findPyFunctions, pyGuard, pyTaintedNames, pyUrlTaint, pyResolvedUrlTaint } from './pyTaint';
 
 const HTTP_MODULES = new Set(['axios', 'got', 'needle', 'request', 'undici', 'node-fetch', 'cross-fetch', 'isomorphic-fetch', 'superagent', 'ky', 'ofetch', 'http', 'https', 'node:http', 'node:https', 'phin', 'bent', 'urllib', 'follow-redirects', 'node:undici']);
 const CLIENT_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'del', 'head', 'options', 'request', 'fetch', 'stream', 'send']);
@@ -61,9 +61,46 @@ function targetExprs(arg: N): Array<{ expr: N; host: boolean }> {
   return out;
 }
 
+/** Cheap file-level prefilter: does the source mention an HTTP client at all? */
+export const SSRF_PREFILTER = /\b(?:fetch|axios|got|needle|request|undici|superagent|ky|https?|ofetch|\$fetch)\b/;
+
+/**
+ * Is `n` an HTTP client call whose URL (origin) is user-controlled under `chain` and not behind a strong guard?
+ * Reusable sink matcher: the cross-file flow check calls it with a scope chain where one parameter is tainted.
+ */
+export function ssrfSinkAt(n: N, ancestors: N[], ast: N, chain: Scope[], imports: ReturnType<typeof collectImports>): boolean {
+  if (n.type !== 'CallExpression' && n.type !== 'OptionalCallExpression') return false;
+  const args = urlArgs(n, imports);
+  if (!args) return false;
+  for (const { expr, host } of targetExprs(args[0])) {
+    const t = urlTaint(expr, chain);
+    const controlled = host ? t !== 'none' : t === 'origin';
+    if (!controlled) continue;
+    const guard = guardStrength(n, [expr], ancestors, ast, { mode: 'request' });
+    if (guard === 'strong') continue;
+    return true;
+  }
+  return false;
+}
+
+export function ssrfFinding(file: string, line: number, evidence: string): Finding {
+  return webFinding({
+    rule: 'ssrf',
+    title: 'Server-side request forgery: user-controlled URL is fetched',
+    severity: 'critical',
+    file,
+    line,
+    description: DESCRIPTION,
+    recommendation: RECOMMENDATION,
+    cwe: 'CWE-918',
+    owasp: 'A01:2025',
+    evidence,
+  });
+}
+
 export function ssrfJs(relPath: string, source: string): Finding[] {
   if (!isJsPath(relPath)) return [];
-  if (!/\b(?:fetch|axios|got|needle|request|undici|superagent|ky|https?|ofetch|\$fetch)\b/.test(source)) return [];
+  if (!SSRF_PREFILTER.test(source)) return [];
   const ast = parseCached(relPath, source);
   if (!ast) return [];
   const imports = collectImports(ast);
@@ -71,33 +108,11 @@ export function ssrfJs(relPath: string, source: string): Finding[] {
   const seen = new Set<number>();
   walk(ast.program, (n, ancestors) => {
     if (n.type !== 'CallExpression' && n.type !== 'OptionalCallExpression') return;
-    const args = urlArgs(n, imports);
-    if (!args) return;
-    const chain = scopeChain(ancestors, ast);
-    for (const { expr, host } of targetExprs(args[0])) {
-      const t = urlTaint(expr, chain);
-      const controlled = host ? t !== 'none' : t === 'origin';
-      if (!controlled) continue;
-      const guard = guardStrength(n, [expr], ancestors, ast, { mode: 'request' });
-      if (guard === 'strong') continue;
-      const line = lineOf(n);
-      if (seen.has(line)) continue;
-      seen.add(line);
-      out.push(
-        webFinding({
-          rule: 'ssrf',
-          title: 'Server-side request forgery: user-controlled URL is fetched',
-          severity: 'critical',
-          file: relPath,
-          line,
-          description: DESCRIPTION,
-          recommendation: RECOMMENDATION,
-          cwe: 'CWE-918',
-          owasp: 'A01:2025',
-          evidence: snippet(source, n),
-        }),
-      );
-    }
+    if (!ssrfSinkAt(n, ancestors, ast, scopeChain(ancestors, ast), imports)) return;
+    const line = lineOf(n);
+    if (seen.has(line)) return;
+    seen.add(line);
+    out.push(ssrfFinding(relPath, line, snippet(source, n)));
   });
   return out;
 }
@@ -172,7 +187,7 @@ export function ssrfPython(relPath: string, source: string, lines: string[]): Fi
       let urlArg: string = args.find((a) => /^url\s*=/.test(a))?.replace(/^url\s*=\s*/, '') ?? '';
       if (!urlArg) urlArg = (isRequestFn && args.length > 1 && /^["'][A-Za-z]+["']$/.test(args[0]!) ? args[1] : args[0]) ?? '';
       if (/^\w+\s*=/.test(urlArg) && !/^url\s*=/.test(urlArg)) continue; // keyword argument that is not the URL
-      const t = pyUrlTaint(urlArg, names);
+      const t = pyResolvedUrlTaint(fn, lines, i, urlArg, names);
       if (t !== 'origin') continue;
       if (pyGuard(lines, fn, i, urlArg, names, 'request') === 'strong') continue;
       if (seen.has(i)) continue;

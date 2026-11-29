@@ -1,5 +1,5 @@
 {
-  "description": "A table locked down with REVOKE ALL FROM anon is re-opened by a later GRANT ALL ON ALL TABLES IN SCHEMA public TO anon",
+  "description": "A table locked down with REVOKE ALL FROM anon is re-opened by a later GRANT ALL ON ALL TABLES IN SCHEMA public TO anon (the append-only policy itself is a warning since 0.7.1: insert-only, forged rows but no read)",
   "strict": true,
   "expected": [
     {
@@ -12,7 +12,7 @@
       "rule": "rls-permissive-policy",
       "present": true,
       "file": "supabase/migrations/20240101000000_init.sql",
-      "severity": "critical"
+      "severity": "warning"
     }
   ],
   "groundTruth": {

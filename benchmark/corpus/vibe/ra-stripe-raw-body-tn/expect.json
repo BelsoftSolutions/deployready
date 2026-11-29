@@ -1,0 +1,8 @@
+{
+  "description": "Hard negative (real-app benchmark): webhook verifies req.text() while another handler in the file parses JSON into the same name; an Express controller whose route is mounted with express.raw() elsewhere is at most info",
+  "strict": false,
+  "expected": [
+    { "rule": "stripe-webhook-parsed-body", "file": "supabase/functions/stripe-payment/index.ts", "present": false },
+    { "rule": "stripe-webhook-parsed-body", "severity": "warning", "present": false }
+  ]
+}
