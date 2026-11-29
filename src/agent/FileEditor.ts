@@ -10,6 +10,7 @@
 import * as fs from 'fs';
 import * as fsp from 'fs/promises';
 import * as path from 'path';
+import { randomBytes } from 'crypto';
 import { extractFixRange } from './context';
 
 export interface Snippet {
@@ -71,7 +72,7 @@ export class FileEditor {
     const raw = await fsp.readFile(abs);
     const { updated } = applyReplace(raw.toString('utf8'), startLine, endLine, newText);
     const backup = await this.backup(abs, raw);
-    await fsp.writeFile(abs, updated, 'utf8');
+    await writeAtomic(abs, updated);
     return backup;
   }
 
@@ -97,7 +98,7 @@ export class FileEditor {
     const { bom, eol } = splitText(current);
     const body = current.slice(bom.length);
     const sep = body.length && !body.endsWith('\n') ? eol : '';
-    await fsp.writeFile(abs, `${current}${sep}${line.replace(/\r?\n/g, eol)}${eol}`, 'utf8');
+    await writeAtomic(abs, `${current}${sep}${line.replace(/\r?\n/g, eol)}${eol}`);
     return backup;
   }
 
@@ -210,5 +211,59 @@ function realpathAllowMissing(abs: string): string {
     if (parent === cur) throw new Error(`Cannot resolve path: ${abs}`);
     tail.unshift(path.basename(cur));
     cur = parent;
+  }
+}
+
+
+/** Wait without blocking the event loop (used only between rename retries). */
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * Write `content` to `abs` atomically: a temp file in the same directory, fsync, then rename over the target.
+ * The original mode is kept. On any error the temp file is removed and the target is left untouched.
+ * On Windows a rename over an existing file can fail with EPERM/EBUSY (AV, indexers): retry 3 times.
+ */
+async function writeAtomic(abs: string, content: string): Promise<void> {
+  const dir = path.dirname(abs);
+  const tmp = path.join(dir, `.${path.basename(abs)}.deployready-${randomBytes(6).toString('hex')}.tmp`);
+  let mode: number | undefined;
+  try {
+    mode = fs.statSync(abs).mode & 0o777;
+  } catch {
+    mode = undefined;
+  }
+  try {
+    const fh = await fsp.open(tmp, 'w', mode ?? 0o644);
+    try {
+      await fh.writeFile(content, 'utf8');
+      try {
+        await fh.sync();
+      } catch {
+        // fsync is best effort (not supported on every filesystem)
+      }
+    } finally {
+      await fh.close();
+    }
+    if (mode !== undefined && process.platform !== 'win32') await fsp.chmod(tmp, mode);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        fs.renameSync(tmp, abs);
+        break;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (attempt < 3 && (code === 'EPERM' || code === 'EBUSY')) {
+          await sleep(25 * (attempt + 1));
+          continue;
+        }
+        throw err;
+      }
+    }
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // nothing more to do
+    }
+    throw err;
   }
 }
