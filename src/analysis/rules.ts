@@ -498,11 +498,18 @@ function pyFstringExprs(line: string, index: number): string[] | null {
  * clauses the code composes (table names, a WHERE built from literal fragments with ? placeholders) cannot be
  * parameterized anyway: a warning to check they come from a fixed list. Anything else stays critical.
  */
+/** `{', '.join('?' * len(xs))}`, `{','.join(['%s'] * n)}`, `{', '.join('?' for _ in ids)}`: generated placeholders. */
+const PY_PLACEHOLDERS_EXPR_RE =
+  /^(['"])[^'"]*\1\.join\(\s*(?:\[?\s*(['"])(?:\?|%s)\2\s*\]?\s*\*\s*[\w.()\s]+|(['"])(?:\?|%s)\3\s+for\s+\w+\s+in\s+[\w.()\s]+)\s*\)$/;
+/** `{', '.join(f'{f} = ?' for f in fields)}`: a SET / WHERE list of `column = ?` built from field names. */
+const PY_ASSIGN_LIST_EXPR_RE = /^(['"])[^'"]*\1\.join\(\s*f(['"])\{\w+\}\s*=\s*(?:\?|%s|:\w+)\2\s+for\s+\w+\s+in\s+[\w.()\s]+\)$/;
+
 function refinePySqlFstring(c: RuleContext): RuleRefinement | undefined {
   const exprs = pyFstringExprs(c.line, c.index);
   if (!exprs || exprs.length === 0) return undefined;
-  if (exprs.every((e) => PY_CONST_EXPR_RE.test(e))) return { skip: true };
-  if (exprs.every((e) => PY_CONST_EXPR_RE.test(e) || PY_CLAUSE_EXPR_RE.test(e))) {
+  const constLike = (e: string): boolean => PY_CONST_EXPR_RE.test(e) || PY_PLACEHOLDERS_EXPR_RE.test(e);
+  if (exprs.every(constLike)) return { skip: true };
+  if (exprs.every((e) => constLike(e) || PY_CLAUSE_EXPR_RE.test(e) || PY_ASSIGN_LIST_EXPR_RE.test(e))) {
     return {
       severity: 'warning',
       title: 'SQL f-string interpolates a table name or clause (check it comes from a fixed list)',

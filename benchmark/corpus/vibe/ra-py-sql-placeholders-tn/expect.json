@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): f-string holes only generate ? placeholders; a SET list of `field = ?` is at most a warning",
+  "strict": true,
+  "expected": [{ "rule": "py-sql-fstring", "severity": "critical", "present": false }, { "rule": "py-sql-fstring", "file": "pulse.py", "present": false }]
+}

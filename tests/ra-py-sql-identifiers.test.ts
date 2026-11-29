@@ -24,4 +24,16 @@ describe('py-sql-fstring: what fills the holes decides the severity (real-app re
   it('a value in the hole stays critical', async () => {
     expect(await scan('def h(name, uid):\n    cur.execute(f"SELECT id FROM users WHERE name = \'{name}\'")\n    cur.execute(f"DELETE FROM users WHERE id = {uid} AND t = {TABLE}")\n')).toEqual([['critical', 2], ['critical', 3]]);
   });
+
+  it('generated placeholders are not reported; a `col = ?` list from field names is a warning', async () => {
+    const src = [
+      'PUSHED = ("a", "b")',
+      'def p(ids, after, values, item_id):',
+      '    db.all_(f"SELECT * FROM records WHERE seq > ? AND tier IN ({\', \'.join(\'?\' * len(PUSHED))})", after)',
+      '    db.all_(f"SELECT * FROM items WHERE id IN ({\',\'.join([\'%s\'] * len(ids))})", *ids)',
+      '    conn.execute(f"UPDATE items SET {\', \'.join(f\'{f} = ?\' for f in values)}, updated_at = ? WHERE id = ?", (*values.values(), item_id))',
+      '',
+    ].join('\n');
+    expect(await scan(src)).toEqual([['warning', 5]]);
+  });
 });
