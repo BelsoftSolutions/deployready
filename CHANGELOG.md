@@ -22,8 +22,18 @@ A trust release: fewer false alarms on real AI-built apps, one level of cross-fi
 - Injection and eval findings in `scripts/` are capped at warning, and the test-file downgrade is no longer undone for `sql-injection` / `command-injection`.
 - The walker skips deploy and framework caches (`.firebase`, `.vercel`, `.netlify`, `.svelte-kit`, `.nuxt`, `.output`, `.turbo`) and Bolt's `.bolt` folder (discarded migrations). One real app went from 18 s and 1.2 GB to under 2 s.
 - More in-handler guard shapes: `requireCapability(...)`, `withAuth(...)`, `getCurrentUser()`, Python `request.headers.get("authorization", "")`.
+- `missing-auth-route`: Clerk middleware that runs `auth.protect()` for every route outside `isPublicRoute` counts as sign-in; an admin path under it is a warning to add a role check. Captcha verify routes are public.
+- `idor-missing-ownership-check`: project access helpers (`_require_*_access(...)`, `check_*_permission(...)`) count as the ownership check.
+- GitHub workflows: `choice`, `boolean` and `number` dispatch inputs are not script injection, and `secrets: inherit` is not a secret.
+- `stripe-webhook-parsed-body`: the body variable is resolved in the handler that verifies it; `req.body` in a controller whose route is mounted elsewhere is info (check that the mount uses `express.raw()`).
+- `payment-entitlement-on-redirect`: recording the checkout as `status: 'pending'` is not granting access.
+- `weak-hash` / `py-weak-hash`: MD5 / SHA-1 for ids and cache keys is info; the HaveIBeenPwned range check is not reported.
+- `py-sql-fstring`: generated `?` placeholders are not reported; a `field = ?` list is a warning.
+- `cors-wildcard`: info on Supabase Edge Functions, which authenticate with a bearer token.
+- `supabase-service-role`: generated Supabase types and server paths (`lib/supabase/server.ts`, `*-server/`) are not reported. `test-utils/` and `test-helpers/` count as test code.
+- Supabase: pg_dump's quoted `WITH ("security_invoker"='true')` is read, so such views are not reported.
 - `missing-auth-route`: Clerk `createRouteMatcher` in `middleware.ts`, shared-secret header checks, router factories mounted behind auth, and FastAPI `Annotated[..., Depends(auth)]` aliases count as guards. HTTP client calls (`axios.get('/x')`) are no longer mistaken for routes.
-- Secrets: the Supabase demo key (also as a service-role literal), the Userback widget token, storage signed-URL tokens, local dev database URLs, the Firebase web `apiKey`, `Basic user:pass` and word-built fixture tokens are not reported. Everything stays redacted in every output.
+- Secrets: the Supabase demo key (also as a service-role literal), the Userback widget token, storage signed-URL tokens (also in a `?token=` query), local dev database URLs, the Firebase web `apiKey`, `Basic user:pass` and word-built fixture tokens are not reported. Everything stays redacted in every output.
 
 ### Fixes
 - A commented-out file could hang the scan for minutes (exponential regex backtracking in `'use client'` detection). Detection is now linear.
