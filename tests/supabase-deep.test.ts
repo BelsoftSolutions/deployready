@@ -143,10 +143,20 @@ describe('postgres/deep — SECURITY DEFINER functions', () => {
   });
 
   it('revoking from PUBLIC alone leaves anon (Supabase default); revoking from anon and authenticated closes it', () => {
-    const fn = "create function public.inv(u uuid) returns bigint language sql security definer set search_path = '' as $$ select count(*) from public.invoices where user_id = u $$;\n";
+    const fn = "create function public.inv(u uuid) returns setof public.invoices language sql security definer set search_path = '' as $$ select * from public.invoices where user_id = u $$;\n";
     expect(rules(INV + fn + 'revoke execute on function public.inv(uuid) from public;')).toEqual(['security-definer-rls-bypass:critical']);
     expect(rules(INV + fn + 'revoke execute on function public.inv(uuid) from public, anon, authenticated;')).toEqual([]);
     expect(rules(INV + fn + "alter function public.inv(uuid) security invoker;")).toEqual([]);
+  });
+
+  it('a read-only definer helper that returns one boolean / number / id is a warning, not critical; writes stay critical', () => {
+    const hasRole = "create function public.has_role(u uuid) returns boolean language sql stable security definer set search_path = '' as $$ select exists (select 1 from public.invoices where user_id = u) $$;";
+    const i = objects(INV + hasRole);
+    expect(i.map((x) => [x.rule, x.severity])).toEqual([['security-definer-rls-bypass', 'warning']]);
+    expect(i[0]!.description).toMatch(/returns a value computed from rows/);
+    expect(rules(INV + "create function public.n(u uuid) returns bigint language sql security definer set search_path = '' as $$ select count(*) from public.invoices where user_id = u $$;")).toEqual(['security-definer-rls-bypass:warning']);
+    expect(rules(INV + "create function public.bump(u uuid) returns void language sql security definer set search_path = '' as $$ update public.invoices set amount_cents = 0 where user_id = u $$;")).toEqual(['security-definer-rls-bypass:critical']);
+    expect(rules(INV + "create function public.who(u uuid) returns jsonb language sql security definer set search_path = '' as $$ select to_jsonb(i) from public.invoices i where user_id = u $$;")).toEqual(['security-definer-rls-bypass:critical']);
   });
 
   it('missing search_path is a CWE-426 warning in any project schema, not in Supabase-owned ones', () => {

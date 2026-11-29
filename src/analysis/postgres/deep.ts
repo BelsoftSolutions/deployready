@@ -310,6 +310,8 @@ function fnSignature(f: FunctionState): string {
   return `${qn(f.schema, f.name)}(${f.args.replace(/\s+default\s+[^,]+/gi, '')})`;
 }
 
+const SCALAR_RETURN_RE = /^(?:boolean|bool|smallint|integer|int|int2|int4|int8|bigint|numeric|decimal|real|double precision|float\d?|uuid|void)\b/i;
+
 function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<string>, out: DeepIssue[]): void {
   for (const f of model.functions.values()) {
     if (f.kind !== 'function' || !f.securityDefiner || SYSTEM_SCHEMAS.has(f.schema)) continue;
@@ -348,16 +350,19 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
     const revoke = `revoke execute on function ${sig} from public, anon${callers.includes('authenticated') ? ', authenticated' : ''};`;
     if (worst) {
       const tname = qn(worst.ref.table.schema, worst.ref.table.name);
+      // A read-only helper that returns one boolean / number / id (has_role, is_admin, credits_left) is the
+      // pattern Supabase recommends for policies: it leaks one value per call, not rows. Still worth fixing, not critical.
+      const scalarOnly = SCALAR_RETURN_RE.test(f.returns);
       out.push({
         rule: 'security-definer-rls-bypass',
         title: `RPC ${qn(f.schema, f.name)} ${worst.ref.write ? 'writes' : 'reads'} ${tname} as its owner, bypassing RLS`,
-        severity: worst.level === 'sensitive' ? 'critical' : 'warning',
+        severity: worst.level === 'sensitive' && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
         file: f.loc.file,
         line: f.loc.line,
         cwe: 'CWE-285',
         object: sig,
         description:
-          `${who(callers)} can call ${qn(f.schema, f.name)} through the API (POST /rest/v1/rpc/${f.name}) and it ${worst.ref.write ? 'changes' : 'returns'} rows of ${tname} for everyone, not just the caller. ` +
+          `${who(callers)} can call ${qn(f.schema, f.name)} through the API (POST /rest/v1/rpc/${f.name}) and it ${worst.ref.write ? 'changes rows' : scalarOnly ? 'returns a value computed from rows' : 'returns rows'} of ${tname} for everyone, not just the caller. ` +
           `The function is SECURITY DEFINER, so it runs as its owner and the Row-Level Security policies on ${tname} do not apply; its body never checks auth.uid() / auth.jwt(), ` +
           `so whatever ids the caller passes are trusted. ${worst.level === 'sensitive' ? `${tname} holds private data (${worst.reason}).` : `Review whether ${tname} is meant to be readable by everyone.`} ` +
           `EXECUTE is held by ${[...f.execute].filter((r) => r !== 'service_role').join(', ')} (Postgres grants it to PUBLIC by default and Supabase to anon and authenticated).`,
