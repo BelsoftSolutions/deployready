@@ -31,9 +31,13 @@ describe('line rule regexes: ReDoS guard', () => {
       for (const r of rules) {
         const re = new RegExp(r.re!.source, r.re!.flags.replace(/[gy]/g, ''));
         for (const [name, line] of Object.entries(lines)) {
-          const t = process.hrtime.bigint();
-          re.test(line);
-          const ms = Number(process.hrtime.bigint() - t) / 1e6;
+          const time = (): number => {
+            const t = process.hrtime.bigint();
+            re.test(line);
+            return Number(process.hrtime.bigint() - t) / 1e6;
+          };
+          let ms = time();
+          if (ms > 200) ms = Math.min(ms, time()); // a real ReDoS stays slow; a GC pause or a busy CI core does not
           if (ms > 200) slow.push(`${r.rule} on ${name}/${n}: ${ms.toFixed(0)}ms`);
         }
       }

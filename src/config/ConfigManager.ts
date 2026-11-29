@@ -41,7 +41,7 @@ const FIELD_SCHEMAS: Record<string, z.ZodTypeAny> = {
   ollamaModel: z.string().min(1),
   cliCommand: nullableString.optional(),
   cliModel: nullableString.optional(),
-  codexEnabled: z.boolean().optional(),
+  codexEnabled: z.union([z.boolean(), z.enum(['true', 'false'])]).optional(),
   warnBeforeExternalSend: z.boolean(),
   allowExternalAi: z.boolean().optional(),
   defaultPorts: z.array(z.number().int().min(1).max(65535)),
