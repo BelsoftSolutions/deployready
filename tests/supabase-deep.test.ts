@@ -188,6 +188,11 @@ describe('postgres/deep — views, triggers, Realtime, grants', () => {
     expect(rules(INV + 'create materialized view public.mv as select * from public.invoices;')).toEqual(['view-rls-bypass:critical']);
   });
 
+  it('reads pg_dump\'s quoted view options: WITH ("security_invoker"=\'true\') (real-app benchmark 0.7.1)', () => {
+    expect(rules(INV + 'CREATE OR REPLACE VIEW "public"."v" WITH ("security_invoker"=\'true\') AS SELECT * FROM "public"."invoices";')).toEqual([]);
+    expect(rules(INV + 'create view public.v with ("security_invoker"=\'true\') as select * from public.invoices; alter view public.v reset ("security_invoker");')).toEqual(['view-rls-bypass:critical']);
+  });
+
   it('flags a definer trigger copying new.role into a roles table, not a fixed value or app metadata', () => {
     const t = `create table public.profiles (id uuid primary key, role text default 'user');
       alter table public.profiles enable row level security;
