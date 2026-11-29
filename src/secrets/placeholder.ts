@@ -128,7 +128,7 @@ export function isCodeLike(v: string): boolean {
 /** Config words / numbers / URLs a secret-named key often holds that are not secrets (detection only). */
 export function isBenignConfigValue(v: string): boolean {
   return (
-    /^(?:true|false|null|undefined|none|default|enabled?|disabled?|on|off|yes|no|development|dev|production|prod|staging|local(?:host)?|debug|info|warn(?:ing)?|error|trace|verbose|required|optional|bearer|basic|jwt|oauth2?|header|cookie|query|body|session|memory|redis|localstorage|sessionstorage)$/i.test(v) ||
+    /^(?:true|false|null|undefined|none|default|enabled?|disabled?|on|off|yes|no|development|dev|production|prod|staging|local(?:host)?|debug|info|warn(?:ing)?|error|trace|verbose|required|optional|bearer|basic|jwt|oauth2?|header|cookie|query|body|session|memory|redis|localstorage|sessionstorage|inherit)$/i.test(v) ||
     /^\d[\d._-]*$/.test(v) ||
     /^https?:\/\/[^\s:@/]+(?:[/:?#][^\s@]*)?$/.test(v) ||
     /^(?:\.{0,2}\/|~\/)[\w./-]+$/.test(v)

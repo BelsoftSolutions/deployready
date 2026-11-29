@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): a workflow_dispatch input of type choice in run:, and `secrets: inherit` on a reusable-workflow call",
+  "strict": true,
+  "expected": [{ "rule": "gha-script-injection", "present": false }, { "rule": "possible-hardcoded-secret", "present": false }]
+}
