@@ -152,7 +152,8 @@ function closeParen(s: string, open: number): number {
 
 /** Read the expression that starts at `from`: up to a depth-0 `,` `;` `)` `}` `]` or a line end that is not mid-expression. */
 function readExpression(source: string, from: number): string {
-  const end = Math.min(source.length, from + 1200);
+  // A template literal can be a whole page of static HTML (a privacy policy): read it to its end.
+  const end = Math.min(source.length, from + (source[from] === '`' ? 20000 : 1200));
   let depth = 0;
   let quote = '';
   let i = from;
@@ -216,8 +217,65 @@ function xssRefinement(c: RuleContext): RuleRefinement | undefined {
         "If this data can contain user-provided content, escape `<` so a \"</script>\" inside it cannot break out, e.g. JSON.stringify(data).replace(/</g, '\\u003c'). Static JSON-LD you control is fine.",
     };
   }
-  if (REQUESTISH_RE.test(x)) return { severity: 'critical' };
+  const code = dynamicCode(x);
+  if (code !== null && !/[a-z_$]/.test(code)) return { skip: true }; // only literals, constants, sanitized values, dates
+  if (REQUESTISH_RE.test(code ?? x)) return { severity: 'critical' };
   return xssWarning();
+}
+
+const SANITIZER_ANY_RE = /(?:[\w$]+\.)*(?:sanitize\w*|escapeHtml|escapeHTML|escape|xss|filterXSS|encodeURIComponent)\s*\(/g;
+const HARMLESS_CODE_RE = /new\s+Date\s*\([^()]*\)(?:\.\w+\(\))*|(?<![.\w$])[A-Z][A-Z0-9_]*\b|\b\d+(?:\.\d+)?\b|\btrue\b|\bfalse\b|\bnull\b/g;
+
+/**
+ * The code parts of an HTML-sink value, with string / template text removed and sanitizer calls blanked:
+ * `'<p class="error-message">' + escapeHtml(e.message)` has no code left, `\`<b>${name}</b>\`` leaves `name`.
+ * null when the value cannot be split safely.
+ */
+function dynamicCode(x: string): string | null {
+  let v = x;
+  for (let guard = 0; guard < 50; guard++) {
+    SANITIZER_ANY_RE.lastIndex = 0;
+    const m = SANITIZER_ANY_RE.exec(v);
+    if (!m) break;
+    const open = m.index + m[0].length - 1;
+    const close = closeParen(v, open);
+    if (close < 0) return null;
+    v = v.slice(0, m.index) + ' 0 ' + v.slice(close);
+  }
+  let out = '';
+  for (let i = 0; i < v.length; i++) {
+    const ch = v[i]!;
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < v.length && v[j] !== ch) j += v[j] === '\\' ? 2 : 1;
+      if (j >= v.length) return null;
+      i = j;
+      out += ' 0 ';
+    } else if (ch === '`') {
+      let j = i + 1;
+      while (j < v.length && v[j] !== '`') {
+        if (v[j] === '\\') { j += 2; continue; }
+        if (v[j] === '$' && v[j + 1] === '{') {
+          let depth = 1;
+          let k = j + 2;
+          while (k < v.length && depth > 0) {
+            if (v[k] === '{') depth++;
+            else if (v[k] === '}') depth--;
+            else if (v[k] === '`') return null; // nested template: give up
+            if (depth > 0) k++;
+          }
+          if (depth !== 0) return null;
+          out += ` (${v.slice(j + 2, k)}) `;
+          j = k + 1;
+          continue;
+        }
+        j++;
+      }
+      if (j >= v.length) return null;
+      i = j;
+    } else out += ch;
+  }
+  return out.replace(HARMLESS_CODE_RE, ' 0 ');
 }
 
 function xssWarning(): RuleRefinement {

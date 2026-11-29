@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): a static privacy-policy template and literal HTML around an escaped value; words like 'message' and 'input' in the text are not user input",
+  "strict": true,
+  "expected": [{ "rule": "xss-sink", "present": false }]
+}
