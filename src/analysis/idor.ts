@@ -72,7 +72,7 @@ const OWNER_FIELD_RE =
 const IDENTITY_USE_RE =
   /\b(?:user|me|current_?user|currentUser|auth|claims|payload|decoded|token|principal|viewer)\s*(?:\?\.|\.|\[\s*['"])\s*(?:id|_id|sub|uid|pk|email)\b|\bauth\.uid\s*\(|\bgetUserId\s*\(/i;
 const PERMISSION_RE =
-  /\b(?:can|authori[sz]e|ability|policy|permit|has_?perm\w*|has_?access|check_?access|access_?control)\w*\s*\(/i;
+  /\b(?:can|authori[sz]e|ability|policy|permit|has_?perm\w*|has_?access|check_?access|access_?control)\w*\s*\(|\b_*(?:require|ensure|check|verify|assert|exige|valida|verifica)\w*?_?(?:access|acceso|permission|permiso|owner|propietario)\w*\s*\(/i;
 /** Admin / role guards: these routes are meant to reach any record. */
 const ROLE_RE =
   /\b(?:is_?admin|require_?admin|admin_required|admin_?only|require_?role\w*|has_?role\w*|roles?|is_superuser|is_staff|superuser|permissions?|admin)\b|\.admin\b/i;
