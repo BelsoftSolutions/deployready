@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): f-string SQL whose only holes are module constants or a lookup in a constant dict; values go through ? parameters",
+  "strict": true,
+  "expected": [{ "rule": "py-sql-fstring", "present": false }]
+}

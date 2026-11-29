@@ -1,0 +1,5 @@
+{
+  "description": "Real-app benchmark contrast: the table is a constant but the search term is interpolated into the SQL, so it stays critical",
+  "strict": true,
+  "expected": [{ "rule": "py-sql-fstring", "present": true, "file": "search.py", "severity": "critical" }]
+}

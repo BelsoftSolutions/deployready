@@ -380,6 +380,61 @@ const JS_RULES: LineRule[] = [
   },
 ];
 
+/** `{TABLES[kind]}`, `{OPEN_STATUSES}`: module constants (or a lookup in one) can only produce the values you wrote. */
+const PY_CONST_EXPR_RE = /^[A-Z][A-Z0-9_]*(?:\[[^\[\]]+\])*(?:\.\w+)?$/;
+/** `{table}`, `{where_clause}`, `{' AND '.join(conditions)}`: SQL identifiers / clauses the code composes itself. */
+const PY_CLAUSE_EXPR_RE =
+  /^(?:(?:['"][^'"]*['"])\.join\(\s*[\w.]+\s*\)|\w*(?:where|clause|condition|filter|placeholder|column|cols|field|set_sql|sets|updates|order_by|orderby|sort|table|tbl|schema)\w*)$/i;
+
+/** The `{...}` expressions of the f-string a py-sql-fstring match starts in (single-line f-strings only). */
+function pyFstringExprs(line: string, index: number): string[] | null {
+  const m = /^(?:rb|br|fr|rf|f)(['"])/i.exec(line.slice(index));
+  if (!m) return null;
+  const q = m[1]!;
+  if (line.slice(index + m[0].length, index + m[0].length + 2) === q + q) return null; // triple-quoted: may span lines
+  const out: string[] = [];
+  let i = index + m[0].length;
+  while (i < line.length && line[i] !== q) {
+    if (line[i] === '\\') { i += 2; continue; }
+    if (line[i] === '{' && line[i + 1] === '{') { i += 2; continue; }
+    if (line[i] === '{') {
+      let depth = 1;
+      let j = i + 1;
+      while (j < line.length && depth > 0) {
+        if (line[j] === '{') depth++;
+        else if (line[j] === '}') depth--;
+        if (depth > 0) j++;
+      }
+      if (depth !== 0) return null;
+      out.push(line.slice(i + 1, j).replace(/![rsa]$|:[^'"\]\)]*$/, '').trim());
+      i = j + 1;
+      continue;
+    }
+    i++;
+  }
+  return i < line.length ? out : null;
+}
+
+/**
+ * f-string SQL whose holes are only module constants is not injectable: drop it. Holes that are identifiers or
+ * clauses the code composes (table names, a WHERE built from literal fragments with ? placeholders) cannot be
+ * parameterized anyway: a warning to check they come from a fixed list. Anything else stays critical.
+ */
+function refinePySqlFstring(c: RuleContext): RuleRefinement | undefined {
+  const exprs = pyFstringExprs(c.line, c.index);
+  if (!exprs || exprs.length === 0) return undefined;
+  if (exprs.every((e) => PY_CONST_EXPR_RE.test(e))) return { skip: true };
+  if (exprs.every((e) => PY_CONST_EXPR_RE.test(e) || PY_CLAUSE_EXPR_RE.test(e))) {
+    return {
+      severity: 'warning',
+      title: 'SQL f-string interpolates a table name or clause (check it comes from a fixed list)',
+      recommendation:
+        'Values belong in parameters (cursor.execute(sql, params)). Table / column names and clause fragments cannot be parameters: pick them from a fixed allowlist (a dict of known tables, a set of sortable columns) and never from request input; psycopg users can use psycopg.sql.Identifier.',
+    };
+  }
+  return undefined;
+}
+
 /** Python rules. */
 const PY_RULES: LineRule[] = [
   {
@@ -444,6 +499,7 @@ const PY_RULES: LineRule[] = [
     cwe: 'CWE-89',
     recommendation: 'Use parameterized queries (cursor.execute(sql, params)) instead of building SQL with f-strings/format.',
     evidence: true,
+    refine: (c) => refinePySqlFstring(c),
   },
   {
     rule: 'py-yaml-load',
