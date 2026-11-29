@@ -357,6 +357,12 @@ const JS_RULES: LineRule[] = [
     re: /Access-Control-Allow-Origin['"]?\s*[:,]\s*['"]\*|cors\s*\(\s*\{[^}]*origin\s*:\s*['"]\*/,
     exts: JS,
     context: 'any', // the header name is itself a string
+    // Supabase Edge Functions authenticate with the Authorization bearer token, which another site does not have;
+    // `*` is the documented setting there (browsers never send cookies to a `*` origin).
+    refine: ({ relPath }) =>
+      /(?:^|\/)supabase\/functions\//.test(relPath)
+        ? { severity: 'info', title: 'CORS allows any origin (*) on a Supabase Edge Function (fine with bearer-token auth)' }
+        : undefined,
     owasp: 'A02:2025',
     cwe: 'CWE-942',
     recommendation:
