@@ -491,6 +491,53 @@ export type UrlTaint = 'none' | 'path' | 'origin';
  *  origin: the whole value, or the scheme/host (`req.query.url`, `${req.query.host}/x`, `http://${h}`).
  *  path:   only text after a constant origin or a non-origin position (`https://api.x.com/u/${id}`).
  */
+/** `req.url`, `request.url`, `request.nextUrl`, `req.originalUrl`: the URL of the request being served. */
+function isRequestUrlRead(n: N): boolean {
+  if (!n || (n.type !== 'MemberExpression' && n.type !== 'OptionalMemberExpression') || n.computed) return false;
+  const obj = unwrap(n.object);
+  return obj.type === 'Identifier' && /^(?:req|request|r|ctx)$/.test(obj.name) && n.property.type === 'Identifier' && /^(?:url|nextUrl|originalUrl|href)$/.test(n.property.name);
+}
+
+/**
+ * A read of the Host / X-Forwarded-Host request header, possibly trimmed: `req.headers.host?.split(':')[0] ?? 'localhost'`,
+ * `request.headers.get('x-forwarded-host')`, `req.get('host')`. A victim's browser sets these to your own host, so a
+ * redirect built on them is not an open redirect (it can be one in an SSRF, which is why only the redirect rule asks).
+ */
+export function isHostHeaderRead(expr: N, chain: Scope[], depth = 0): boolean {
+  let x = unwrap(expr);
+  if (!x || depth > 4) return false;
+  for (let guard = 0; guard < 8; guard++) {
+    if (x.type === 'LogicalExpression' && unwrap(x.right).type === 'StringLiteral') x = unwrap(x.left);
+    else if ((x.type === 'MemberExpression' || x.type === 'OptionalMemberExpression') && x.computed && unwrap(x.property).type === 'NumericLiteral') x = unwrap(x.object);
+    else if ((x.type === 'CallExpression' || x.type === 'OptionalCallExpression') && (unwrap(x.callee).type === 'MemberExpression' || unwrap(x.callee).type === 'OptionalMemberExpression') && /^(?:split|toLowerCase|trim|replace)$/.test(unwrap(x.callee).property?.name ?? '')) x = unwrap(unwrap(x.callee).object);
+    else break;
+  }
+  const hostName = (v: unknown): boolean => typeof v === 'string' && /^(?:host|x-forwarded-host)$/i.test(v);
+  if (x.type === 'Identifier') {
+    for (const scope of chain) {
+      const inits = scope.bindings.get(x.name);
+      if (inits) return inits.length > 0 && inits.every((i) => isHostHeaderRead(i, chain, depth + 1));
+      if (scope.params.has(x.name)) return false;
+    }
+    return false;
+  }
+  if (x.type === 'CallExpression' || x.type === 'OptionalCallExpression') {
+    const c = unwrap(x.callee);
+    if ((c.type !== 'MemberExpression' && c.type !== 'OptionalMemberExpression') || c.computed) return false;
+    const a = unwrap(x.arguments[0]);
+    return /^(?:get|header)$/.test(c.property.name) && a?.type === 'StringLiteral' && hostName(a.value);
+  }
+  if (x.type === 'MemberExpression' || x.type === 'OptionalMemberExpression') {
+    const o = unwrap(x.object);
+    const isHeaders = (o.type === 'MemberExpression' || o.type === 'OptionalMemberExpression') && !o.computed && o.property.name === 'headers';
+    if (!isHeaders) return false;
+    if (!x.computed) return hostName(x.property.name);
+    const k = unwrap(x.property);
+    return k.type === 'StringLiteral' && hostName(k.value);
+  }
+  return false;
+}
+
 export function urlTaint(expr: N, chain: Scope[], depth = 0, seen = new Set<N>()): UrlTaint {
   const x = unwrap(expr);
   if (!x || depth > MAX_DEPTH || seen.has(x)) return 'none';
@@ -542,6 +589,8 @@ export function urlTaint(expr: N, chain: Scope[], depth = 0, seen = new Set<N>()
       if (c.type === 'Identifier' && c.name === 'URL' && x.arguments.length > 0) {
         // `new URL(path, 'https://api.x.com')`: a user value still wins when it is absolute, but that is the redirect
         // rule's concern; for requests it is reported as path control only.
+        // `new URL(req.url)` / `new URL(request.url)`: the request's own URL, so the origin is this site's.
+        if (x.arguments.length === 1 && isRequestUrlRead(unwrap(x.arguments[0]))) return 'path';
         const first = rec(x.arguments[0]);
         if (x.arguments.length > 1 && first === 'origin') return 'path';
         return first;

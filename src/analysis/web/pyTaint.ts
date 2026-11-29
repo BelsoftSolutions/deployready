@@ -139,6 +139,9 @@ export function pyResolvedUrlTaint(fn: PyFunction, lines: string[], lineIdx: num
   return via === 'origin' ? direct : via;
 }
 
+/** A call to a helper whose name says it cleans or validates its argument (`safe_url(...)`, `_validated_next(...)`). */
+const SANITIZER_CALL_PY_RE = /^\s*[\w.]*?(?:(?<!un)safe|sanitiz|validat|allowed|clean)\w*\s*\(/i;
+
 /** Names inside a function that hold request data (taint-lite: direct reads, route parameters, simple propagation). */
 export function pyTaintedNames(fn: PyFunction, lines: string[]): Set<string> {
   const names = new Set<string>();
@@ -148,7 +151,8 @@ export function pyTaintedNames(fn: PyFunction, lines: string[]): Set<string> {
     for (const a of asg) {
       if (names.has(a.name)) continue;
       if (SOURCE_RE.test(a.rhs) || mentionsName(a.rhs, names)) {
-        if (!/^\s*(?:int|float|bool|len|Decimal|uuid\.UUID|UUID)\s*\(/.test(a.rhs)) names.add(a.name);
+        // `int(x)`, and the app's own cleaners: `next_url = _safe_next_url(request.args.get("next"))`
+        if (!/^\s*(?:int|float|bool|len|Decimal|uuid\.UUID|UUID)\s*\(/.test(a.rhs) && !SANITIZER_CALL_PY_RE.test(a.rhs)) names.add(a.name);
       }
     }
   }
@@ -212,6 +216,8 @@ export function pyUrlTaint(exprText: string, names: Set<string>): UrlTaint {
   }
   // concatenation
   const terms = splitTopLevel(expr, '+').map((t) => t.trim());
+  // url_for(...) / reverse(...) + "#tab": the app's own route, whatever its arguments.
+  if (terms.length > 1 && /^(?:flask\.)?(?:url_for|reverse|reverse_lazy)\s*\(/.test(terms[0]!)) return terms.slice(1).some((t) => isTaintedPy(t, names)) ? 'path' : 'none';
   if (terms.length > 1) {
     let prefix = '';
     for (let i = 0; i < terms.length; i++) {

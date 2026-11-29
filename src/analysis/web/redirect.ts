@@ -5,7 +5,7 @@
  */
 import type { Finding, Severity } from '../../types';
 import { webFinding, pyCode } from './common';
-import { calleeName, chainOf, collectImports, guardStrength, isJsPath, lineOf, parseCached, rootIdentifier, scopeChain, snippet, unwrap, urlTaint, walk, type N, type Scope } from './taint';
+import { calleeName, chainOf, collectImports, guardStrength, isHostHeaderRead, isJsPath, lineOf, parseCached, rootIdentifier, scopeChain, snippet, unwrap, urlTaint, walk, type N, type Scope } from './taint';
 import { findPyFunctions, pyGuard, pyTaintedNames, pyUrlTaint } from './pyTaint';
 import { pyCallArgs } from './ssrf';
 
@@ -85,12 +85,36 @@ export function declaredNames(ast: N): Set<string> {
  * Is `n` a redirect call whose target is user-controlled under `chain`? Returns 'critical' / 'warning' (weak guard) or
  * null. Reusable sink matcher: the cross-file flow check calls it with a scope chain where one parameter is tainted.
  */
+/** `https://${host}${path}` where `host` is the Host / X-Forwarded-Host header: the victim's browser sends your host. */
+function originIsOwnHost(value: N, chain: Scope[]): boolean {
+  const v = unwrap(value);
+  let lead: { text: string; expr: N | null } | null = null;
+  if (v.type === 'TemplateLiteral' && v.expressions.length > 0) lead = { text: v.quasis[0].value.cooked ?? '', expr: v.expressions[0] };
+  else if (v.type === 'BinaryExpression' && v.operator === '+') {
+    const flat: N[] = [];
+    const collect = (n: N): void => {
+      const u = unwrap(n);
+      if (u.type === 'BinaryExpression' && u.operator === '+') {
+        collect(u.left);
+        collect(u.right);
+      } else flat.push(u);
+    };
+    collect(v);
+    const first = flat[0];
+    if (first?.type === 'StringLiteral') lead = { text: first.value, expr: flat[1] ?? null };
+    else lead = { text: '', expr: first ?? null };
+  }
+  if (!lead || !lead.expr || !/^(?:https?:)?\/\/$/i.test(lead.text)) return false;
+  return isHostHeaderRead(lead.expr, chain);
+}
+
 export function redirectSinkAt(n: N, ancestors: N[], ast: N, chain: Scope[], imports: ReturnType<typeof collectImports>, declared: Set<string>): Severity | null {
   if (n.type !== 'CallExpression' && n.type !== 'OptionalCallExpression') return null;
   const target = redirectTarget(n, imports, (name) => declared.has(name));
   if (!target) return null;
   const value = stripUrlCtor(target.expr);
   if (urlTaint(value, chain) !== 'origin') return null;
+  if (originIsOwnHost(value, chain)) return null;
   const guard = guardStrength(n, [value], ancestors, ast, { mode: 'redirect' });
   if (guard === 'strong') return null;
   return guard === 'weak' ? 'warning' : 'critical';
