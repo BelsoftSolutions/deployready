@@ -7,7 +7,7 @@ async function sev(src: string, file = 'a.tsx'): Promise<string | undefined> {
 
 describe('xss-sink: words in the HTML text are not input (real-app review, 0.7.1)', () => {
   it('a long static template (a privacy policy page) is skipped', async () => {
-    const body = Array.from({ length: 60 }, (_, i) => `<p>Section ${i}: we process the message body and input you send us.</p>`).join('\n');
+    const body = Array.from({ length: 1500 }, (_, i) => `<p>Section ${i}: we process the message body and input you send us.</p>`).join('\n');
     expect(await sev(`export const P = () => <div dangerouslySetInnerHTML={{ __html: \`\n${body.replace(/\$\{/g, '')}\n\` }} />;`)).toBeUndefined();
   });
 

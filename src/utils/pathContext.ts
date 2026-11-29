@@ -32,6 +32,13 @@ export function isExamplePath(relPath: string): boolean {
   return EXAMPLE_DIR.test(norm(relPath));
 }
 
+const SCRIPT_DIR = /(?:^|\/)scripts?\//i;
+
+/** True for files under a top-level-style `scripts/` folder: build, release and CI helpers a developer runs, not request handlers. */
+export function isScriptPath(relPath: string): boolean {
+  return SCRIPT_DIR.test(norm(relPath));
+}
+
 export type PathKind = 'test' | 'example' | 'app';
 
 /** Coarse classification; `test` wins over `example`. */

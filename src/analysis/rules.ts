@@ -153,7 +153,7 @@ function closeParen(s: string, open: number): number {
 /** Read the expression that starts at `from`: up to a depth-0 `,` `;` `)` `}` `]` or a line end that is not mid-expression. */
 function readExpression(source: string, from: number): string {
   // A template literal can be a whole page of static HTML (a privacy policy): read it to its end.
-  const end = Math.min(source.length, from + (source[from] === '`' ? 20000 : 1200));
+  const end = Math.min(source.length, from + (source[from] === '`' ? 1_000_000 : 1200));
   let depth = 0;
   let quote = '';
   let i = from;

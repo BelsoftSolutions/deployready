@@ -1,0 +1,8 @@
+{
+  "description": "Hard negative (real-app benchmark): a release script that shells out with its own argv (capped at warning) and SQL built in a test file (info); neither is critical",
+  "strict": false,
+  "expected": [
+    { "rule": "command-injection", "present": false, "severity": "critical" },
+    { "rule": "sql-injection", "present": false, "severity": "critical" }
+  ]
+}
