@@ -278,6 +278,18 @@ describe('supabase/edgeFunctions', () => {
     expect(run([fn('hook', `const c = createClient(u, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization')! } } }); await c.from('orders').select();`)])).toEqual([]);
   });
 
+  it('a sign-up / OAuth callback / unsubscribe flow that reads its one-time value is a warning to review, not critical', () => {
+    const t = (name: string) => `[functions.${name}]\nverify_jwt = false\n`;
+    const run = (name: string, src: string) => analyzeEdgeFunctions('supabase/config.toml', parseFunctionsToml(t(name)), [fn(name, SERVICE + src)]).findings;
+    const cb = run('xero-callback', "Deno.serve(async (req) => { const u = new URL(req.url); const state = u.searchParams.get('state'); await admin.from('connections').upsert({ state }); return new Response('ok'); });");
+    expect(cb.map((f) => f.severity)).toEqual(['warning']);
+    expect(cb[0]!.description).toMatch(/state, token or code/);
+    expect(run('handle-email-unsubscribe', "Deno.serve(async (req) => { const token = new URL(req.url).searchParams.get('token'); await admin.from('subs').update({ off: true }).eq('token', token); return new Response('ok'); });").map((f) => f.severity)).toEqual(['warning']);
+    // same name, but nothing one-time is read: still critical; a non-flow name stays critical
+    expect(run('process-document-callback', "Deno.serve(async (req) => { const { docId } = await req.json(); await admin.from('docs').update({ done: true }).eq('id', docId); return new Response('ok'); });").map((f) => f.severity)).toEqual(['critical']);
+    expect(run('ai-answer-bot', "Deno.serve(async (req) => { const { token } = await req.json(); await admin.from('tickets').insert({ token }); return new Response('ok'); });").map((f) => f.severity)).toEqual(['critical']);
+  });
+
   it('reports functions whose code is missing, and skips verify_jwt = true', () => {
     const r = analyzeEdgeFunctions('supabase/config.toml', parseFunctionsToml(toml), [fn('other-fn', SERVICE)]);
     expect([r.checked, r.missing, r.findings.length]).toEqual([0, ['hook'], 0]);

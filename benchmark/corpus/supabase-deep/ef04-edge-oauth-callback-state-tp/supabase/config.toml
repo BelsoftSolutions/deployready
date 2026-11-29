@@ -1,0 +1,5 @@
+[api]
+schemas = ["public"]
+
+[functions.github-callback]
+verify_jwt = false
