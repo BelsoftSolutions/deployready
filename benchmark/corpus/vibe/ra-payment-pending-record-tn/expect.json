@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): the checkout function stores the payment as status 'pending'; the webhook grants the credits",
+  "strict": false,
+  "expected": [{ "rule": "payment-entitlement-on-redirect", "present": false }]
+}
