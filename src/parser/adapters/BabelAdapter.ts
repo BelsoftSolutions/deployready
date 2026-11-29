@@ -177,6 +177,20 @@ function isNonRouterReceiver(obj: Node): boolean {
   return key !== null && NON_ROUTER_RECEIVERS.has(key.split('.').pop()!.toLowerCase());
 }
 
+const HTTP_CLIENT_RECEIVERS = new Set(['axios', 'ky', 'got', 'superagent', '$http', 'httpclient', 'apiclient', 'fetcher']);
+
+function isHttpClientReceiver(obj: Node): boolean {
+  const key = objectKey(unwrap(obj));
+  return key !== null && HTTP_CLIENT_RECEIVERS.has(key.split('.').pop()!.toLowerCase());
+}
+
+/** Could this be a route handler (function, identifier, `ctrl.method`, `wrap(fn)`, array of handlers)? */
+function looksLikeHandler(node: Node | undefined): boolean {
+  if (!node) return false;
+  const n = unwrap(node);
+  return !['ObjectExpression', 'StringLiteral', 'NumericLiteral', 'BooleanLiteral', 'NullLiteral', 'TemplateLiteral', 'BinaryExpression'].includes(n.type);
+}
+
 /** Route path argument: a string literal, or a constant/template/array of them (non-literal forms must look like a path). */
 function resolvePaths(node: Node | null | undefined, scope: Scope): string[] | null {
   if (!node) return null;
@@ -608,6 +622,9 @@ export class BabelAdapter implements ParserAdapter {
             const first = args[0];
             // A registration has a handler after the path, and its receiver is a router/app, not headers/cookies/params.
             if (!first || args.length < 2 || isNonRouterReceiver(callee.object)) return;
+            // HTTP *client* calls look the same (`request.delete('/x', { data })`, `axios.post('/x', body)`): a route's last
+            // argument is its handler (a function, a reference to one, or a wrapper call), never an object or a literal.
+            if (!looksLikeHandler(args[args.length - 1] as Node) || isHttpClientReceiver(callee.object)) return;
             owner = callee.object;
             paths = resolvePaths(first, scope);
             // Middleware sits between the path and the final handler; the handler itself is never a guard.

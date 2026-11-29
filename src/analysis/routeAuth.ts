@@ -77,8 +77,30 @@ function handlerSource(route: Route, source: string): string {
   return lines.slice(from, to).join('\n');
 }
 
-function handlerHasGuard(route: Route, source: string | undefined): boolean {
+/** FastAPI dependency aliases that authenticate: `CurrentUser = Annotated[User, Depends(get_current_user)]`. */
+const ANNOTATED_ALIAS_RE = /^([A-Za-z_]\w*)\s*(?::\s*[\w.]+\s*)?=\s*Annotated\s*\[[^\n]*?\b(?:Depends|Security)\s*\(\s*([\w.]+)/gm;
+const AUTH_DEP_NAME_RE = /(?:current|auth|user|login|token|session|verify|require|admin|owner|member|account|principal|business|tenant|org)/i;
+
+export function authAliases(sources: Map<string, string>): Set<string> {
+  const out = new Set<string>();
+  for (const [file, src] of sources) {
+    if (!/\.py$/i.test(file) || !src.includes('Annotated')) continue;
+    ANNOTATED_ALIAS_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = ANNOTATED_ALIAS_RE.exec(src)) !== null) {
+      const dep = m[2]!.split('.').pop()!;
+      if (AUTH_DEP_NAME_RE.test(dep) && !/^(?:get_)?(?:db|session|settings|config)$/i.test(dep)) out.add(m[1]!);
+    }
+  }
+  return out;
+}
+
+function handlerHasGuard(route: Route, source: string | undefined, aliases: Set<string> = new Set()): boolean {
   if (!source) return false;
+  if (aliases.size > 0 && /\.py$/i.test(route.file) && route.line) {
+    const text = handlerSource(route, source);
+    for (const a of aliases) if (new RegExp(`:\\s*${a}\\b`).test(text)) return true;
+  }
   // Next.js route handlers / API pages, or no line info: the whole file is the handler module.
   if (!route.line || /(?:^|\/)route\.[jt]sx?$/.test(route.file) || /(?:^|\/)pages\/api\//.test(route.file)) {
     return GUARD_RE.test(source);
@@ -89,6 +111,7 @@ function handlerHasGuard(route: Route, source: string | undefined): boolean {
 export function unauthenticatedRoutes(routes: Route[], sources: Map<string, string>): UnauthRoute[] {
   const code = routes.filter((r) => r.source !== 'openapi');
   const projectUsesAuth = code.some((r) => r.guarded) || [...sources.values()].some((s) => GUARD_RE.test(s));
+  const aliases = authAliases(sources);
   const out: UnauthRoute[] = [];
   const seen = new Set<string>();
 
@@ -100,7 +123,7 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     const mutating = MUTATING.has(method) || (method === 'ALL' && !/\.py$/i.test(r.file));
     if (!admin && !mutating) continue;
     if (!admin && method !== 'DELETE' && (!projectUsesAuth || PUBLIC_POST_RE.test(r.path))) continue;
-    if (handlerHasGuard(r, sources.get(r.file))) continue;
+    if (handlerHasGuard(r, sources.get(r.file), aliases)) continue;
 
     const key = `${method} ${r.path} ${r.file}`;
     if (seen.has(key)) continue;
