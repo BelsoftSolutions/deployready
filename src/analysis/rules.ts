@@ -502,7 +502,8 @@ const PY_RULES: LineRule[] = [
     category: 'security',
     // The builtins only: `session.exec(stmt)`, `cursor.execute(q)`, `def exec(self)` are not code injection.
     // `builtins.exec(code)` IS the builtin, so it is still reported.
-    re: /(?:(?<![.\w$])|(?<=\bbuiltins\.))(?<!\bdef\s+)(?:eval|exec)\s*\(/,
+    // The leading lookahead keeps the variable-length lookbehind from running at every position (quadratic on long lines).
+    re: /(?=eval|exec)(?:(?<![.\w$])|(?<=\bbuiltins\.))(?<!\bdef\s+)(?:eval|exec)\s*\(/,
     exts: PY,
     owasp: 'A05:2025',
     cwe: 'CWE-95',
