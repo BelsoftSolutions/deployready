@@ -40,17 +40,18 @@ const GUARD_RE = new RegExp(
     '\\bgetSession\\s*\\(',
     '\\bverifyToken\\s*\\(',
     '\\bjwt\\.verify\\s*\\(',
-    '\\b(?:require|ensure|check|with)(?:Auth|Admin|User|Login|Session)\\w*\\b',
+    '\\b(?:require|ensure|check|with)(?:Auth|Admin|User|Login|Session|Role|Permission|Capability|Scope|Access)\\w*\\b',
     '\\bisAuthenticated\\b',
     '\\bauthenticate\\w*\\b',
     '\\bcurrent_user\\b',
     '\\breq\\.(?:user|auth|session\\.user)\\b',
     '\\brequest\\.user\\b',
     // Shared-secret / API-key checks: reading an auth or secret header in the handler (`x-admin-secret`, `authorization`).
-    '\\.headers\\.get\\(\\s*[\'"](?:authorization|x-[\\w-]*(?:secret|api-?key|token|auth)[\\w-]*)[\'"]\\s*\\)',
+    '\\.headers\\.get\\(\\s*[\'"](?:authorization|x-[\\w-]*(?:secret|api-?key|token|auth)[\\w-]*)[\'"]\\s*[,)]',
     '\\bgetAuth\\w*\\s*\\(',
     '\\bverify\\w*(?:Auth|Admin|Secret|Signature|Session|Token|Key)\\w*\\s*\\(',
     '\\bisAdmin\\w*\\s*\\(',
+    '\\bget(?:Caller|CurrentUser|SessionUser|AuthenticatedUser)\\w*\\s*\\(',
   ].join('|'),
 );
 

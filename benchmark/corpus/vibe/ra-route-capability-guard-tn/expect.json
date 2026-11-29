@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): requireCapability('...') route middleware is an authorization guard",
+  "strict": true,
+  "expected": [{ "rule": "missing-auth-route", "present": false }]
+}
