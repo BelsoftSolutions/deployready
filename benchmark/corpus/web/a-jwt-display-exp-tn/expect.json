@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin: browser code decodes the token only to show or schedule expiry",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "jwt-decode-as-auth",
+      "present": false
+    }
+  ]
+}

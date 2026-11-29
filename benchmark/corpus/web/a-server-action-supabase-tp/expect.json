@@ -1,0 +1,10 @@
+{
+  "description": "Server action updates a Supabase row with no getUser check",
+  "expected": [
+    {
+      "rule": "server-action-no-auth",
+      "present": true,
+      "file": "app/projects/actions.ts"
+    }
+  ]
+}

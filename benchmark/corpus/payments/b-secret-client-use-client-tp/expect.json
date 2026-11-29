@@ -1,0 +1,10 @@
+{
+  "description": "Stripe secret SDK created inside a use client component",
+  "expected": [
+    {
+      "rule": "stripe-secret-in-client",
+      "present": true,
+      "file": "components/CheckoutButton.tsx"
+    }
+  ]
+}

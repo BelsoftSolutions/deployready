@@ -1,0 +1,10 @@
+{
+  "description": "Vite React app constructs the Stripe server client in src",
+  "expected": [
+    {
+      "rule": "stripe-secret-in-client",
+      "present": true,
+      "file": "src/pages/Billing.jsx"
+    }
+  ]
+}

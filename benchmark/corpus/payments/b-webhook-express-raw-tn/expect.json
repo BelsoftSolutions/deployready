@@ -1,0 +1,14 @@
+{
+  "description": "Official Express webhook: express.raw on the route, express.json for the rest",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "stripe-webhook-unverified",
+      "present": false
+    },
+    {
+      "rule": "stripe-webhook-parsed-body",
+      "present": false
+    }
+  ]
+}

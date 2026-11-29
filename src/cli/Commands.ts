@@ -38,6 +38,7 @@ import { badgeMarkdown, badgeSvg } from '../ui/badge';
 import { toSarif } from '../ui/Sarif';
 import { renderJson } from '../ui/sanitize';
 import { parseOwnedHosts } from '../active/scope';
+import { generateSbom } from '../sbom';
 import { describeSession, loadSession, recordSession, scriptedLogin } from '../auth';
 
 const VERSION = getVersion();
@@ -122,7 +123,7 @@ export function buildProgram(): Command {
     .option('--active-url <url>', 'base URL for the active scan (default: the app found on localhost); non-loopback needs --i-own-this-target')
     .option('--exclude <glob>', 'skip paths matching this gitignore-style glob (repeatable; also "exclude" in .deployready.json); excluded paths are never read', collect, [] as string[])
     .option('--no-deps', 'skip dependency-vulnerability engines (npm/pnpm audit, OSV-Scanner, pip-audit)')
-    .option('--engines <list>', 'comma-separated engines to run (npm-audit, osv-scanner, pip-audit, semgrep, all); semgrep runs only when named; see docs/ENGINES.md')
+    .option('--engines <list>', 'comma-separated engines to run (npm-audit, osv-scanner, pip-audit, semgrep, trivy, checkov, all); semgrep, trivy and checkov run only when named; see docs/ENGINES.md')
     .option('--offline', 'skip engines that contact a network service (they send package names/versions, never source code)', false)
     .option('--semgrep-config <path-or-registry>', 'rules for the opt-in semgrep engine (never defaulted; metrics are off)')
     .option(
@@ -357,6 +358,28 @@ export function buildProgram(): Command {
         if (opts.writeSvg) {
           fs.writeFileSync(opts.writeSvg, badgeSvg(report.score));
           logger.success(`Wrote SVG badge to ${opts.writeSvg}`);
+        }
+      });
+    });
+
+  program
+    .command('sbom')
+    .description('Write a CycloneDX 1.5 SBOM (JSON) built offline from your lockfiles (package-lock.json, pnpm-lock.yaml, yarn.lock, requirements.txt, poetry.lock, uv.lock)')
+    .argument('[path]', 'path to the project', '.')
+    .option('--output <file>', 'write the SBOM to this file instead of stdout')
+    .option('--timestamp', 'embed the current time in metadata (off by default so the output is reproducible)', false)
+    .action(async (path: string, opts: { output?: string; timestamp?: boolean }) => {
+      await guard(async () => {
+        const root = await FileWalker.resolveRoot(path);
+        const res = await generateSbom(root, { toolVersion: VERSION, timestamp: opts.timestamp ? new Date().toISOString() : undefined });
+        for (const n of res.notes) logger.warn(n);
+        if (!res.sources.length) throw new Error('No supported lockfile found (package-lock.json, pnpm-lock.yaml, yarn.lock, requirements.txt, poetry.lock, uv.lock). Nothing to put in an SBOM.');
+        const json = JSON.stringify(res.bom, null, 2) + '\n';
+        if (opts.output) {
+          fs.writeFileSync(opts.output, json);
+          logger.success(`Wrote CycloneDX SBOM (${(res.bom.components as unknown[]).length} components from ${res.sources.join(', ')}) to ${opts.output}`);
+        } else {
+          process.stdout.write(json);
         }
       });
     });

@@ -1,0 +1,10 @@
+{
+  "description": "Express Stripe webhook reads req.body as the event with no signature check",
+  "expected": [
+    {
+      "rule": "stripe-webhook-unverified",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

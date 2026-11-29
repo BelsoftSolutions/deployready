@@ -41,15 +41,20 @@ Run `npx deployready@latest` with no arguments to open the guided interactive se
 **Checks**
 
 - Static analysis of JavaScript/TypeScript and Python: hardcoded secrets, `eval`, command and SQL injection, XSS sinks, weak crypto, disabled TLS verification, insecure cookies, JWT `none`, unsafe deserialization, committed `.env`. Findings map to OWASP Top 10 (2025) and CWE.
+- Web vulnerabilities where user input reaches a dangerous call in the same function: SSRF, open redirects, CORS that reflects the origin with credentials, NoSQL `$where`/operator injection, `jwt.decode` used as if it verified the token, Next.js server actions that write without an auth check, signed-in list queries that return every user's records.
 - Access control patterns: routes without an auth check, Supabase tables without Row-Level Security, `service_role` keys in client code.
+- Payments (Stripe): webhooks without signature verification (or verified against an already-parsed body), amounts or currency taken from the client, access granted on the success redirect instead of the webhook, redirect URLs built from the request, the secret key in client code.
+- Apps that call LLMs: provider keys in client code, user input in the system prompt, model output passed to `eval`/SQL/HTML/`fetch`/the file system, agent tools that run shell commands or write files without an allowlist or approval, LLM routes with no auth and no rate limit, vector search with no tenant filter.
+- Supply chain and deployment: GitHub Actions (`pull_request_target` checking out PR code, `${{ github.event.* }}` script injection, unpinned third-party actions in workflows that hold secrets, `write-all` permissions), Dockerfiles (running as root, secrets in `ENV`/`ARG`, `curl | sh`), compose (privileged, host network, Docker socket), dependency advisories (npm/pnpm audit, OSV-Scanner, pip-audit), optional Trivy/Checkov for IaC, and a CycloneDX SBOM (`deployready sbom`).
 - Live checks against your app on localhost: auth bypass, exposed admin routes, secrets in responses, CORS, security headers, rate limiting.
-- Opt-in active (authenticated) tests and Supabase checks, described below.
+- Opt-in active (authenticated) tests with your test users' tokens: IDOR, forged/unverified JWTs, privilege escalation, admin routes a normal user can reach, list endpoints that return another user's records, and a full role/permission matrix from a policy ([docs/AUTHZ.md](docs/AUTHZ.md)).
+- Opt-in live Supabase checks, described below.
 - Firebase security rules (static only): open or test-mode Firestore/Storage/Realtime Database rules, sign-in-only rules on user-owned paths, and committed service account keys. See [`docs/FIREBASE.md`](docs/FIREBASE.md).
 
 **Does not**
 
 - It is not a penetration test or a substitute for a code review. A score of 100 means none of these checks fired, not that the app is secure.
-- Static analysis has false positives and false negatives. Business-logic flaws, most authorization design errors, and anything in languages other than JS/TS/Python are out of reach.
+- Static analysis has false positives and false negatives. Business-logic flaws, most authorization design errors, and anything in languages other than JS/TS/Python are out of reach. Data flow is followed within one function (and one level of same-file helpers for LLM output), not across files, so input that reaches a sink through another module is missed.
 - Live tests only cover routes your code or OpenAPI file defines, plus links your running app advertises. Paths are not guessed unless you opt in to the common-path probe.
 - AI-generated findings are marked unverified and never change the score or the CI gate.
 - Supabase checks are read-only, so write exposure (INSERT/UPDATE/DELETE policies) is not tested.
@@ -205,7 +210,7 @@ Baseline v2 (diff-friendly, sorted JSON, safe to commit) identifies a finding by
 permissions: { contents: read, security-events: write, pull-requests: write }
 steps:
   - uses: actions/checkout@v4
-  - uses: BelsoftSolutions/deployready@v0.6.1
+  - uses: BelsoftSolutions/deployready@v0.7.0
     with: { fail-on: critical }
 ```
 

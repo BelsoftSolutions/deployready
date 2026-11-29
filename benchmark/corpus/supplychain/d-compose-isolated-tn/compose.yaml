@@ -1,0 +1,12 @@
+services:
+  web:
+    image: example/web:2.0.1
+    ports:
+      - "8080:8080"
+    privileged: false
+    network_mode: bridge
+    environment:
+      - DOCKER_HOST=tcp://socket-proxy:2375
+    volumes:
+      - ./data:/data
+    # privileged: true is intentionally not used

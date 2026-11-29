@@ -1,0 +1,16 @@
+{
+  "description": "Model output goes straight into eval and a shell command",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "llm-output-to-sink",
+      "present": true,
+      "file": "lib/agent.ts"
+    },
+    {
+      "rule": "eval-usage",
+      "present": true,
+      "file": "lib/agent.ts"
+    }
+  ]
+}

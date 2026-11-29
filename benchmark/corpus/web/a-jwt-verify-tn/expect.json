@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin: token is verified in the same function before its claims are used",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "jwt-decode-as-auth",
+      "present": false
+    }
+  ]
+}

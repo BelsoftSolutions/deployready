@@ -1,0 +1,10 @@
+{
+  "description": "Express /success route marks the order paid from the redirect",
+  "expected": [
+    {
+      "rule": "payment-entitlement-on-redirect",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

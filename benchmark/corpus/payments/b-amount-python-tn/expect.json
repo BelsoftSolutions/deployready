@@ -1,0 +1,14 @@
+{
+  "description": "FastAPI amount looked up from a server catalog",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "payment-amount-from-client",
+      "present": false
+    },
+    {
+      "rule": "stripe-redirect-url-from-request",
+      "present": false
+    }
+  ]
+}

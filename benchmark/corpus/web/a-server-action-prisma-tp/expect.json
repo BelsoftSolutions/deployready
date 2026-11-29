@@ -1,0 +1,10 @@
+{
+  "description": "Server action deletes a row by a client-supplied id with no session check",
+  "expected": [
+    {
+      "rule": "server-action-no-auth",
+      "present": true,
+      "file": "app/actions.ts"
+    }
+  ]
+}

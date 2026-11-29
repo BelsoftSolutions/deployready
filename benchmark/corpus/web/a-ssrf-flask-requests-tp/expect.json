@@ -1,0 +1,10 @@
+{
+  "description": "Flask route fetches a user-supplied URL with requests",
+  "expected": [
+    {
+      "rule": "ssrf",
+      "present": true,
+      "file": "app.py"
+    }
+  ]
+}

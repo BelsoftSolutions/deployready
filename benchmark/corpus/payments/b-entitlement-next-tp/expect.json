@@ -1,0 +1,10 @@
+{
+  "description": "Checkout success page upgrades the user without checking the session",
+  "expected": [
+    {
+      "rule": "payment-entitlement-on-redirect",
+      "present": true,
+      "file": "app/checkout/success/page.tsx"
+    }
+  ]
+}

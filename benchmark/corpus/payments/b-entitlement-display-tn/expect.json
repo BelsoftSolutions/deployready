@@ -1,0 +1,14 @@
+{
+  "description": "Success route only displays a message; entitlement is written by the verified webhook",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "payment-entitlement-on-redirect",
+      "present": false
+    },
+    {
+      "rule": "stripe-webhook-unverified",
+      "present": false
+    }
+  ]
+}

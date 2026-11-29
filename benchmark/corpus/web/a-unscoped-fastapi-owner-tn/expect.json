@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin: FastAPI list scoped by owner_id, with a superuser branch",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "unscoped-list-query",
+      "present": false
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "Express redirects to a URL from the query string after login",
+  "expected": [
+    {
+      "rule": "open-redirect",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

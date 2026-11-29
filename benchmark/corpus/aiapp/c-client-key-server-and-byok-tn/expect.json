@@ -1,0 +1,10 @@
+{
+  "description": "Hard negative: server-side OpenAI client behind a route, and a bring-your-own-key browser client",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "llm-key-in-client",
+      "present": false
+    }
+  ]
+}

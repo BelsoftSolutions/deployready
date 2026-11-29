@@ -1,0 +1,10 @@
+{
+  "description": "Payment writes in route handlers without an idempotency key",
+  "expected": [
+    {
+      "rule": "stripe-missing-idempotency",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "Safe twin: request values are cast to strings and numbers; constant $where only",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "nosql-injection",
+      "present": false
+    }
+  ]
+}

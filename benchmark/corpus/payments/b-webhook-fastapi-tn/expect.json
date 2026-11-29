@@ -1,0 +1,14 @@
+{
+  "description": "FastAPI webhook verified with construct_event on the raw body",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "stripe-webhook-unverified",
+      "present": false
+    },
+    {
+      "rule": "stripe-webhook-parsed-body",
+      "present": false
+    }
+  ]
+}

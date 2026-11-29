@@ -1,0 +1,10 @@
+{
+  "description": "Auth middleware trusts jwt.decode (no signature check) and sets req.user",
+  "expected": [
+    {
+      "rule": "jwt-decode-as-auth",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

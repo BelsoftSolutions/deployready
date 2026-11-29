@@ -1,0 +1,11 @@
+{
+  "description": "Workflow-level read-only permissions with a scoped job override",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "gha-excessive-permissions",
+      "present": false,
+      "file": ".github/workflows/ci.yml"
+    }
+  ]
+}

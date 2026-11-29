@@ -125,5 +125,5 @@ function loadVibeCases(folder = 'vibe'): BenchCase[] {
 }
 
 export function corpusCases(): BenchCase[] {
-  return [...loadDirCases('static'), ...loadDirCases('parser'), ...loadVibeCases(), ...loadVibeCases('idor'), ...loadVibeCases('rls'), ...loadVibeCases('supabase-deep')];
+  return [...loadDirCases('static'), ...loadDirCases('parser'), ...loadVibeCases(), ...loadVibeCases('idor'), ...loadVibeCases('rls'), ...loadVibeCases('supabase-deep'), ...loadVibeCases('web'), ...loadVibeCases('payments'), ...loadVibeCases('aiapp'), ...loadVibeCases('supplychain')];
 }

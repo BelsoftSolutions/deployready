@@ -1,0 +1,10 @@
+{
+  "description": "FastAPI list for a signed-in user selects every Item row",
+  "expected": [
+    {
+      "rule": "unscoped-list-query",
+      "present": true,
+      "file": "app/api.py"
+    }
+  ]
+}

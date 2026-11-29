@@ -1,0 +1,10 @@
+{
+  "description": "Signed-in notes endpoint returns every note of every user",
+  "expected": [
+    {
+      "rule": "unscoped-list-query",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

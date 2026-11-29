@@ -1,0 +1,10 @@
+{
+  "description": "Redirect URLs from an env-driven getURL() helper, plus an origin allowlist",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "stripe-redirect-url-from-request",
+      "present": false
+    }
+  ]
+}

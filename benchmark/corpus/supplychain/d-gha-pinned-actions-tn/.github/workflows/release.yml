@@ -1,0 +1,14 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v4.1.1
+      - uses: softprops/action-gh-release@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb # v2.0.4
+      - uses: ./.github/actions/setup
+      - uses: docker://alpine@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc

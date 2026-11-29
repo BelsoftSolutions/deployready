@@ -1,0 +1,10 @@
+{
+  "description": "Express checkout session built from unit_amount in the request body",
+  "expected": [
+    {
+      "rule": "payment-amount-from-client",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

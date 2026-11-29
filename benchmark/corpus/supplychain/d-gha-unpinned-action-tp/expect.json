@@ -1,0 +1,10 @@
+{
+  "description": "Third-party actions pinned to a moving tag or branch",
+  "expected": [
+    {
+      "rule": "gha-unpinned-action",
+      "present": true,
+      "file": ".github/workflows/release.yml"
+    }
+  ]
+}

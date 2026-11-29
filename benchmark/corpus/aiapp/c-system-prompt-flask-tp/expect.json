@@ -1,0 +1,11 @@
+{
+  "description": "Flask route puts a request field into the system message (Python, f-string)",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "prompt-injection-system-prompt",
+      "present": true,
+      "file": "app.py"
+    }
+  ]
+}

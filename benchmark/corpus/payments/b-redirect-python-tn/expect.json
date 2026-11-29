@@ -1,0 +1,10 @@
+{
+  "description": "Flask redirects from config and an allowlist",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "stripe-redirect-url-from-request",
+      "present": false
+    }
+  ]
+}

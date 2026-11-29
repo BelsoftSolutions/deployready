@@ -1,0 +1,11 @@
+{
+  "description": "FastAPI endpoint proxies to Anthropic with no Depends(auth) and no limiter",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "llm-route-no-auth-or-limit",
+      "present": true,
+      "file": "main.py"
+    }
+  ]
+}

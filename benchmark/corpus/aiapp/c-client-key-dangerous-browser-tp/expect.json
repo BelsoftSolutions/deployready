@@ -1,0 +1,11 @@
+{
+  "description": "OpenAI client with dangerouslyAllowBrowser in a 'use client' component",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "llm-key-in-client",
+      "present": true,
+      "file": "components/Chat.tsx"
+    }
+  ]
+}
