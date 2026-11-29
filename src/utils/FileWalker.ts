@@ -23,6 +23,14 @@ const SKIP_DIRS = new Set([
   '.venv',
   'venv',
   '.cache',
+  // Build / deploy caches with bundled copies of the app (Firebase Hosting, Vercel, Netlify, SvelteKit, Nuxt, Turbo).
+  '.firebase',
+  '.vercel',
+  '.netlify',
+  '.svelte-kit',
+  '.nuxt',
+  '.output',
+  '.turbo',
 ]);
 
 const WORKFLOW_EXTS = new Set(['.yml', '.yaml']);
