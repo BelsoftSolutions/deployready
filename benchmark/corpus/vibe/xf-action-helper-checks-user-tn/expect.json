@@ -1,0 +1,10 @@
+{
+  "description": "Hard negative: the write helper resolves the current user itself, so the action is covered",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "server-action-no-auth",
+      "present": false
+    }
+  ]
+}

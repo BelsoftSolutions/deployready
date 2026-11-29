@@ -1,0 +1,6 @@
+{
+  "compilerOptions": {
+    // path alias
+    "paths": { "@/*": ["./src/*"] },
+  }
+}

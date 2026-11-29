@@ -1,0 +1,10 @@
+{
+  "description": "Hard negative: the caller casts the request value to a string before handing it to the DAO",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "nosql-injection",
+      "present": false
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "Hard negative: helper builds the URL from a constant origin and an encoded id; the caller passes a cast number",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "ssrf",
+      "present": false
+    }
+  ]
+}

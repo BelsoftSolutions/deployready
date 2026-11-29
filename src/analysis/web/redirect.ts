@@ -5,7 +5,7 @@
  */
 import type { Finding, Severity } from '../../types';
 import { webFinding, pyCode } from './common';
-import { calleeName, chainOf, collectImports, guardStrength, isJsPath, lineOf, parseCached, rootIdentifier, scopeChain, snippet, unwrap, urlTaint, walk, type N } from './taint';
+import { calleeName, chainOf, collectImports, guardStrength, isJsPath, lineOf, parseCached, rootIdentifier, scopeChain, snippet, unwrap, urlTaint, walk, type N, type Scope } from './taint';
 import { findPyFunctions, pyGuard, pyTaintedNames, pyUrlTaint } from './pyTaint';
 import { pyCallArgs } from './ssrf';
 
@@ -69,37 +69,54 @@ function redirectTarget(call: N, imports: ReturnType<typeof collectImports>, sco
   return null;
 }
 
-export function redirectJs(relPath: string, source: string): Finding[] {
-  if (!isJsPath(relPath)) return [];
-  if (!/redirect|[Ll]ocation|writeHead/.test(source)) return [];
-  const ast = parseCached(relPath, source);
-  if (!ast) return [];
-  const imports = collectImports(ast);
+export const REDIRECT_PREFILTER = /redirect|[Ll]ocation|writeHead/;
+
+/** Names declared in the file (a local function called `redirect` is not the framework one). */
+export function declaredNames(ast: N): Set<string> {
   const declared = new Set<string>();
   walk(ast.program, (n) => {
     if (n.type === 'FunctionDeclaration' && n.id) declared.add(n.id.name);
     else if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier') declared.add(n.id.name);
   });
+  return declared;
+}
+
+/**
+ * Is `n` a redirect call whose target is user-controlled under `chain`? Returns 'critical' / 'warning' (weak guard) or
+ * null. Reusable sink matcher: the cross-file flow check calls it with a scope chain where one parameter is tainted.
+ */
+export function redirectSinkAt(n: N, ancestors: N[], ast: N, chain: Scope[], imports: ReturnType<typeof collectImports>, declared: Set<string>): Severity | null {
+  if (n.type !== 'CallExpression' && n.type !== 'OptionalCallExpression') return null;
+  const target = redirectTarget(n, imports, (name) => declared.has(name));
+  if (!target) return null;
+  const value = stripUrlCtor(target.expr);
+  if (urlTaint(value, chain) !== 'origin') return null;
+  const guard = guardStrength(n, [value], ancestors, ast, { mode: 'redirect' });
+  if (guard === 'strong') return null;
+  return guard === 'weak' ? 'warning' : 'critical';
+}
+
+export function redirectJs(relPath: string, source: string): Finding[] {
+  if (!isJsPath(relPath)) return [];
+  if (!REDIRECT_PREFILTER.test(source)) return [];
+  const ast = parseCached(relPath, source);
+  if (!ast) return [];
+  const imports = collectImports(ast);
+  const declared = declaredNames(ast);
   const out: Finding[] = [];
   const seen = new Set<number>();
   walk(ast.program, (n, ancestors) => {
-    if (n.type !== 'CallExpression' && n.type !== 'OptionalCallExpression') return;
-    const target = redirectTarget(n, imports, (name) => declared.has(name));
-    if (!target) return;
-    const chain = scopeChain(ancestors, ast);
-    const value = stripUrlCtor(target.expr);
-    if (urlTaint(value, chain) !== 'origin') return;
-    const guard = guardStrength(n, [value], ancestors, ast, { mode: 'redirect' });
-    if (guard === 'strong') return;
+    const sev = redirectSinkAt(n, ancestors, ast, scopeChain(ancestors, ast), imports, declared);
+    if (!sev) return;
     const line = lineOf(n);
     if (seen.has(line)) return;
     seen.add(line);
-    out.push(build(relPath, line, snippet(source, n), guard === 'weak' ? 'warning' : 'critical', guard === 'weak'));
+    out.push(buildRedirect(relPath, line, snippet(source, n), sev, sev === 'warning'));
   });
   return out;
 }
 
-function build(file: string, line: number, evidence: string, severity: Severity, weak: boolean): Finding {
+export function buildRedirect(file: string, line: number, evidence: string, severity: Severity, weak: boolean): Finding {
   return webFinding({
     rule: 'open-redirect',
     title: weak ? 'Open redirect: redirect target check can be bypassed' : 'Open redirect: user-controlled redirect target',
@@ -137,7 +154,7 @@ export function redirectPython(relPath: string, source: string, lines: string[])
       if (guard === 'strong') continue;
       if (seen.has(i)) continue;
       seen.add(i);
-      out.push(build(relPath, i + 1, code.trim(), guard === 'weak' ? 'warning' : 'critical', guard === 'weak'));
+      out.push(buildRedirect(relPath, i + 1, code.trim(), guard === 'weak' ? 'warning' : 'critical', guard === 'weak'));
     }
   }
   return out;

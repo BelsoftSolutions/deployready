@@ -1,0 +1,10 @@
+{
+  "description": "Server action deletes rows through an imported Supabase helper without checking the caller",
+  "expected": [
+    {
+      "rule": "server-action-no-auth",
+      "present": true,
+      "file": "app/posts/actions.ts"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "Login route passes req.query.next to an imported helper that redirects to it",
+  "expected": [
+    {
+      "rule": "open-redirect",
+      "present": true,
+      "file": "routes/login.js"
+    }
+  ]
+}

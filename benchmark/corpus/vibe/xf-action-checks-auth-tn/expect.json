@@ -1,0 +1,10 @@
+{
+  "description": "Hard negative: the action resolves the signed-in user before calling the write helper",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "server-action-no-auth",
+      "present": false
+    }
+  ]
+}

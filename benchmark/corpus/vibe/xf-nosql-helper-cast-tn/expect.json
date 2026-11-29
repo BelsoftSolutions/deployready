@@ -1,0 +1,10 @@
+{
+  "description": "Hard negative: the model helper casts and type-checks the value; the param otherwise never reaches the filter",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "nosql-injection",
+      "present": false
+    }
+  ]
+}
