@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): Clerk middleware runs auth.protect() for every route not in isPublicRoute, so a DELETE API route is signed-in",
+  "strict": true,
+  "expected": [{ "rule": "missing-auth-route", "present": false }]
+}

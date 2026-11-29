@@ -31,3 +31,33 @@ describe('Next.js middleware and shared-secret guards', () => {
     expect(out.map((u) => u.route.path)).toEqual(['/api/admin/images']);
   });
 });
+
+// Real-app benchmark (0.7.1): `if (!isPublicRoute(req)) await auth.protect()` protects every other path.
+describe('Clerk protect-all-but-public middleware', () => {
+  const mw2 = [
+    "import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';",
+    "const isPublicRoute = createRouteMatcher(['/', '/sign-in(.*)', '/api/blogs(.*)']);",
+    "const isAdminRoute = createRouteMatcher(['/admin(.*)']);",
+    'export default clerkMiddleware(async (auth, request) => {',
+    '  if (!isPublicRoute(request)) {',
+    '    await auth.protect();',
+    '  }',
+    '});',
+  ].join('\n');
+  it('non-public routes are signed-in; admin APIs without a role check become a warning', () => {
+    const sources = new Map([
+      ['src/middleware.ts', mw2],
+      ['src/app/api/notes/[id]/route.ts', 'export async function DELETE() { return new Response(null) }'],
+      ['src/app/api/admin/images/route.ts', 'export async function GET() { return Response.json([]) }'],
+      ['src/app/api/blogs/[id]/route.ts', 'export async function DELETE() { return new Response(null) }'],
+    ]);
+    const out = unauthenticatedRoutes(
+      [r('/api/notes/:id', 'src/app/api/notes/[id]/route.ts', 'DELETE'), r('/api/admin/images', 'src/app/api/admin/images/route.ts'), r('/api/blogs/:id', 'src/app/api/blogs/[id]/route.ts', 'DELETE')],
+      sources,
+    );
+    expect(out.map((u) => [u.route.path, u.severity, u.signedInOnly ?? false])).toEqual([
+      ['/api/admin/images', 'warning', true],
+      ['/api/blogs/:id', 'critical', false],
+    ]);
+  });
+});
