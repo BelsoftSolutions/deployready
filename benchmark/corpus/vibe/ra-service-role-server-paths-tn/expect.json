@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app benchmark): the service-role client lives in lib/supabase/server.ts and generated Supabase types name an is_service_role function",
+  "strict": true,
+  "expected": [{ "rule": "supabase-service-role", "present": false }]
+}

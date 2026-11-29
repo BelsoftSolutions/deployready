@@ -54,6 +54,11 @@ function refineWeakHash({ source, lineNo }: RuleContext): RuleRefinement | undef
   return undefined;
 }
 
+/** Supabase CLI / Lovable generated database types. */
+const SUPABASE_TYPES_FILE_RE = /(?:^|\/)(?:(?:database|supabase|db)[.-]types?|types\/(?:database|supabase))\.ts$|(?:^|\/)integrations\/supabase\/types\.ts$/i;
+/** A path that only runs on a server: a `server` directory or app, or a `*.server.ts` / `server.ts` module. */
+const SERVER_PATH_RE = /(?:^|\/)(?:[\w-]*-)?server(?:-[\w-]*)?\/|(?:^|\/|\.)server\.[cm]?[jt]s$/i;
+
 export interface LineRule {
   rule: string;
   title: string;
@@ -775,8 +780,13 @@ const GENERIC_RULES: LineRule[] = [
     // Prose that merely mentions the role ("never expose the service_role key") is not a use of the key; identifiers,
     // env var names and a string that is exactly a name or the role value are kept.
     context: 'any',
+    // Generated Supabase types (`is_service_role: { Args ... }`) and server apps / server modules by path
+    // (`lib/supabase/server.ts`, `apps/api-server/`) are not a client exposure either.
     skip: ({ relPath, source, line, span }) =>
-      /\.sql$/i.test(relPath) || isProseText(span) || (!CLIENT_ENV_RE.test(line) && isServerOnlyModule(relPath, source)),
+      /\.sql$/i.test(relPath) ||
+      isProseText(span) ||
+      SUPABASE_TYPES_FILE_RE.test(relPath) ||
+      (!CLIENT_ENV_RE.test(line) && (isServerOnlyModule(relPath, source) || SERVER_PATH_RE.test(relPath))),
     // A service_role key behind a NEXT_PUBLIC_/VITE_ name is inlined into the public bundle: that is a leak, not a review item.
     refine: ({ line }) =>
       CLIENT_SERVICE_ROLE_RE.test(line)

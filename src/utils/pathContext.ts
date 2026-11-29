@@ -9,7 +9,7 @@ function norm(relPath: string): string {
   return relPath.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
-const TEST_DIR = /(?:^|\/)(?:tests?|__tests__|__mocks__|spec|specs|e2e|cypress|playwright|fixtures?|__fixtures__|testdata|test-data|mocks?)\//i;
+const TEST_DIR = /(?:^|\/)(?:tests?|__tests__|test-?utils|test-?helpers|__mocks__|spec|specs|e2e|cypress|playwright|fixtures?|__fixtures__|testdata|test-data|mocks?)\//i;
 const TEST_FILE =
   /(?:^|\/)(?:[^/]+\.(?:test|spec|e2e|cy)\.[cm]?[jt]sx?|test_[^/]+\.py|[^/]+_test\.(?:py|go)|conftest\.py|[^/]+\.stories\.[cm]?[jt]sx?)$/i;
 
