@@ -3,6 +3,7 @@
  * authorization decision: assigned to req.user, compared to roles, used as a user id in a query, or returned from an
  * auth-like function, with no verify call in the same function. Decoding for display (reading `exp` in the browser) is fine.
  */
+import { hasLeadingDirective } from '../../utils/directive';
 import type { Finding } from '../../types';
 import { webFinding } from './common';
 import { calleeName, chainOf, collectImports, fnName, isFunctionNode, isJsPath, leafChains, lineOf, parseCached, snippet, unwrap, walk, walkShallow, type N } from './taint';
@@ -54,7 +55,7 @@ function hasVerify(fn: N): boolean {
 export function jwtJs(relPath: string, source: string): Finding[] {
   if (!isJsPath(relPath)) return [];
   if (!/jwt|jsonwebtoken|jose|decode/i.test(source) || !/decode/i.test(source)) return [];
-  if (/^\s*(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/\s*)*\s*['"]use client['"]/.test(source)) return [];
+  if (hasLeadingDirective(source, 'use client')) return [];
   const ast = parseCached(relPath, source);
   if (!ast) return [];
   const imports = collectImports(ast);
