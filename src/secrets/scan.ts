@@ -89,8 +89,9 @@ function pushUrlCredentials(line: string, out: SecretSpan[]): void {
     const scheme = m[1] ?? '';
     const pass = m[3] ?? '';
     const start = m.index + m[0].length - 1 - pass.length;
+    const host = /^[^\s:/'"`<>?#]{1,200}/.exec(line.slice(m.index + m[0].length))?.[0] ?? '';
     out.push({
-      id: DB_SCHEMES.test(scheme) ? 'connection-string-credentials' : 'url-credentials',
+      id: DB_SCHEMES.test(scheme) ? (isLocalDevCredential(pass, host) ? 'connection-string-dev-default' : 'connection-string-credentials') : 'url-credentials',
       kind: 'url-credentials',
       start,
       end: start + pass.length,
@@ -106,6 +107,16 @@ function pushUrlCredentials(line: string, out: SecretSpan[]): void {
     const start = m.index + m[0].length - 1 - tok.length;
     out.push({ id: 'url-token', kind: 'url-credentials', start, end: start + tok.length, value: tok, confidence: 'low', secret: true });
   }
+}
+
+/** Local or compose-internal host (`localhost`, `db`, `postgres`, `cashu-db`, ...). */
+const LOCAL_HOST_RE = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[?::1\]?|host\.docker\.internal|db|database|postgres(?:ql)?|pg|mysql|mariadb|mongo(?:db)?|redis|rabbitmq|[a-z0-9_-]{1,40}[-_](?:db|database|postgres|redis|mongo))$/i;
+const DEV_PASSWORD_RE = /^(?:postgres|password|pass|root|admin|example|secret|test|testing|changeme|dev|local|guest|user|mysql|redis|mongo|[a-z0-9_]{1,30}[_-](?:dev|local|test)|(?:dev|local|test)[_-][a-z0-9_]{1,30})$/i;
+
+/** Default credentials for a database on the developer's machine or in a compose network, or a `${VAR:-x}` placeholder. */
+function isLocalDevCredential(pass: string, host: string): boolean {
+  if (/\$\{|\$\(|^\$[A-Z_]|^\[[^\]]{1,40}\]$|^<[^>]{1,40}>$/.test(pass)) return true;
+  return LOCAL_HOST_RE.test(host) && DEV_PASSWORD_RE.test(pass);
 }
 
 function pushQuery(line: string, out: SecretSpan[]): void {
@@ -224,6 +235,7 @@ export function detectionConfidence(s: SecretSpan): Confidence | null {
       return s.confidence;
     case 'url-credentials':
       if (s.id === 'url-token') return 'low';
+      if (s.id === 'connection-string-dev-default') return null;
       return s.id === 'connection-string-credentials' ? 'high' : 'low';
     case 'query':
       return v.length >= 16 && entropy(v) >= 3.5 ? 'low' : null;
