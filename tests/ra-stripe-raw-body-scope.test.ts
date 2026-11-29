@@ -22,6 +22,24 @@ describe('stripe-webhook-parsed-body: scope and mount', () => {
     expect(parsed(src)).toEqual([]);
     expect(parsed(src.replace('const body = await req.text();', 'const body = await req.json();'))).toEqual(['warning']);
   });
+  it('uses the block-scoped declaration when one handler branches on the path', () => {
+    const src = [
+      "import Stripe from 'stripe';",
+      'const stripe = new Stripe(Deno.env.get("STRIPE_KEY"));',
+      'Deno.serve(async (req) => {',
+      "  if (req.url.endsWith('/checkout')) { const body = await req.json(); return Response.json(body); }",
+      "  if (req.url.endsWith('/webhook')) {",
+      "    const signature = req.headers.get('stripe-signature');",
+      '    try {',
+      '      const body = await req.text();',
+      '      const event = await stripe.webhooks.constructEventAsync(body, signature, SECRET);',
+      '      return Response.json(event);',
+      '    } catch { return new Response(null, { status: 400 }); }',
+      '  }',
+      '});',
+    ].join('\n');
+    expect(parsed(src)).toEqual([]);
+  });
   it('req.body in a controller with no visible body parser is info; with express.json() or Firebase onRequest it is a warning', () => {
     const ctl = [
       "const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);",

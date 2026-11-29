@@ -253,6 +253,7 @@ export function analyzeJs(relPath: string, source: string): RawHit[] {
   // Declarations by name with their enclosing function, so `const body = await req.text()` in the webhook handler is
   // not confused with `const body = await req.json()` in another handler of the same file.
   const FN_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ObjectMethod', 'ClassMethod']);
+  const SCOPE_BLOCKS = new Set(['BlockStatement', 'SwitchStatement', 'ForStatement', 'ForOfStatement', 'ForInStatement', 'CatchClause']);
   const decls = new Map<string, { fn: Node | null; kind: 'json' | 'body' | null }[]>();
   walk(program, (n, anc) => {
     if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) {
@@ -262,7 +263,9 @@ export function analyzeJs(relPath: string, source: string): RawHit[] {
       else if (init.type === 'CallExpression' && init.callee.type === 'MemberExpression' && propName(init.callee) === 'stringify' && init.callee.object.name === 'JSON') kind = 'json';
       else if (init.type === 'CallExpression' && init.callee.type === 'MemberExpression' && propName(init.callee) === 'parse' && init.callee.object.name === 'JSON') kind = 'json';
       else if (init.type === 'MemberExpression' && propName(init) === 'body' && init.object.type === 'Identifier' && /^(?:req|request|_req)$/.test(init.object.name)) kind = 'body';
-      const fn = [...(anc ?? [])].reverse().find((a: Node) => FN_TYPES.has(a.type)) ?? null;
+      // `const` / `let` are block-scoped: the same name can be json in one `if` branch and text in another.
+      const declKind = anc?.[anc.length - 1]?.type === 'VariableDeclaration' ? anc[anc.length - 1].kind : 'var';
+      const fn = [...(anc ?? [])].reverse().find((a: Node) => FN_TYPES.has(a.type) || (declKind !== 'var' && SCOPE_BLOCKS.has(a.type))) ?? null;
       const list = decls.get(n.id.name) ?? [];
       list.push({ fn, kind });
       decls.set(n.id.name, list);
@@ -274,7 +277,7 @@ export function analyzeJs(relPath: string, source: string): RawHit[] {
     if (!list) return null;
     // Innermost enclosing function that declares the name wins; then a module-level declaration.
     for (const a of [...ancestors].reverse()) {
-      if (!FN_TYPES.has(a.type)) continue;
+      if (!FN_TYPES.has(a.type) && !SCOPE_BLOCKS.has(a.type)) continue;
       const d = list.find((x) => x.fn === a);
       if (d) return d.kind;
     }
