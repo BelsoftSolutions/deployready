@@ -43,6 +43,8 @@ import { renderJson } from '../ui/sanitize';
 import { parseOwnedHosts } from '../active/scope';
 import { generateSbom } from '../sbom';
 import { registerDiff } from './diffMode';
+import { registerTelemetry } from './telemetryCmd';
+import { registerFeedback } from './feedbackCmd';
 import { describeSession, loadSession, recordSession, scriptedLogin } from '../auth';
 
 const VERSION = getVersion();
@@ -500,6 +502,9 @@ export function buildProgram(): Command {
     );
 
   registerDiff(program);
+  registerTelemetry(program);
+  registerFeedback(program);
+
   return program;
 }
 
