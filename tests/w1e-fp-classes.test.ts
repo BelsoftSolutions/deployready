@@ -152,9 +152,11 @@ describe('w1e: missing-auth-route on a local tool with no auth model', () => {
     'app = FastAPI()',
     '@app.delete("/api/items/{iid}")',
     'async def rm(iid: int):',
+    '    db.execute("DELETE FROM items WHERE id = ?", (iid,))',
     '    return {"ok": True}',
     '@app.post("/api/admin/reset")',
     'async def reset():',
+    '    db.execute("DELETE FROM items")',
     '    return {"ok": True}',
     '',
   ].join('\n');
@@ -176,9 +178,10 @@ describe('w1e: missing-auth-route on a local tool with no auth model', () => {
     expect(sev(f, 'missing-auth-route')).toContain('critical');
   });
 
-  it('keeps critical for a plain web service with no auth and no local-tool signal', async () => {
+  it('is a warning (not critical) for a plain web service with no auth model at all: no auth model, no proof', async () => {
     const f = await scanFiles({ 'backend/main.py': routes });
-    expect(sev(f, 'missing-auth-route')).toContain('critical');
+    expect(sev(f, 'missing-auth-route')).not.toContain('critical');
+    expect(sev(f, 'missing-auth-route')).toContain('warning');
   });
 });
 

@@ -1,0 +1,11 @@
+{
+  "description": "An admin route with no guard in an app that has no authentication at all: reported only as a warning, never critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

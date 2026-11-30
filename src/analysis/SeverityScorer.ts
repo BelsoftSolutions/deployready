@@ -19,7 +19,8 @@ export class SeverityScorer {
           ? f
           : { ...f, severity: 'info', unverified: true, suggestedSeverity: f.suggestedSeverity ?? f.severity };
       }
-      const severity: Severity = ALWAYS_CRITICAL.has(f.rule) ? 'critical' : f.severity;
+      // A detector that rated a hardcoded-secret match info on purpose (a dummy value in test code) keeps that.
+      const severity: Severity = ALWAYS_CRITICAL.has(f.rule) && f.severity !== 'info' ? 'critical' : f.severity;
       return severity === f.severity ? f : { ...f, severity };
     });
   }

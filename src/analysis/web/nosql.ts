@@ -202,7 +202,20 @@ export function typeChecked(value: N, ancestors: N[], chain: Scope[]): boolean {
     const a = ancestors[i];
     if (!isFunctionNode(a)) continue;
     let found = false;
+    // `router.post('/x', validate(schema), async (req, res) => ...)`: a schema validator (zod / yup / joi / celebrate) runs before the handler.
+    const parent = ancestors[i - 1];
+    if (parent && (parent.type === 'CallExpression' || parent.type === 'OptionalCallExpression') && parent.arguments.includes(a)) {
+      for (const arg of parent.arguments as N[]) {
+        if (arg === a) continue;
+        const u = unwrap(arg);
+        const name = u.type === 'CallExpression' ? (chainOf(unwrap(u.callee))?.join('.') ?? '') : u.type === 'Identifier' ? u.name : '';
+        if (/^(?:validate\w*|celebrate|zValidator|\w*[Vv]alidat\w*|validateRequest|validateBody|checkSchema|body|query|param)$/.test(name.split('.').pop()!) && /validat|celebrate|zValidator|checkSchema/i.test(name)) found = true;
+      }
+    }
+    if (found) return true;
     walk(a.body, (n) => {
+      // zod / yup / joi parse the body into the declared types: `schema.parse(req.body)`, `.safeParse(`, `.validateSync(`, `.validateAsync(`
+      if (n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && /^(?:parse|safeParse|parseAsync|safeParseAsync|validate|validateSync|validateAsync|cast)$/.test(n.callee.property?.name ?? '')) found = true;
       if (n.type === 'UnaryExpression' && n.operator === 'typeof') found = true;
       if (n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && /^(?:isString|isObject|isPlainObject)$/.test(n.callee.property?.name ?? '')) found = true;
       return found ? false : undefined;

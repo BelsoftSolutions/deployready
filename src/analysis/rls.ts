@@ -230,8 +230,8 @@ export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue
       const readOnlyList = list.every((o) => o.cmd === 'select');
       if (readOnlyList && !verdict.reason.startsWith('listed in') && !list.some((o) => o.why.includes('compares'))) {
         const private_ = looksPrivateByNameOrColumns(t);
-        if (severity === 'critical' && !private_) severity = 'warning';
-        else if (severity === 'warning' && verdict.level === 'unknown' && private_ && !verdict.reason.startsWith('config / settings')) severity = 'critical';
+        if (severity === 'critical' && (!private_ || CATALOG_LIKE_TABLE_RE.test(t.name))) severity = 'warning';
+        else if (severity === 'warning' && verdict.level === 'unknown' && private_ && !CATALOG_LIKE_TABLE_RE.test(t.name) && !verdict.reason.startsWith('config / settings')) severity = 'critical';
       }
       // The public-by-design signal lowers it one more level.
       if (pbd) severity = severity === 'critical' ? 'warning' : 'info';
@@ -257,6 +257,9 @@ export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue
   }
   return issues.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
 }
+
+/** Directory / catalogue tables that a public read is the point of (salons, levels, categories, products, plans, services, ...). */
+const CATALOG_LIKE_TABLE_RE = /^(?:[\w]*_)?(?:salons?|levels?|stylist_levels?|categor(?:y|ies)|products?|plans?|pricing(?:_tiers?)?|services?|menus?|menu_items?|courses?|venues?|locations?|cities|regions?|brands?|tags?|faqs?)$/i;
 
 /** Tables created without RLS (kept for callers that only need that one check). */
 export function tablesMissingRls(files: SqlFile[], opts: RlsOptions = {}): MissingRls[] {

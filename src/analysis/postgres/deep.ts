@@ -318,7 +318,19 @@ function bodyRefs(model: DbModel, f: FunctionState): BodyRef[] {
 
 /** The body looks at who is calling: auth.uid(), auth.jwt(), auth.role(), current_user. */
 function bodyChecksCaller(body: string): boolean {
-  return /\bauth\s*\.\s*(?:uid|jwt|role)\s*\(|\bcurrent_user\b|\bsession_user\b|\bcurrent_setting\s*\(\s*'request\.jwt/i.test(body);
+  return (
+    /\bauth\s*\.\s*(?:uid|jwt|role)\s*\(|\bcurrent_user\b|\bsession_user\b|\bcurrent_setting\s*\(\s*'request\.jwt/i.test(body) ||
+    // A role / admin helper called in the body (`if not is_admin() then raise ...`, `has_role(auth.uid(), 'admin')`).
+    /\b(?:public\.)?(?:is_admin|is_super_?admin|is_org_admin|is_staff|has_role|has_permission|has_any_role|user_has_role|require_(?:admin|role)|is_service_role)\w*\s*\(|\bcheck_(?:admin|role|permission)s?\s*\(/i.test(body)
+  );
+}
+
+/** Insert-only capture of a lead / contact / waitlist form: callable by anyone on purpose, it reads nothing back and changes no existing row. */
+const LEAD_TABLE_RE = /(?:lead|contact|waitlist|wait_list|newsletter|subscriber|inquir|enquir|demo_?request|early_?access|signup_?request|callback_?request|quote_?request|feedback)/i;
+function isLeadCapture(body: string, hits: BodyRef[]): boolean {
+  if (hits.length === 0 || !hits.every((h) => h.write && LEAD_TABLE_RE.test(h.table.name))) return false;
+  const text = body.replace(/--[^\n]*/g, ' ').replace(/\bon\s+conflict\b[^;]*?\bdo\s+(?:update\s+set[^;]*|nothing)/gi, ' ');
+  return !/\b(?:delete\s+from|truncate)\b|\bupdate\s+[\w."]+\s+set\b|\bselect\b[^;]*\bfrom\b/i.test(text.replace(/\binsert\s+into[^;]*?\bselect\b/gi, 'insert into '));
 }
 
 function fnSignature(f: FunctionState): string {
@@ -451,7 +463,7 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
       out.push({
         rule: 'security-definer-rls-bypass',
         title: `RPC ${qn(f.schema, f.name)} ${worst.ref.write ? 'writes' : 'reads'} ${tname} as its owner, bypassing RLS`,
-        severity: worst.level === 'sensitive' && !soft && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
+        severity: isLeadCapture(f.body, hits) ? 'info' : worst.level === 'sensitive' && !soft && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
         file: f.loc.file,
         line: f.loc.line,
         cwe: 'CWE-285',

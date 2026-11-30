@@ -107,7 +107,20 @@ const PY_SINK = /(?<![\w.])open\s*\(|\bsend_file\s*\(|\bFileResponse\s*\(|\bos\.
 const PY_GUARD = /\bsecure_filename\s*\(|\bos\.path\.basename\s*\(|\bPurePath\s*\([^)]*\)\.name|\bPath\s*\([^)]*\)\.name\b|\bis_relative_to\s*\(|\bcommonpath\s*\(|\bcommonprefix\s*\(|\.startswith\s*\(|\.isalnum\s*\(|\.isalpha\s*\(|\bre\.(?:fullmatch|match)\s*\(|\bsafe_join\s*\(|\bsend_from_directory\s*\(|\bin\s+(?:ALLOWED|allowed|ALLOW)\w*/;
 
 /** A call to something named like a validator earlier in the function (`_is_valid_name(x)`, `validate_path(x)`, `sanitize(x)`). */
-const PY_VALIDATOR = /\b\w*(?:valid|safe|sanitiz|allowed|verify|check_path|is_within)\w*\s*\(/i;
+const PY_VALIDATOR = /\b\w*(?:valid|safe|sanitiz|allowed|verify|check_path|within|contain|inside|under_dir|in_dir|jail|confine|resolve_under|is_subpath|is_child)\w*\s*\(/i;
+
+/** Names of functions defined in this file whose body checks containment (`startswith(base)`, `is_relative_to`, `commonpath`, resolve + compare). */
+function pyContainmentHelpers(lines: string[]): string[] {
+  const out: string[] = [];
+  for (const fn of findPyFunctions(lines)) {
+    const body = lines.slice(fn.defLine, fn.endLine + 1).map(pyCode).join('\n');
+    if (/\.startswith\s*\(|\bis_relative_to\s*\(|\bcommonpath\s*\(|\brelative_to\s*\(|\bcommonprefix\s*\(/.test(body) && /\bresolve\s*\(|realpath|abspath|\bbase|root|parent/i.test(body)) {
+      const m = /def\s+(\w+)/.exec(lines[fn.defLine]!);
+      if (m) out.push(m[1]!);
+    }
+  }
+  return out;
+}
 
 function pyArgText(lines: string[], i: number, from: number): string {
   let text = '';
@@ -132,6 +145,10 @@ export function pathTraversalPython(relPath: string, source: string, lines: stri
   if (!/\.py$/i.test(relPath) || !/\b(?:open|send_file|FileResponse|os\.remove|os\.unlink|shutil|Path)\b/.test(source)) return [];
   const out: Finding[] = [];
   const seen = new Set<number>();
+  const helperRe = (() => {
+    const hs = pyContainmentHelpers(lines);
+    return hs.length ? new RegExp(`\\b(?:${hs.join('|')})\\s*\\(`) : null;
+  })();
   for (const fn of findPyFunctions(lines)) {
     const names = pyTaintedNames(fn, lines);
     for (let i = fn.defLine + 1; i <= fn.endLine; i++) {
@@ -145,7 +162,7 @@ export function pathTraversalPython(relPath: string, source: string, lines: stri
       if (!fromRequest && !mentionsName(arg, names)) continue;
       // any visible check on the path earlier in the same function silences the finding
       const before = lines.slice(fn.defLine, i + 1).map(pyCode).join('\n');
-      if (PY_GUARD.test(before) || PY_VALIDATOR.test(before)) continue;
+      if (PY_GUARD.test(before) || PY_VALIDATOR.test(before) || (helperRe && helperRe.test(before))) continue;
       if (pyGuard(lines, fn, i, arg, names, 'request') !== 'none') continue;
       // `open(path, ...)` with a user value only in the mode / buffer arguments is not a path
       const first = splitArgs(arg)[0] ?? '';

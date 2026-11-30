@@ -3,6 +3,17 @@ const db = require('./db');
 const app = express();
 app.use(express.json());
 
+const jwt = require('jsonwebtoken');
+function requireAuth(req, res, next) {
+  try {
+    req.user = jwt.verify((req.headers.authorization || '').replace('Bearer ', ''), process.env.JWT_SECRET);
+    next();
+  } catch (e) {
+    res.status(401).json({ error: 'unauthorized' });
+  }
+}
+app.get('/api/me', requireAuth, (req, res) => res.json(req.user));
+
 app.get('/api/products', async (req, res) => res.json(await db.products.findAll()));
 
 // "admin" panel generated without any auth check

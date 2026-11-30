@@ -1,0 +1,14 @@
+{
+  "description": "A SECURITY DEFINER RPC that refuses callers who are not admins before it deletes rows",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": false
+    },
+    {
+      "rule": "security-definer-exposed",
+      "present": true
+    }
+  ]
+}

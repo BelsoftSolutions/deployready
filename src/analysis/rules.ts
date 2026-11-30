@@ -892,7 +892,54 @@ function refinePySqlFstring(c: RuleContext): RuleRefinement | undefined {
         'Values belong in parameters (cursor.execute(sql, params)). Table / column names and clause fragments cannot be parameters: pick them from a fixed allowlist (a dict of known tables, a set of sortable columns) and never from request input; psycopg users can use psycopg.sql.Identifier.',
     };
   }
-  return undefined;
+  return pyFstringProof(c, exprs);
+}
+
+/** Catalog queries whose rows are table / schema names, not user data. */
+const PY_CATALOG_RE = /\b(?:sqlite_master|sqlite_schema|information_schema|pg_catalog|pg_tables|show\s+tables|PRAGMA\s+table_info)\b/i;
+const PY_REQUEST_VALUE_RE = /\brequest\b|\breq\b|\bform\b|\bbody\b|\bpayload\b|\bquery_params\b|\bargs\.get|\bget_json|\.json\b|\binput\s*\(|\bargv\b|\bsearch_term\b|\buser_input\b/i;
+
+/**
+ * Critical needs proof that a value from the request or a function parameter sits in the SQL text: otherwise the holes are values
+ * the code derived itself (a catalog listing, a loop variable, a computed fragment): a warning to check them.
+ */
+function pyFstringProof(c: RuleContext, exprs: string[]): RuleRefinement | undefined {
+  const lines = c.source.split('\n');
+  const idents = [...new Set(exprs.flatMap((e) => e.replace(/(['"]).*?\1/g, ' ').match(/\b[A-Za-z_]\w*\b/g) ?? []))].filter(
+    (n) => !/^(?:join|len|str|int|float|map|list|sorted|for|in|if|else|f|self|cls|not|and|or|None|True|False|range|format|lower|upper|strip|replace|get|keys|values|items)$/.test(n),
+  );
+  if (idents.length === 0) return undefined;
+  const window = lines.slice(Math.max(0, c.lineNo - 1 - 40), c.lineNo - 1);
+  const requestish = (name: string, depth = 0): boolean => {
+    const pos = pyParamPosition(c.source, name, c.lineNo);
+    if (pos && !(pos.method && pos.index === 0)) return true;
+    if (PY_REQUEST_VALUE_RE.test(name)) return true;
+    if (depth >= 2) return false;
+    for (const l of window) {
+      const m = new RegExp(`^\\s*${name}\\s*(?::[^=]+)?=\\s*(.+)$`).exec(l);
+      if (!m) continue;
+      // `marks = ",".join("?" * len(ids))` only counts the ids; it carries none of their values into the SQL text.
+      if (PY_PLACEHOLDERS_EXPR_RE.test(m[1]!.trim()) || PY_PLACEHOLDERS_EXPR_RE.test(m[1]!.replace(/^\s*f?/, '').trim())) return false;
+      if (PY_REQUEST_VALUE_RE.test(m[1]!)) return true;
+      for (const other of m[1]!.replace(/(['"]).*?\1/g, ' ').match(/\b[a-z_]\w*\b/g) ?? []) if (other !== name && requestish(other, depth + 1)) return true;
+    }
+    return false;
+  };
+  const placeholderVar = (n: string): boolean => window.some((l) => {
+    const m = new RegExp(`^\\s*${n}\\s*(?::[^=]+)?=\\s*(.+)$`).exec(l);
+    return !!m && PY_PLACEHOLDERS_EXPR_RE.test(m[1]!.trim());
+  });
+  if (idents.every(placeholderVar)) return { skip: true };
+  if (idents.some((n) => !placeholderVar(n) && requestish(n))) return undefined;
+  // Names read from the database catalog (sqlite_master, information_schema) are identifiers the schema defines.
+  const fromCatalog = PY_CATALOG_RE.test(window.join('\n')) && idents.every((n) => new RegExp(`\\bfor\\s+(?:[\\w, ()]*\\b)?${n}\\b|\\b${n}\\s*=`).test(window.join('\n')));
+  if (fromCatalog) return { skip: true };
+  return {
+    severity: 'warning',
+    title: 'SQL built with an f-string / format (no request value or function parameter was traced into it)',
+    recommendation:
+      'Values belong in parameters (cursor.execute(sql, params)). If the interpolated parts are table or column names, pick them from a fixed allowlist; if they carry a value, bind it as a parameter.',
+  };
 }
 
 /** Text that says the code string comes from outside the project: a request, an upload, a model answer, user input. */

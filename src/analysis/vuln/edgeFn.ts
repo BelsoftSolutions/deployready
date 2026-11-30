@@ -7,6 +7,7 @@
  * Public-by-design names (webhook, cron, callback, ...) are downgraded; CORS `*` next to a service-role client is called out.
  */
 import type { Finding } from '../../types';
+import { comparesSecretEnv } from './secretCompare';
 import { webFinding } from '../web/common';
 import { isJsPath, isTainted, lineOf, parseCached, scopeChain, snippet, unwrap, walk, calleeName, type N } from '../web/taint';
 import { hasValueGuard } from './common';
@@ -36,7 +37,7 @@ export function edgeFunctionNoAuth(relPath: string, source: string): Finding[] {
   if (!m || m[1]!.startsWith('_')) return [];
   if (!isJsPath(relPath) || !/\bDeno\.serve\b|\bserve\s*\(/.test(source)) return [];
   if (!SERVICE_RE.test(source) || !/createClient\s*\(/.test(source)) return [];
-  if (AUTH_CHECK_RE.test(source) || AUTH_HEADER_RE.test(source)) return [];
+  if (AUTH_CHECK_RE.test(source) || AUTH_HEADER_RE.test(source) || comparesSecretEnv(source)) return [];
   if (/(?:^|\n)\s*import[^\n]*['"]\.\.?\/(?:_shared|\.\.\/_shared)/.test(source) && /\b(?:auth|guard|verify)\w*\s*\(/i.test(source)) return [];
   const name = m[1]!;
   const writes = WRITE_RE.test(source);

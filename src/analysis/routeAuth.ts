@@ -13,6 +13,7 @@
  *  - Public-by-design POST paths (login, signup, webhooks, contact, …) are skipped.
  */
 import type { Route } from '../types';
+import { comparesSecretEnv } from './vuln/secretCompare';
 
 export interface UnauthRoute {
   route: Route;
@@ -111,6 +112,12 @@ const GUARD_RE = new RegExp(
     // A helper that checks a shared secret / cron key / token for the request: `isAuthorized(req)`, `isDrainAuthenticated(req)`, `authorizeCron(req)`.
     "\\b(?:is|has|check|assert|validate|authori[sz]e)\\w*(?:Authori[sz]ed|Authenticated|Authori[sz]e|Secret|Cron|JobKey|ApiKey|Signature)\\w*\\s*\\(",
     '\\bget(?:Caller|CurrentUser|SessionUser|AuthenticatedUser)\\w*\\s*\\(',
+    // Route / page wrappers: <ProtectedRoute>, <RequireAuth>, <AuthGuard>, withAuth(Page), withPageAuthRequired(...).
+    '<\\s*(?:Protected|Private|Auth|Require|Guard|Admin)\\w*(?:Route|Auth|Guard|Gate|Wrapper|Only)?\\b',
+    '\\bwith(?:Page)?Auth\\w*\\s*\\(',
+    '\\bwithPageAuthRequired\\b',
+    '\\b(?:Protected|Private)Route\\b',
+    '\\b(?:Require|Auth)(?:Auth|Guard)\\b',
   ].join('|'),
 );
 
@@ -168,9 +175,10 @@ function handlerHasGuard(route: Route, source: string | undefined, aliases: Set<
   }
   // Next.js route handlers / API pages, or no line info: the whole file is the handler module.
   if (!route.line || /(?:^|\/)route\.[jt]sx?$/.test(route.file) || /(?:^|\/)pages\/api\//.test(route.file)) {
-    return GUARD_RE.test(source);
+    return GUARD_RE.test(source) || comparesSecretEnv(source);
   }
-  return GUARD_RE.test(handlerSource(route, source));
+  const text = handlerSource(route, source);
+  return GUARD_RE.test(text) || comparesSecretEnv(text);
 }
 
 const MIDDLEWARE_FILE_RE = /^(?:src\/)?(?:middleware|proxy)\.[cm]?[jt]s$/;
@@ -238,6 +246,7 @@ export function nextMiddlewareGuards(sources: Map<string, string>): RegExp[] {
 
 /** A layout / middleware body that checks who the caller is and sends the rest away. */
 const LAYOUT_ENFORCES_RE = /\b(?:redirect|permanentRedirect|notFound|unauthorized|forbidden)\s*\(|NextResponse\.redirect\s*\(|status\s*:\s*40[13]/;
+const LAYOUT_WRAPPER_RE = /<\s*(?:Protected|Private|Auth|Require|Guard)\w*(?:Route|Auth|Guard|Gate|Wrapper)\b|\bwith(?:Page)?Auth\w*\s*\(|\b(?:Protected|Private)Route\b/;
 const LAYOUT_IDENTITY_RE = /\bauth\s*\(|\bgetSession\b|\bgetServerSession\b|\bgetUser\b|\bcurrentUser\b|\bgetToken\b|\bsession\b|\bsupabase\.auth\b|\brequire(?:Auth|Admin|User|Session)\w*\s*\(|\bcookies\s*\(\s*\)|\bverify\w*\s*\(/;
 
 /**
@@ -254,6 +263,8 @@ function coveredByAuthLayout(file: string, sources: Map<string, string>): boolea
     for (const ext of ['tsx', 'jsx', 'ts', 'js']) {
       const src = sources.get(`${dir}/layout.${ext}`);
       if (src && LAYOUT_ENFORCES_RE.test(src) && (LAYOUT_IDENTITY_RE.test(src) || GUARD_RE.test(src))) return true;
+      // A layout that wraps its children in an auth component (<ProtectedRoute>, <AuthGuard>, withAuth).
+      if (src && LAYOUT_WRAPPER_RE.test(src)) return true;
     }
   }
   return false;
@@ -266,9 +277,14 @@ function coveredByAuthLayout(file: string, sources: Map<string, string>): boolea
 function plainMiddlewareGuards(sources: Map<string, string>): RegExp[] {
   const out: RegExp[] = [];
   for (const [file, src] of sources) {
-    if (!MIDDLEWARE_FILE_RE.test(file) || !LAYOUT_ENFORCES_RE.test(src) || !LAYOUT_IDENTITY_RE.test(src)) continue;
-    // Maintenance / locale / rewrite middleware is not an auth check: it must read a token, session or user.
-    if (!/\bgetToken\b|\bsession\b|\bauth\s*\(|\bgetUser\b|\bjwtVerify\b|\bverify\w*\s*\(|cookies\.get\(\s*['"`][\w-]*(?:token|session|auth|jwt)/i.test(src)) continue;
+    if (!MIDDLEWARE_FILE_RE.test(file)) continue;
+    // next-auth's `withAuth(...)` / `export { default } from 'next-auth/middleware'` / Auth.js `auth` as middleware: the matcher lists what it protects.
+    const authLib = /next-auth\/middleware|\bwithAuth\s*\(|\bauthMiddleware\s*\(|export\s*\{\s*auth\s+as\s+middleware\s*\}|export\s+default\s+auth\b/.test(src);
+    if (!authLib) {
+      if (!LAYOUT_ENFORCES_RE.test(src) || !LAYOUT_IDENTITY_RE.test(src)) continue;
+      // Maintenance / locale / rewrite middleware is not an auth check: it must read a token, session or user.
+      if (!/\bgetToken\b|\bsession\b|\bauth\s*\(|\bgetUser\b|\bjwtVerify\b|\bverify\w*\s*\(|cookies\.get\(\s*['"`][\w-]*(?:token|session|auth|jwt)/i.test(src)) continue;
+    }
     for (const m of src.matchAll(/\b(?:pathname|path|url\.pathname|nextUrl\.pathname)\.startsWith\(\s*['"`](\/[\w\-/]*)['"`]\s*\)/g)) {
       const re = matcherPattern(`${m[1]!.replace(/\/$/, '')}(.*)`);
       if (re) out.push(re);
@@ -286,9 +302,37 @@ function plainMiddlewareGuards(sources: Map<string, string>): RegExp[] {
   return out;
 }
 
+/** The project has some authentication model: a login / session / token library or scheme. */
+const AUTH_MODEL_RE =
+  /\bOAuth2PasswordBearer\b|\bHTTPBearer\b|\bpassport\b|\bnext-auth\b|\bNextAuth\b|@clerk\/|@auth\/|\bsupabase\.auth\b|\bsignInWith\w+\b|\bflask_login\b|\bLoginManager\b|\bdjango\.contrib\.auth\b|\bexpress-session\b|\bjsonwebtoken\b|\bjwt\.(?:sign|decode)\b|\bbcrypt\w*\b|\bfirebase\/auth\b|\bonAuthStateChanged\b|\bBetter ?Auth\b|\blucia\b/i;
+
+/** Admin pages that are public by nature: sign-in, error and "not allowed" screens. */
+const PUBLIC_ADMIN_PAGE_RE = /(?:^|\/)(?:log-?in|sign-?in|sign-?up|register|error|unauthori[sz]ed|forbidden|access-?denied|not-?found|forgot[-_]?password|reset[-_]?password)(?:$|[/_.-])/i;
+
+/** The handler writes or deletes data, charges money, runs a command, or reads a particular user's records. */
+const SENSITIVE_OP_RE = new RegExp(
+  [
+    '\\.(?:insert|insertOne|insertMany|update|updateOne|updateMany|upsert|delete|deleteOne|deleteMany|destroy|remove|create|createMany|save|bulkCreate|bulkWrite|findOneAndUpdate|findOneAndDelete|findByIdAndUpdate|findByIdAndDelete|execute|executemany|commit|add_all|merge)\\s*\\(',
+    '\\b(?:INSERT\\s+INTO|DELETE\\s+FROM|UPDATE\\s+[\\w."`]+\\s+SET|DROP\\s+TABLE|TRUNCATE)\\b',
+    '\\b(?:prisma|db|supabase|knex|sequelize|mongoose|pool|conn|connection|cursor|session)\\b\\s*[.(]',
+    '\\b(?:stripe|paypal|checkout|payment|refund|charge|payout|invoice)\\w*\\b',
+    '\\b(?:unlink|rmSync|writeFile\\w*|rmtree|os\\.remove|subprocess|child_process|exec(?:Sync)?|spawn|send(?:Mail|Email)|sendgrid|nodemailer)\\b',
+    '(?:\\.\\w*(?:delete|remove|destroy|update|create|insert|save|grant|revoke|ban|approve|reject)\\w*|\\b(?:delete|remove|destroy|drop)[_A-Z]\\w*)\\s*\\(',
+    '\\b(?:user_?id|userId|current_?user|req\\.user|request\\.user|session\\.user)\\b',
+    '\\b(?:service_?role|SERVICE_ROLE|createAdminClient|supabaseAdmin|adminClient)\\b',
+  ].join('|'),
+  'i',
+);
+
+function handlerIsSensitive(r: Route, source: string | undefined): boolean {
+  if (!source) return false;
+  const text = !r.line || /(?:^|\/)route\.[jt]sx?$/.test(r.file) || /(?:^|\/)pages\/api\//.test(r.file) ? source : handlerSource(r, source);
+  return SENSITIVE_OP_RE.test(text);
+}
+
 export function unauthenticatedRoutes(routes: Route[], sources: Map<string, string>, opts: RouteAuthOptions = {}): UnauthRoute[] {
   const code = routes.filter((r) => r.source !== 'openapi');
-  const projectUsesAuth = code.some((r) => r.guarded) || [...sources.values()].some((s) => GUARD_RE.test(s));
+  const projectUsesAuth = code.some((r) => r.guarded) || [...sources.values()].some((s) => GUARD_RE.test(s) || AUTH_MODEL_RE.test(s));
   const aliases = authAliases(sources);
   const middleware = [...nextMiddlewareGuards(sources), ...plainMiddlewareGuards(sources)];
   const publicOnly = nextMiddlewarePublicOnly(sources);
@@ -305,6 +349,8 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     if (!admin && !mutating) continue;
     if (!admin && method !== 'DELETE' && (!projectUsesAuth || PUBLIC_POST_RE.test(r.path))) continue;
     if (handlerHasGuard(r, sources.get(r.file), aliases)) continue;
+    // Sign-in / error / not-allowed screens under /admin are public on purpose.
+    if (admin && method === 'GET' && PUBLIC_ADMIN_PAGE_RE.test(r.path)) continue;
     if (middleware.some((re) => re.test(r.path))) continue;
     if (coveredByAuthLayout(r.file, sources)) continue;
     // A catch-all that only hands every request to a Hono app: the app's own routes carry the auth middleware.
@@ -329,7 +375,12 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     }
     if (signedIn) out.push({ route: r, severity: 'warning', reason, signedInOnly: true });
     else if (opts.noAuthLocalApp && !projectUsesAuth) out.push({ route: r, severity: 'warning', reason, noAuthApp: true });
-    else out.push({ route: r, severity: reason === 'mutating' ? 'warning' : 'critical', reason });
+    else {
+      // Critical needs proof: the handler touches sensitive data or actions, with no guard anywhere we can see, in an app
+      // that does have an authentication model elsewhere. "No guard found" alone is a warning.
+      const proven = reason !== 'mutating' && projectUsesAuth && handlerIsSensitive(r, sources.get(r.file));
+      out.push({ route: r, severity: proven ? 'critical' : 'warning', reason });
+    }
   }
   return out;
 }

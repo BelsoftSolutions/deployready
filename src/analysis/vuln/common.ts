@@ -9,7 +9,31 @@ export function importedFrom(name: string, imports: Map<string, { module: string
 }
 
 const GUARD_CALL_NAME = /^(?:startsWith|includes|indexOf|test|has|relative|isInside|isSubPath|isPathInside|contains|realpath|realpathSync|match|every|some)$/;
-const GUARD_NAME_LIKE = /(?:safe|sanitiz|valid|allow|inside|contain|within|secure|escape|quote|whitelist|assert|verify|isPathInside|sanitize)/i;
+const GUARD_NAME_LIKE = /(?:safe|sanitiz|valid|allow|inside|contain|within|secure|escape|quote|whitelist|assert|verify|isPathInside|sanitize|confine|jail|isUnder|underDir|inDir|isIn[A-Z_])/i;
+
+/** Names of functions in this file whose body checks containment of a path (`startsWith(base)`, `relative()`, `isRelativeTo`...): a same-file helper counts as a guard. */
+function containmentHelpers(program: N): Set<string> {
+  const names = new Set<string>();
+  const check = (name: string | undefined, body: N): void => {
+    if (!name || !body) return;
+    let hit = false;
+    walk(body, (n) => {
+      if (hit) return false;
+      if (n.type === 'CallExpression' || n.type === 'OptionalCallExpression') {
+        const m = calleeName(n) ?? '';
+        if (/^(?:startsWith|relative|isRelative|isAbsolute|realpath|realpathSync)$/.test(m) || /(?:isPathInside|isSubPath)/.test(m)) hit = true;
+      }
+      return undefined;
+    });
+    if (hit) names.add(name);
+  };
+  walk(program.program ?? program, (n) => {
+    if (n.type === 'FunctionDeclaration' && n.id) check(n.id.name, n.body);
+    else if (n.type === 'VariableDeclarator' && n.id?.type === 'Identifier' && n.init && (n.init.type === 'ArrowFunctionExpression' || n.init.type === 'FunctionExpression')) check(n.id.name, n.init.body);
+    return undefined;
+  });
+  return names;
+}
 
 /**
  * Is the value that reaches `sinkNode` checked before the sink: an allowlist / equality comparison, startsWith / includes /
@@ -24,6 +48,7 @@ export function hasValueGuard(sinkNode: N, args: N[], ancestors: N[], program: N
   for (let i = ancestors.length - 1; i >= 0; i--) if (isFunctionNode(ancestors[i])) roots.push(ancestors[i]);
   if (roots.length === 0) roots.push(program.program ?? program);
   let found = false;
+  const helpers = containmentHelpers(program);
   for (const root of roots) {
     walk(root, (n) => {
       if (found) return false;
@@ -47,7 +72,7 @@ export function hasValueGuard(sinkNode: N, args: N[], ancestors: N[], program: N
         const objTouches = isMember && touchesKeys(callee.object, keys);
         const argTouches = n.arguments.some((a: N) => touchesKeys(a, keys));
         if (isMember && GUARD_CALL_NAME.test(name) && (objTouches || argTouches)) found = true;
-        else if (GUARD_NAME_LIKE.test(name) && (argTouches || objTouches)) found = true;
+        else if ((GUARD_NAME_LIKE.test(name) || helpers.has(name)) && (argTouches || objTouches)) found = true;
       } else if (n.type === 'RegExpLiteral') {
         // a regex literal next to the value is only a guard through .test()/match(), handled above
       }

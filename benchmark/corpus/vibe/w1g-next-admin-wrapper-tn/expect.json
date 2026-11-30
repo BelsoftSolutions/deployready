@@ -1,0 +1,10 @@
+{
+  "description": "Admin pages guarded by a ProtectedRoute wrapper and a layout AuthGuard, plus public admin sign-in page",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": false
+    }
+  ]
+}

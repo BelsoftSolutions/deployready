@@ -1,0 +1,10 @@
+{
+  "description": "innerHTML built from an unescaped message field",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "xss-sink",
+      "present": true
+    }
+  ]
+}

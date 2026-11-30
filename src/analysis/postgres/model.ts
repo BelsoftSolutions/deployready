@@ -305,6 +305,8 @@ class Replayer {
   private searchPath: string[] = ['public'];
   private file = '';
   private src = '';
+  /** `table\0policy` dropped by a migration before any file created it: a setup script outside migrations/ that creates it again ran first. */
+  private droppedEarly = new Set<string>();
 
   run(files: SqlSource[]): DbModel {
     for (const f of orderSqlFiles(files)) {
@@ -548,6 +550,9 @@ class Replayer {
     const parts = c.name();
     if (!parts) return;
     const t = this.lookupOrStub(parts, st);
+    // A schema script outside migrations/ sorts after the migrations, but it ran first: a migration that already dropped
+    // this policy replaced it, so the script's copy is not live.
+    if (!MIGRATION_DIR_RE.test(this.file) && this.droppedEarly.has(`${tableKey(t.schema, t.name)}\u0000${name}`)) return;
     const p: PolicyState = {
       name,
       permissive: true,
@@ -861,6 +866,10 @@ class Replayer {
       if (!name || !c.eat('on')) return;
       const parts = c.name();
       const t = parts ? this.lookup(parts) : undefined;
+      if (parts && MIGRATION_DIR_RE.test(this.file) && !t?.policies.has(name)) {
+        const tn = parts[parts.length - 1]!;
+        this.droppedEarly.add(`${tableKey(t?.schema ?? (parts.length > 1 ? parts[parts.length - 2]! : 'public'), t?.name ?? tn)}\u0000${name}`);
+      }
       t?.policies.delete(name);
       return;
     }

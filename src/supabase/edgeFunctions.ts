@@ -17,6 +17,7 @@
 import * as path from 'path';
 import { makeFinding } from '../utils/finding';
 import type { Finding } from '../types';
+import { comparesSecretEnv } from '../analysis/vuln/secretCompare';
 
 export interface EdgeSourceFile {
   relPath: string;
@@ -132,7 +133,7 @@ export function analyzeEdgeFunctions(tomlRelPath: string, configs: FunctionConfi
     const service = SERVICE_ROLE_RE.test(all);
     const db = DB_ACCESS_RE.test(all);
     if (!service && !db) continue;
-    if (USER_CHECK_RE.test(all) || SIGNATURE_RE.test(all) || SECRET_COMPARE_RE.test(all)) continue;
+    if (USER_CHECK_RE.test(all) || SIGNATURE_RE.test(all) || SECRET_COMPARE_RE.test(all) || comparesSecretEnv(all)) continue;
     // Anon key + the caller's own JWT forwarded to the client: Postgres still applies RLS as the caller.
     if (!service && FORWARDS_AUTH_RE.test(all)) continue;
     const writes = WRITE_RE.test(all);

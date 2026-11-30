@@ -24,8 +24,9 @@ describe('missing-auth-route', () => {
       'server.js': [
         "const app = require('express')();",
         "app.get('/api/products', (req, res) => res.json([]));",
-        "app.get('/api/admin/users', (req, res) => res.json([]));",
-        "app.delete('/api/items/:id', (req, res) => res.json({ ok: true }));",
+        "app.get('/api/admin/users', (req, res) => db.query('select * from users').then((r) => res.json(r)));",
+        "app.delete('/api/items/:id', (req, res) => db.items.delete(req.params.id).then(() => res.json({ ok: true })));",
+        "app.get('/api/me', requireAuth, (req, res) => res.json(req.user));",
       ].join('\n'),
     });
     expect(f.map((x) => [x.line, x.severity])).toEqual([

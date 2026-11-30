@@ -1,0 +1,10 @@
+{
+  "description": "f-string SQL whose holes are generated ? placeholders or table names read from the database catalog",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "py-sql-fstring",
+      "present": false
+    }
+  ]
+}

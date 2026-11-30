@@ -1,0 +1,12 @@
+{
+  "description": "A DELETE route handler that deletes rows with no auth check, in an app that signs users in elsewhere",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": true,
+      "severity": "critical",
+      "file": "app/api/orders/[id]/route.ts"
+    }
+  ]
+}

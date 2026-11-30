@@ -1,0 +1,10 @@
+{
+  "description": "An Edge Function that only runs for callers holding a shared cron token compared with a secret env var",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": false
+    }
+  ]
+}
