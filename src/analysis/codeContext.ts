@@ -7,7 +7,7 @@
  * On any parse failure `getCodeContext` returns null and callers keep their old behaviour.
  */
 import * as path from 'path';
-import { parse } from '@babel/parser';
+import { parseSourceCached } from '../utils/astCache';
 
 const JS_EXTS = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs']);
 
@@ -70,11 +70,8 @@ function build(source: string): CodeContext | null {
   let ast: unknown;
   let comments: Array<{ start: number; end: number }> = [];
   try {
-    const file = parse(source, {
-      sourceType: 'unambiguous',
-      errorRecovery: true,
-      plugins: ['typescript', 'jsx', 'decorators-legacy', 'classProperties', 'topLevelAwait', 'importAssertions'],
-    });
+    const file = parseSourceCached(source);
+    if (!file) return null;
     ast = file.program;
     comments = (file.comments ?? []).map((c) => ({ start: c.start ?? 0, end: c.end ?? 0 })).sort((a, b) => a.start - b.start);
   } catch {

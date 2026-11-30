@@ -7,6 +7,7 @@ import { Command } from 'commander';
 import { Orchestrator } from '../core/Orchestrator';
 import { InteractiveShell } from './InteractiveShell';
 import { Onboarding } from './Onboarding';
+import { runMode } from './modes';
 import { ConfigManager } from '../config/ConfigManager';
 import { ExportManager } from '../ui/ExportManager';
 import {
@@ -55,11 +56,33 @@ export function buildProgram(): Command {
       if (thisCmd.opts().verbose) setVerbose(true);
     });
 
-  // Default: launch the interactive session.
+  // Default: a quick, quiet, safe scan. `--deep` and `--ci` select the other guided modes (src/cli/modes.ts).
   program
-    .command('interactive', { isDefault: true })
+    .command('quick', { isDefault: true })
+    .description('Quick scan (default when no command is given): static analysis + secrets, offline, with a short summary; --deep for everything, --ci for pipelines')
+    .argument('[path]', 'path to the project', '.')
+    .option('--all', 'list every finding (the quick summary hides info and lower-confidence warnings)', false)
+    .option('--deep', 'the full scan: live checks when a local server is found, dependency audits; asks before anything contacts the network', false)
+    .option('--ci', 'pipeline preset: no prompts, no colour, SARIF to deployready.sarif, baseline honoured, exit 2 on not-ready or insufficient-evidence', false)
+    .option('-y, --yes', 'with --deep: answer the network prompt yes; never approves an external AI provider or write probes', false)
+    .option('--offline', 'with --ci: skip engines that contact a network service', false)
+    .option('--baseline <file>', 'gate only on findings NOT in this baseline file (--ci also reads .deployready-baseline.json)')
+    .option('--sarif <file>', 'write a SARIF 2.1.0 report to this file (--ci default: deployready.sarif)')
+    .option('--exclude <glob>', 'skip paths matching this gitignore-style glob (repeatable)', collect, [] as string[])
+    .action(async (path: string, opts) => {
+      await guard(async () => {
+        await runMode(path, {
+          all: opts.all, deep: opts.deep, ci: opts.ci, yes: opts.yes, offline: opts.offline,
+          baseline: opts.baseline, sarif: opts.sarif, exclude: opts.exclude,
+        });
+      });
+    });
+
+  // The interactive shell (the old default).
+  program
+    .command('interactive')
     .alias('shell')
-    .description('Start the interactive session (default when no command is given)')
+    .description('Start the interactive session')
     .argument('[path]', 'path to the project', '.')
     .action(async (path: string) => {
       await guard(async () => {

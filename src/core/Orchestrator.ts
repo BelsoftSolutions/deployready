@@ -130,7 +130,7 @@ export class Orchestrator {
     const graph = await CodeParser.analyze(projectPath);
     spinner.text = 'Scanning for static vulnerabilities…';
     const staticIssues: StaticScanIssues = { unreadable: [] };
-    const staticFindings = await VulnerabilityDetector.scan(projectPath, staticIssues);
+    const staticFindings = await VulnerabilityDetector.scan(projectPath, staticIssues, graph.routes);
     Orchestrator.recordStaticIssues(cov, staticIssues);
     const excludedCount = FileWalker.lastExcludedCount;
     if (excludedCount) graph.excludedCount = excludedCount;

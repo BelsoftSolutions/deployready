@@ -7,7 +7,7 @@
  * Deliberately conservative: no cross-file flow, unknown function calls do not propagate taint, casts
  * (`Number(x)`, `parseInt(x)`) clear it. Never throws on bad input (parse failure returns null).
  */
-import { parse } from '@babel/parser';
+import { parseSourceCached } from '../../utils/astCache';
 
 // Babel nodes are walked structurally; typing every shape would triple the code for no safety gain here.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -36,15 +36,7 @@ export function parseCached(relPath: string, source: string): N | null {
 }
 
 export function parseJs(source: string): N | null {
-  try {
-    return parse(source, {
-      sourceType: 'unambiguous',
-      errorRecovery: true,
-      plugins: ['typescript', 'jsx', 'decorators-legacy', 'classProperties', 'topLevelAwait', 'importAssertions'],
-    });
-  } catch {
-    return null;
-  }
+  return parseSourceCached(source);
 }
 
 const SKIP_KEYS = new Set(['loc', 'start', 'end', 'leadingComments', 'trailingComments', 'innerComments', 'extra', 'errors', 'tokens', 'comments', 'typeAnnotation', 'returnType', 'typeParameters', 'typeArguments']);
