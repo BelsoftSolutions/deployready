@@ -1,19 +1,11 @@
 /** Small Babel helpers shared by the payments checks: parse once, walk with ancestors, unwrap TS noise. */
-import { parse } from '@babel/parser';
+import { parseSourceCached } from '../../utils/astCache';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Node = any;
 
 export function parseJs(source: string): Node | null {
-  try {
-    return parse(source, {
-      sourceType: 'unambiguous',
-      errorRecovery: true,
-      plugins: ['typescript', 'jsx', 'decorators-legacy', 'classProperties', 'topLevelAwait', 'importAssertions'],
-    });
-  } catch {
-    return null;
-  }
+  return parseSourceCached(source);
 }
 
 const SKIP_KEYS = new Set(['loc', 'start', 'end', 'extra', 'leadingComments', 'trailingComments', 'innerComments', 'range', 'errors', 'tokens', 'comments']);

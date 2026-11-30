@@ -167,7 +167,7 @@ export class InteractiveShell {
   private async parse(): Promise<void> {
     const spinner = ora('Parsing codebase + static scan…').start();
     this.state.graph = await CodeParser.analyze(this.state.target);
-    this.state.staticFindings = await VulnerabilityDetector.scan(this.state.target);
+    this.state.staticFindings = await VulnerabilityDetector.scan(this.state.target, undefined, this.state.graph.routes);
     this.recompute();
     spinner.succeed(
       `Parsed ${this.state.graph.fileCount} files, ${this.state.graph.routes.length} routes — ${this.state.staticFindings.length} static findings.`,
