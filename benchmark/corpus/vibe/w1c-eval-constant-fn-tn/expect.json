@@ -1,0 +1,10 @@
+{
+  "description": "new Function over a constant template: runs only code the developer wrote",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "eval-usage",
+      "present": false
+    }
+  ]
+}

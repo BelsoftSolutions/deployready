@@ -11,6 +11,7 @@
  * since we run them over untrusted source files.
  */
 import { classifySinkValue } from './xssSource';
+import { allInterpolationsLiteralBacked, callArgsAreConstant } from './literalGuards';
 import type { Category, Severity } from '../types';
 import type { CodeContext, TextSpan } from './codeContext';
 import { isScriptPath, isTestPath } from '../utils/pathContext';
@@ -103,6 +104,12 @@ export function isServerOnlyModule(relPath: string, source: string): boolean {
   );
 }
 
+/** `release.mjs`, `build.cjs` at the repository root, or a CI / tooling helper folder: run by a maintainer, not by a visitor. */
+const ROOT_SCRIPT_RE = /^[\w.-]+\.(?:mjs|cjs)$|(?:^|\/)(?:\.github|ci|tools|tooling|release|bin)\/[^]*\.(?:mjs|cjs|js)$/;
+/** Text that shows the value comes from an incoming request. */
+const REQUEST_DATA_RE = /\b(?:req|request|ctx|event)\.(?:body|query|params|headers|cookies|url)\b|\bsearchParams\b|\bformData\b/;
+
+const JS_FAMILY_RE = /\.[cm]?[jt]sx?$/i;
 const JS = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'];
 const PY = ['.py'];
 
@@ -111,6 +118,8 @@ const CORS_DEV_PATH_RE = /(?:^|\/)(?:mocks?|mock-[\w-]+|[\w-]+-mock|dev-server|d
 /** `*` next to credentials (the header or the cors package option). */
 const CORS_CREDENTIALS_RE = /Access-Control-Allow-Credentials|\bcredentials\s*:\s*true\b|\bwithCredentials\b/i;
 /** The API authenticates with a cookie or a server session, which a stranger's page could ride on. */
+/** A comment or value saying credentials are NOT sent with this wildcard branch. */
+const CORS_NO_CREDENTIALS_RE = /\b(?:never|without|no)\s+(?:with\s+)?credentials\b|Allow-Credentials['"]?\s*[:,]\s*['"]?false/i;
 const CORS_COOKIE_AUTH_RE = /\b(?:req|request)\.cookies\b|\bres\.cookie\s*\(|\bcookies\s*\(\s*\)|express-session|cookie-session|cookie-parser|getServerSession|\bset-cookie\b|\biron-session\b|\bpassport\.session\b/i;
 
 
@@ -358,6 +367,29 @@ function xssWarning(): RuleRefinement {
   };
 }
 
+/** The assigned name says what the random value is for: a real credential, or throwaway plumbing. */
+const RANDOM_CREDENTIAL_WORDS = new Set(['session', 'reset', 'otp', 'password', 'passwd', 'apikey', 'auth', 'csrf', 'verification', 'verify', 'invite', 'magic', 'login', 'access', 'refresh', 'salt', 'nonce', 'api']);
+const RANDOM_PLUMBING_WORDS = new Set(['cache', 'jitter', 'backoff', 'retry', 'trace', 'correlation', 'toast', 'row', 'element', 'ui', 'dom', 'temp', 'tmp', 'scrap', 'scraper', 'crawl', 'dev', 'ephemeral', 'fallback', 'mock', 'fake', 'test']);
+const nameWords = (n: string): string[] => n.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+const hasWord = (n: string, set: Set<string>): boolean => nameWords(n).some((w) => set.has(w));
+const RANDOM_DEV_COMMENT_RE = /dev(?:elopment)?[-\s]+(?:only|fallback|mode)|ephemeral|only in dev|not for production|non-?production|regenerated on each|throwaway/i;
+const PY_SERVER_FRAMEWORK_RE = /\b(?:flask|django|fastapi|starlette|aiohttp\.web|tornado|bottle|sanic)\b/i;
+const PY_CLIENT_SCRAPER_RE = /\b(?:requests|httpx|bs4|BeautifulSoup|scrapy|selenium|playwright|aiohttp)\b|scrap|crawl/i;
+
+function refineInsecureRandom(c: RuleContext): RuleRefinement | undefined {
+  const name = (/([\w$]*)$/.exec(c.line.slice(0, c.index))?.[1] ?? '') + (/^([\w$]*)/.exec(c.match)?.[1] ?? '');
+  const lines = c.source.split('\n');
+  const above = lines.slice(Math.max(0, c.lineNo - 4), c.lineNo - 1).join('\n');
+  const info = (why: string): RuleRefinement => ({ severity: 'info', title: `Math.random() / random for ${why} (not a secret; use crypto if it ever protects something)` });
+  // A dev-only fallback: the comment or the name says so, and a real credential name is not in play.
+  if (RANDOM_DEV_COMMENT_RE.test(above) || hasWord(name, new Set(['dev', 'ephemeral', 'fallback']))) return info('a development-only fallback');
+  if (hasWord(name, RANDOM_PLUMBING_WORDS) && !hasWord(name, RANDOM_CREDENTIAL_WORDS)) return info('a cache key, id or throwaway value');
+  if (/\.py$/i.test(c.relPath) && PY_CLIENT_SCRAPER_RE.test(c.source) && !PY_SERVER_FRAMEWORK_RE.test(c.source) && !hasWord(name, RANDOM_CREDENTIAL_WORDS)) {
+    return info('a protocol / session id in a client or scraper script');
+  }
+  return undefined;
+}
+
 /** JavaScript / TypeScript rules. */
 const JS_RULES: LineRule[] = [
   {
@@ -369,6 +401,16 @@ const JS_RULES: LineRule[] = [
     re: /(?:(?<![.\w$])|(?<=\b(?:window|globalThis|global|self)\.))eval\s*\(|\bnew\s+Function\s*\(/,
     exts: JS,
     evidence: true,
+    // `new Function('exports', code)` over a constant string (or eval of a literal) runs only code the developer wrote;
+    // in a build / check script the argument is the developer's own file.
+    refine: (c) => {
+      const open = c.offset + c.match.length - 1;
+      if (c.source[open] === '(' && callArgsAreConstant(c.source, open)) return { skip: true };
+      if (isScriptPath(c.relPath) || ROOT_SCRIPT_RE.test(c.relPath)) {
+        return { severity: 'info', title: 'eval() / new Function() in a build or check script (runs your own code, not a visitor\'s input)' };
+      }
+      return undefined;
+    },
     owasp: 'A05:2025',
     cwe: 'CWE-95',
     recommendation:
@@ -381,6 +423,11 @@ const JS_RULES: LineRule[] = [
     category: 'security',
     re: /\b(?:exec|execSync|spawnSync)\s*\(\s*[`'"][^`'"]*\$\{/,
     exts: JS,
+    // A build / release / CI helper runs with the maintainer's own argv, env and constants. Only request-derived data makes it a hole.
+    refine: (c) =>
+      (isScriptPath(c.relPath) || ROOT_SCRIPT_RE.test(c.relPath)) && !REQUEST_DATA_RE.test(c.line)
+        ? { severity: 'info', title: 'Shell command built from variables in a build / release script (values come from the maintainer, not a visitor)' }
+        : undefined,
     owasp: 'A05:2025',
     cwe: 'CWE-78',
     recommendation:
@@ -414,12 +461,16 @@ const JS_RULES: LineRule[] = [
     // Elsewhere `*` is only a problem when the response can carry the caller's credentials: the credentials header /
     // `credentials: true`, or a cookie / session authenticated API. A bearer-token or public API with `*` exposes
     // nothing a stranger's page could use, and mock / dev servers are not deployed.
-    refine: ({ relPath, source }) => {
+    refine: ({ relPath, source, lineNo }) => {
       if (/(?:^|\/)supabase\/functions\//.test(relPath)) {
         return { severity: 'info', title: 'CORS allows any origin (*) on a Supabase Edge Function (fine with bearer-token auth)' };
       }
       if (CORS_DEV_PATH_RE.test(relPath)) return { severity: 'info', title: 'CORS allows any origin (*) in a mock / dev server' };
-      if (CORS_CREDENTIALS_RE.test(source) || CORS_COOKIE_AUTH_RE.test(source)) return undefined;
+      // Credentials next to this `*` (a few lines either side), or a cookie / session read anywhere: the response can carry the caller's identity.
+      const lines = source.split('\n');
+      const near = lines.slice(Math.max(0, lineNo - 5), lineNo + 4).join('\n');
+      if (CORS_CREDENTIALS_RE.test(near) && !CORS_NO_CREDENTIALS_RE.test(near)) return undefined;
+      if (CORS_COOKIE_AUTH_RE.test(source)) return undefined;
       return { severity: 'info', title: 'CORS allows any origin (*) on an API without credentials or cookie sessions (fine for public or bearer-token APIs)' };
     },
     owasp: 'A02:2025',
@@ -460,6 +511,8 @@ const JS_RULES: LineRule[] = [
     category: 'security',
     re: /(?:token|secret|otp|nonce|salt|password)\s*=\s*[^;\n]{0,60}Math\.random\s*\(/i,
     exts: JS,
+    // Dev-only fallbacks, cache keys, jitter and UI ids are not secrets; a session / reset / api key / otp / password value is.
+    refine: refineInsecureRandom,
     owasp: 'A04:2025',
     cwe: 'CWE-338',
     recommendation:
@@ -569,9 +622,116 @@ const PY_PLACEHOLDERS_EXPR_RE =
 /** `{', '.join(f'{f} = ?' for f in fields)}`: a SET / WHERE list of `column = ?` built from field names. */
 const PY_ASSIGN_LIST_EXPR_RE = /^(['"])[^'"]*\1\.join\(\s*f(['"])\{\w+\}\s*=\s*(?:\?|%s|:\w+)\2\s+for\s+\w+\s+in\s+[\w.()\s]+\)$/;
 
+/** Split call arguments at top-level commas (a trailing `)` and anything after it is ignored). */
+function splitPyArgs(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === '"' || ch === "'") {
+      const q = ch;
+      let j = i + 1;
+      while (j < text.length && text[j] !== q) j += text[j] === '\\' ? 2 : 1;
+      cur += text.slice(i, j + 1);
+      i = j;
+      continue;
+    }
+    if ('([{'.includes(ch)) depth++;
+    else if (')]}'.includes(ch)) {
+      if (depth === 0) break;
+      depth--;
+    }
+    if (ch === ',' && depth === 0) {
+      out.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur);
+  return out;
+}
+
+/** If `name` is a parameter of the `def` that contains line `useLine`: the function name, the parameter index and whether it is a method (`self`). */
+function pyParamPosition(source: string, name: string, useLine: number): { fn: string; index: number; method: boolean } | null {
+  const lines = source.split('\n');
+  for (let i = Math.min(useLine, lines.length) - 1; i >= 0; i--) {
+    const m = /^([ \t]*)(?:async\s+)?def\s+(\w+)\s*\(([^)]*)/.exec(lines[i]!);
+    if (!m) continue;
+    // the signature may span lines: read until the closing paren
+    let sig = m[3]!;
+    for (let k = i + 1; k < lines.length && !/\)\s*(?:->[^:]*)?:/.test(lines[k - 1]!) && k < i + 12; k++) sig += ' ' + lines[k]!;
+    const params = splitPyArgs(sig.split(')')[0]!).map((p) => p.trim().replace(/[:=].*$/, '').replace(/^\*+/, ''));
+    const idx = params.indexOf(name);
+    return idx < 0 ? null : { fn: m[2]!, index: idx, method: params[0] === 'self' || params[0] === 'cls' };
+  }
+  return null;
+}
+
+/**
+ * Is the identifier `name` fixed by the code itself: assigned from a literal, an UPPERCASE constant (or a lookup in one),
+ * a `for` loop over a literal list / constant, or another fixed name? Python source text only, bounded depth.
+ */
+function pyFixedName(source: string, name: string, depth = 0, seen = new Set<string>(), useLine = 0): boolean {
+  if (!/^[A-Za-z_]\w*$/.test(name)) return false;
+  if (seen.has(name)) return true; // a cycle of definitions adds no outside source
+  if (depth > 6) return false;
+  seen.add(name);
+  const esc = name.replace(/[$]/g, '\\$');
+  const fixedRhs = (rhs: string): boolean => {
+    const r = rhs.trim();
+    if (/^(?:[rbfu]*(['"]).*\1|\[[^\]]*\]|\([^)]*\)|\{[^}]*\})$/i.test(r) && !/\{[^}]*\}["']/.test(r)) return !/^f['"]/i.test(r);
+    if (/^[A-Z][A-Z0-9_]*(?:\.\w+\([^)]*\)|\[[^\]]*\]|\.\w+)*$/.test(r)) return true;
+    const call = /^(?:list|tuple|set|sorted)\(\s*([\w.]+?)(?:\.(?:keys|values|items)\(\))?\s*\)$/.exec(r);
+    if (call) return call[1]!.split('.').every((p) => pyFixedName(source, p, depth + 1, seen) || /^[A-Z][A-Z0-9_]*$/.test(p));
+    const sub = /^([A-Za-z_]\w*)(?:\.get\([^)]*\)|\[[^\]]*\])$/.exec(r);
+    if (sub) return pyFixedName(source, sub[1]!, depth + 1, seen) || /^[A-Z][A-Z0-9_]*$/.test(sub[1]!);
+    return /^[A-Za-z_]\w*$/.test(r) && pyFixedName(source, r, depth + 1, seen);
+  };
+  // A parameter of the enclosing function: fixed only when every call in this file passes a fixed value at that position.
+  if (useLine > 0) {
+    const param = pyParamPosition(source, name, useLine);
+    if (param) {
+      const calls = [...source.matchAll(new RegExp(`(?<!def\\s)\\b${param.fn}\\s*\\(([^\\n]*)`, 'g'))];
+      if (calls.length === 0) return false;
+      for (const m of calls) {
+        const args = splitPyArgs(m[1]!);
+        const a = args[param.index - (param.method ? 1 : 0)]?.trim();
+        if (!a || !(/^(['"]).*\1$/.test(a) || pyFixedName(source, a.replace(/^\w+=/, ''), depth + 1, seen, source.slice(0, m.index).split('\n').length))) return false;
+      }
+      return true;
+    }
+  }
+  let sawDef = false;
+  const assign = new RegExp(`^[ \\t]*(?:[\\w, ]*,\\s*)?${esc}\\s*(?:,[\\w, ]*)?(?::\\s*[\\w\\[\\], .]+)?=(?!=)\\s*([^\\n]+)$`, 'gm');
+  for (const m of source.matchAll(assign)) {
+    sawDef = true;
+    if (!fixedRhs(m[1]!)) return false;
+  }
+  const loop = new RegExp(`^[ \\t]*for\\s+(?:[\\w, ]*,\\s*)?${esc}\\s*(?:,[\\w, ]*)?\\s+in\\s+([^:\\n]+):`, 'gm');
+  for (const m of source.matchAll(loop)) {
+    sawDef = true;
+    const it = m[1]!.trim();
+    if (!(/^[\[(].*[\])]$/.test(it) || /^[A-Z][A-Z0-9_]*(?:\.\w+\(\))?$/.test(it) || fixedRhs(it.replace(/\.(?:keys|values|items)\(\)$/, '')))) return false;
+  }
+  if (!sawDef) return false;
+  // `name = {}` then `name[key] = ...`: the keys (the columns) must be fixed too; `.update(...)` / `|=` take anything.
+  if (new RegExp(`\\b${esc}\\.update\\(|\\b${esc}\\s*\\|=`).test(source)) return false;
+  for (const m of source.matchAll(new RegExp(`\\b${esc}\\[([^\\]\\n]+)\\]\\s*=(?!=)`, 'g'))) {
+    const key = m[1]!.trim();
+    if (!/^(['"]).*\1$/.test(key) && !pyFixedName(source, key, depth + 1, seen)) return false;
+  }
+  return true;
+}
+
 function refinePySqlFstring(c: RuleContext): RuleRefinement | undefined {
   const exprs = pyFstringExprs(c.line, c.index);
   if (!exprs || exprs.length === 0) return undefined;
+  // `{table}` / `{', '.join(cols)}` where every name is fixed by the code (a constant mapping, a literal loop): nothing to inject.
+  const names = exprs.flatMap((e) => (PY_CONST_EXPR_RE.test(e) || PY_PLACEHOLDERS_EXPR_RE.test(e) ? [] : e.replace(/(['"]).*?\1/g, ' ').match(/\b[A-Za-z_]\w*\b/g) ?? []));
+  const idents = names.filter((n) => !/^(?:join|len|str|int|map|list|sorted|for|in|if|else|f|self|not|and|or)$/.test(n));
+  if (idents.length > 0 && exprs.every((e) => PY_CONST_EXPR_RE.test(e) || PY_PLACEHOLDERS_EXPR_RE.test(e) || PY_CLAUSE_EXPR_RE.test(e) || PY_ASSIGN_LIST_EXPR_RE.test(e)) && idents.every((n) => /placeholder|clause/i.test(n) || pyFixedName(c.source, n, 0, new Set<string>(), c.lineNo))) {
+    return { skip: true };
+  }
   const constLike = (e: string): boolean => PY_CONST_EXPR_RE.test(e) || PY_PLACEHOLDERS_EXPR_RE.test(e);
   if (exprs.every(constLike)) return { skip: true };
   if (exprs.every((e) => constLike(e) || PY_CLAUSE_EXPR_RE.test(e) || PY_ASSIGN_LIST_EXPR_RE.test(e))) {
@@ -583,6 +743,30 @@ function refinePySqlFstring(c: RuleContext): RuleRefinement | undefined {
     };
   }
   return undefined;
+}
+
+/** Text that says the code string comes from outside the project: a request, an upload, a model answer, user input. */
+const PY_UNTRUSTED_CODE_RE =
+  /\brequest\b|\breq\b|\bflask\b|\bform\b|\bupload|\bllm\b|completion|openai|anthropic|\bgpt\b|\bchat\.|\bmodel\.|\.json\(|get_json|\binput\s*\(|\bbody\b|\bpayload\b|\bargv\b|\bmessage\b|\bprompt\b|\boutput\b|\bresponse\b|\bwebsocket\b|\buser_\w+|\bparams\b/i;
+
+function refinePyExec(c: RuleContext): RuleRefinement | undefined {
+  if (!/exec\s*\($/.test(c.match)) return undefined;
+  const lines = c.source.split('\n');
+  const arg = c.line.slice(c.index + c.match.length);
+  const before = lines.slice(Math.max(0, c.lineNo - 1 - 12), c.lineNo - 1).join('\n');
+  if (PY_UNTRUSTED_CODE_RE.test(arg) || PY_UNTRUSTED_CODE_RE.test(before)) return undefined;
+  // The code string: a literal, or read from a file the project ships (`open(path).read()`, `Path(...).read_text()`, `inspect.getsource`).
+  const first = /^\s*(?:compile\s*\(\s*)?([A-Za-z_]\w*|(['"]).*?\2)/.exec(arg);
+  if (!first) return undefined;
+  if (first[2]) return { severity: 'info', title: 'exec()/eval() of a constant string (no input reaches it)' };
+  const name = first[1]!;
+  const def = new RegExp(`\\b${name}\\s*=\\s*([^\\n]+)`, 'g');
+  let sawOwn = false;
+  for (const m of before.matchAll(def)) {
+    if (/\.read(?:_text|_bytes)?\s*\(|getsource|__file__|importlib|open\s*\(|^\s*['"]/.test(m[1]!)) sawOwn = true;
+    else return undefined;
+  }
+  return sawOwn ? { severity: 'info', title: "exec() of the project's own source file (a loader; critical only if the code came from a request, an upload or a model)" } : undefined;
 }
 
 /** Python rules. */
@@ -597,6 +781,9 @@ const PY_RULES: LineRule[] = [
     // The leading lookahead keeps the variable-length lookbehind from running at every position (quadratic on long lines).
     re: /(?=eval|exec)(?:(?<![.\w$])|(?<=\bbuiltins\.))(?<!\bdef\s+)(?:eval|exec)\s*\(/,
     exts: PY,
+    // exec() of the project's own source (a handler file it loads, a literal) is a loader, not an injection point; critical
+    // stays for code that comes from a request, an uploaded file or an LLM answer.
+    refine: refinePyExec,
     owasp: 'A05:2025',
     cwe: 'CWE-95',
     recommendation: 'Avoid eval()/exec(). Parse data with ast.literal_eval or json.loads and use explicit logic.',
@@ -715,6 +902,7 @@ const PY_RULES: LineRule[] = [
     category: 'security',
     re: /(?:token|secret|otp|nonce|salt|password|key)\s*=\s*[^\n]{0,80}\brandom\.(?:random|randint|choice|getrandbits|randrange)\s*\(/i,
     exts: PY,
+    refine: refineInsecureRandom,
     owasp: 'A04:2025',
     cwe: 'CWE-338',
     recommendation: 'Use the secrets module (secrets.token_hex / token_urlsafe) for tokens, salts, and nonces.',
@@ -804,7 +992,12 @@ const GENERIC_RULES: LineRule[] = [
     re: SQL_INJECTION_RE,
     context: 'any', // SQL lives in strings; `skip` checks that the string really interpolates or concatenates
     // db.query('... $1 ...', [`%${x}%`]): the template is a bound parameter, not part of the SQL.
-    skip: (c) => PARAMETERIZED_CALL_RE.test(c.line) || (c.cc !== null && !sqlStringIsBuilt(c)),
+    // A value that is only ever one of the file's own literals (checked against an allowlist, picked from a literal map,
+    // chosen by a ternary of literals, or a clause built from literal fragments) cannot carry input.
+    skip: (c) =>
+      PARAMETERIZED_CALL_RE.test(c.line) ||
+      (c.cc !== null && !sqlStringIsBuilt(c)) ||
+      (JS_FAMILY_RE.test(c.relPath) && allInterpolationsLiteralBacked(c.source, c.line)),
     owasp: 'A05:2025',
     cwe: 'CWE-89',
     recommendation:

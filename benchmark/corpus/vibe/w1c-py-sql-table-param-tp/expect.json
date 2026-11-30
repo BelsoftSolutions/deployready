@@ -1,0 +1,11 @@
+{
+  "description": "Table name taken from the request",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "py-sql-fstring",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

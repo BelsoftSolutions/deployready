@@ -30,6 +30,22 @@ export function isUserOwnedPath(fullPath: string): boolean {
   return segs.some((s, i) => OWNER_COLLECTION_RE.test(s) && /^\{[A-Za-z_]\w*\}$/.test(segs[i + 1] ?? ''));
 }
 
+/** Collections that hold content shown to every visitor. */
+const PUBLIC_CONTENT_RE = /^(?:threats?|posts?|articles?|catalog(?:ue)?s?|products?|public\w*|feeds?|news|blogs?|stories|categories|tags?|faqs?|features?|feature_?flags?|flags?|configs?|settings|announcements?|changelogs?|docs|listings?|courses|lessons|recipes|events)$/i;
+/** Names that say the collection holds a user's own data: never public by design. */
+const USER_DATA_RE = /user|profile|message|order|payment|private|account|chat|invoice|customer|member|token|secret|billing|email|device|notification|subscription/i;
+
+/** True when the last collection in the path looks like public content (and no segment names user data). */
+export function publicContentPath(fullPath: string): boolean {
+  const segs = fullPath
+    .replace(/^\/databases\/\{[^}]*\}\/documents/, '')
+    .replace(/^\/b\/\{[^}]*\}\/o/, '')
+    .split('/')
+    .filter((x) => x && !/^\{/.test(x));
+  if (segs.length === 0 || segs.some((x) => USER_DATA_RE.test(x))) return false;
+  return PUBLIC_CONTENT_RE.test(segs[segs.length - 1]!);
+}
+
 const FS_FIX = `match /users/{userId} {
   allow read, write: if request.auth != null && request.auth.uid == userId;
 }
@@ -108,7 +124,7 @@ export function scanFirebaseRules(relPath: string, source: string): Finding[] {
         add(
           a,
           'firebase-rules-open-read',
-          'warning',
+          publicContentPath(a.path) ? 'info' : 'warning',
           `${where} path ${at} is publicly readable`,
           `\`allow ${methods}\` on ${at} ${bare}: anyone can read it without signing in. That is fine for intentionally public content and a data leak for anything else.`,
           `If this data is not meant to be public, require ownership:\n${fix}`,

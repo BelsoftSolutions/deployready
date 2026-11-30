@@ -1,0 +1,10 @@
+{
+  "description": "Filter clause assembled only from literal fragments with bound parameters, sort column from a literal map",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": false
+    }
+  ]
+}

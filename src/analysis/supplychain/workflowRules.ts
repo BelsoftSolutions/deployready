@@ -181,7 +181,8 @@ export function workflowFindings(relPath: string, source: string): Finding[] {
               makeFinding({
                 ...base('gha-script-injection', relPath),
                 title: `Workflow input \`${expr.trim()}\` is pasted into a shell script (job "${job.id}")`,
-                severity: 'warning',
+                // `inputs.x || 'default'`: a maintainer-typed value with a fixed fallback; only people who can start the run set it.
+                severity: /\|\|\s*(?:'[^']*'|"[^"]*")/.test(expr) ? 'info' : 'warning',
                 line,
                 owasp: 'A05:2025',
                 cwe: 'CWE-94',

@@ -89,7 +89,7 @@ describe('w1b: rls-permissive-policy public-by-design signal', () => {
     const jobs = run(tbl('jobs', 'title text', 'Anyone can view jobs'));
     expect(jobs.map((i) => [i.severity, Boolean(i.publicByDesign)])).toEqual([['info', true]]);
     // policy / comment signal on an unlisted table name, profiles without a user column
-    expect(run(tbl('profiles', 'display_name text', 'Public profiles are viewable by everyone')).map((i) => i.severity)).toEqual(['warning']);
+    expect(run(tbl('profiles', 'display_name text', 'Public profiles are viewable by everyone')).map((i) => i.severity)).toEqual(['info']);
     expect(run(tbl('widgets', 'name text', 'read', 'select', '-- public: anyone can browse widgets\n')).map((i) => i.severity)).toEqual(['info']);
     expect(run(tbl('page_views', 'path text', 'track', 'insert')).map((i) => i.severity)).toEqual(['info']);
     expect(run(tbl('analytics_events', 'name text', 'track', 'insert')).map((i) => i.severity)).toEqual(['info']);
@@ -120,10 +120,10 @@ describe('w1b: edge-function-no-auth', () => {
     expect(run('ai-summary', SERVICE + "Deno.serve(async (req) => { const { id } = await req.json(); await admin.from('docs').update({ s: 1 }).eq('id', id); return new Response('ok'); });")).toEqual(['critical']);
     expect(run('cron-cleanup', SERVICE + "Deno.serve(async () => { await admin.from('sessions').delete().lt('a', 1); return new Response('ok'); });")).toEqual(['critical']);
   });
-  it('a rate-limited coupon / guest-checkout flow with the service role is a warning, not critical', () => {
-    expect(run('validate-coupon', SERVICE + "Deno.serve(async (req) => { if (tooMany(req)) return new Response('Too many requests', { status: 429 }); const { code } = await req.json(); await admin.from('coupons').select('*').eq('code', code); return new Response('ok'); });")).toEqual(['warning']);
-    expect(run('guest-checkout', SERVICE + "// rate limit per ip\nDeno.serve(async (req) => { await admin.from('orders').insert({}); return new Response('ok'); });")).toEqual(['warning']);
-    // no rate limit and no one-time input: still critical
-    expect(run('guest-checkout', SERVICE + "Deno.serve(async (req) => { await admin.from('orders').insert({}); return new Response('ok'); });")).toEqual(['critical']);
+  it('a rate-limited coupon / guest-checkout flow with the service role is info; one with no proof of public intent is a warning', () => {
+    expect(run('validate-coupon', SERVICE + "Deno.serve(async (req) => { if (tooMany(req)) return new Response('Too many requests', { status: 429 }); const { code } = await req.json(); await admin.from('coupons').select('*').eq('code', code); return new Response('ok'); });")).toEqual(['info']);
+    expect(run('guest-checkout', SERVICE + "// rate limit per ip\nDeno.serve(async (req) => { await admin.from('orders').insert({}); return new Response('ok'); });")).toEqual(['info']);
+    // no rate limit and no one-time input: a warning (public flow by name), not critical
+    expect(run('guest-checkout', SERVICE + "Deno.serve(async (req) => { await admin.from('orders').insert({}); return new Response('ok'); });")).toEqual(['warning']);
   });
 });

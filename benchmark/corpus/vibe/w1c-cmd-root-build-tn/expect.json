@@ -1,0 +1,16 @@
+{
+  "description": "Root build helper with env values",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "command-injection",
+      "present": false,
+      "severity": "critical"
+    },
+    {
+      "rule": "command-injection",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

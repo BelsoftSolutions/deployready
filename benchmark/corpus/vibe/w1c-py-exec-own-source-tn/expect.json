@@ -1,0 +1,11 @@
+{
+  "description": "Loader exec()s the project own handler file",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "py-eval-exec",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

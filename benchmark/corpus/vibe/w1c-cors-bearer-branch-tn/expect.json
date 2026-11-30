@@ -1,0 +1,16 @@
+{
+  "description": "Wildcard only on the anonymous branch, credentials only for allowlisted origins",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "cors-wildcard",
+      "present": false,
+      "severity": "warning"
+    },
+    {
+      "rule": "cors-wildcard",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

@@ -1,11 +1,11 @@
 {
-  "description": "A coupon check with the service-role client and a rate limit is a review item, not a critical",
+  "description": "A coupon check with the service-role client and a rate limit is info, not a critical",
   "strict": true,
   "expected": [
     {
       "rule": "edge-function-no-auth",
       "present": true,
-      "severity": "warning"
+      "severity": "info"
     },
     {
       "rule": "edge-function-no-auth",

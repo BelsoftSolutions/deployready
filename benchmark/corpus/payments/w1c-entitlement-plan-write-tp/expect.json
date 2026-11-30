@@ -1,0 +1,10 @@
+{
+  "description": "Premium plan written from the success redirect",
+  "expected": [
+    {
+      "rule": "payment-entitlement-on-redirect",
+      "present": true,
+      "file": "supabase/functions/create-payment/index.ts"
+    }
+  ]
+}

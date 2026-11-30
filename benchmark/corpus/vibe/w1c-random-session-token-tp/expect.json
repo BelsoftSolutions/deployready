@@ -1,0 +1,11 @@
+{
+  "description": "Session token from Math.random",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "insecure-random",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

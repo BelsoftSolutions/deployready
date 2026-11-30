@@ -1,0 +1,10 @@
+{
+  "description": "Feature flags readable by everyone, writes closed",
+  "expected": [
+    {
+      "rule": "firebase-rules-open-read",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "description": "Unsubscribe link that looks up a one-time token",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": false,
+      "severity": "critical"
+    },
+    {
+      "rule": "edge-function-no-auth",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

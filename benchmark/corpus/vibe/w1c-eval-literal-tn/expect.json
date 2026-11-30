@@ -1,0 +1,10 @@
+{
+  "description": "eval of a string literal",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "eval-usage",
+      "present": false
+    }
+  ]
+}

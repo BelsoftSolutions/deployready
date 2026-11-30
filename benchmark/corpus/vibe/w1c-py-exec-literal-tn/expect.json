@@ -1,0 +1,11 @@
+{
+  "description": "exec of a constant string",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "py-eval-exec",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

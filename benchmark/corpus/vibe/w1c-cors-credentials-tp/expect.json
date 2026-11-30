@@ -1,0 +1,11 @@
+{
+  "description": "Wildcard next to Allow-Credentials",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "cors-wildcard",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

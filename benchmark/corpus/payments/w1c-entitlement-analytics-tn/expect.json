@@ -1,0 +1,10 @@
+{
+  "description": "Checkout updates analytics counters",
+  "expected": [
+    {
+      "rule": "payment-entitlement-on-redirect",
+      "present": false,
+      "file": "supabase/functions/create-payment/index.ts"
+    }
+  ]
+}

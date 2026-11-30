@@ -11,6 +11,8 @@ const REDIRECT_KEYS = new Set(['success_url', 'cancel_url', 'return_url']);
 const DB_WRITE = new Set(['update', 'upsert', 'insert', 'updateOne', 'updateMany', 'findOneAndUpdate', 'findByIdAndUpdate', 'updateDoc', 'setDoc']);
 const ENTITLEMENT_WORD = /paid|subscri|premium|\bpro\b|isPro|plan|credit|entitle|access|tier|active|member|unlock/i;
 const VERIFY_WORD = /constructEvent|construct_event|verifyHeader|createHmac|timingSafeEqual|svix|verify\w*(?:signature|webhook|stripe|event)|(?:signature|webhook|stripe)\w*verif|(?:validate|check|isValid)\w*signature/i;
+/** Tables a payment handler writes logs, audit trails and analytics to: recording an event grants nothing. */
+const LOG_TABLE_RE = /^(?:security_?events?|analytics\w*|\w*_logs?|logs?|audit\w*|\w*_audit|events?|tracking\w*|telemetry\w*|metrics?|page_?views?|activity\w*|\w*_events?)$/i;
 const PENDING_STATUS_RE = /^(?:pending|created|initiated|init|open|awaiting[_-]?payment|unpaid|processing|requires[_-]payment[_-]method)$/i;
 const RAW_WORDS = new Set(['raw', 'rawBody', 'bodyParser', 'buffer', 'getRawBody', 'buf', 'text', 'arrayBuffer']);
 
@@ -357,7 +359,16 @@ export function analyzeJs(relPath: string, source: string): RawHit[] {
           else if (n.type === 'ObjectProperty' && /^(?:status|payment_status|paymentStatus|state)$/.test(keyName(n.key) ?? '') && unwrap(n.value).type === 'StringLiteral' && PENDING_STATUS_RE.test(unwrap(n.value).value)) pendingRecord = true;
           return undefined;
         });
-        if (!pendingRecord && argWords.some((w) => ENTITLEMENT_WORD.test(w))) {
+        // A write to a logging / analytics table (`.from('security_events').insert(...)`) records what happened, it grants nothing.
+        let logTable = false;
+        walk(node.callee, (n) => {
+          if (n.type === 'CallExpression' && propName(unwrap(n.callee)) === 'from') {
+            const t = unwrap(n.arguments[0]);
+            if (t?.type === 'StringLiteral' && LOG_TABLE_RE.test(t.value) && !ENTITLEMENT_WORD.test(t.value)) logTable = true;
+          }
+          return undefined;
+        });
+        if (!pendingRecord && !logTable && argWords.some((w) => ENTITLEMENT_WORD.test(w))) {
           hits.push({ rule: 'payment-entitlement-on-redirect', severity: 'warning', ...ENTITLEMENT, line: lineOf(node) });
           break;
         }

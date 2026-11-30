@@ -1,0 +1,11 @@
+{
+  "description": "Open UPDATE policy with true on a content table stays critical-or-warning for writes on a sensitive table",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-permissive-policy",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}
