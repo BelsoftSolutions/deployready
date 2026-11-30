@@ -35,6 +35,8 @@ import { CodeParser } from '../parser/CodeParser';
 import { FileWalker } from '../utils/FileWalker';
 import { runAnalyzeFix } from '../mcp/analyzeFix';
 import { startMcpServer } from '../mcp/server';
+import { registerAgentInit } from './agentInit';
+import { registerVerify } from './verifyCmd';
 import { badgeMarkdown, badgeSvg } from '../ui/badge';
 import { toSarif } from '../ui/Sarif';
 import { renderJson } from '../ui/sanitize';
@@ -306,6 +308,9 @@ export function buildProgram(): Command {
         await Onboarding.run();
       });
     });
+
+  registerAgentInit(program);
+  registerVerify(program);
 
   program
     .command('report')

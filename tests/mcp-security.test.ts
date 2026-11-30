@@ -151,7 +151,7 @@ describe('MCP over a real stdio transport', () => {
     const client = await connect(root);
     try {
       const { tools } = await client.listTools();
-      expect(tools.map((t) => t.name).sort()).toEqual(['get_finding', 'scan', 'score', 'supabase_check', 'verify']);
+      expect(tools.map((t) => t.name).sort()).toEqual(['explain', 'get_finding', 'plan_fixes', 'scan', 'score', 'supabase_check', 'verify', 'verify_all']);
       for (const tool of tools) expect(tool.annotations?.readOnlyHint).toBe(true);
 
       const fix = await client.callTool({ name: 'apply_safe_fixes', arguments: { path: outside } });
