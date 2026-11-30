@@ -76,6 +76,8 @@ export interface RlsIssue {
   commands?: PolicyCommand[];
   /** True when only reads are open (the "is public read intended?" case). */
   readOnly?: boolean;
+  /** True when only signed-in users (not anon) can read every row. */
+  signedInOnly?: boolean;
   /** Why the table looks public by design (the severity was lowered one level; the finding stays visible). */
   publicByDesign?: string;
 }
@@ -155,6 +157,21 @@ function publicByDesignReason(t: TableState, policyName: string, comment: string
   return null;
 }
 
+/** Words in a table or column name that mean the rows are private (an open read of such a table is critical). */
+const PRIVATE_DATA_WORDS = new Set([
+  'email', 'phone', 'address', 'token', 'secret', 'password', 'credential', 'payment', 'order', 'invoice', 'billing', 'subscription',
+  'message', 'chat', 'health', 'medical', 'ssn', 'dob', 'session', 'invite', 'invitation', 'role', 'wallet', 'audit', 'apikey',
+]);
+
+function looksPrivateByNameOrColumns(t: TableState): boolean {
+  const names = [t.name, ...(t.columns ?? [])];
+  return names.some((n) => {
+    const compact = n.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    if (/(^|_)api_?key(_|$)/.test(compact)) return true;
+    return words(n).some((w) => PRIVATE_DATA_WORDS.has(w));
+  });
+}
+
 export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue[] {
   const cfg = opts.config ?? {};
   const exposed = new Set((cfg.exposedSchemas ?? DEFAULT_EXPOSED).map((s) => s.trim().replace(/"/g, '')));
@@ -208,6 +225,15 @@ export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue
       else if (verdict.level === 'unknown') severity = 'warning';
       if (!severity) continue; // a public table that is only readable: intended
       const pbd = publicByDesignReason(t, name, opts.commentsNear?.(p.loc.file, p.loc.line) ?? '', cfg, list.every((o) => o.cmd === 'select'), insertOnly);
+      // An open READ is critical only when the table looks like it holds private data (by name or by column names);
+      // a policy that tries to scope rows but compares a column with itself (a broken tenant check) stays critical.
+      const readOnlyList = list.every((o) => o.cmd === 'select');
+      if (readOnlyList && !verdict.reason.startsWith('listed in') && !list.some((o) => o.why.includes('compares'))) {
+        const private_ = looksPrivateByNameOrColumns(t);
+        if (severity === 'critical' && !private_) severity = 'warning';
+        else if (severity === 'warning' && verdict.level === 'unknown' && private_) severity = 'critical';
+      }
+      // The public-by-design signal lowers it one more level.
       if (pbd) severity = severity === 'critical' ? 'warning' : 'info';
       const relevant = verdict.level === 'public' ? writes : list;
       const roles = [...new Set(relevant.map((o) => o.role))];
@@ -224,6 +250,7 @@ export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue
         roles,
         commands,
         readOnly: commands.every((c) => c === 'select'),
+        ...(roles.length > 0 && roles.every((r) => r === 'authenticated') && commands.every((c) => c === 'select') ? { signedInOnly: true } : {}),
         ...(pbd ? { publicByDesign: pbd } : {}),
       });
     }

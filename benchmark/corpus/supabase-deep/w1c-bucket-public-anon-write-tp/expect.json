@@ -1,0 +1,15 @@
+{
+  "description": "Public bucket anon can write into: critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "storage-bucket-public",
+      "present": true,
+      "severity": "critical"
+    },
+    {
+      "rule": "storage-policy-permissive",
+      "present": true
+    }
+  ]
+}

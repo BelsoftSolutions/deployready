@@ -1,0 +1,16 @@
+{
+  "description": "Release script with argv values, run by the maintainer",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "command-injection",
+      "present": false,
+      "severity": "critical"
+    },
+    {
+      "rule": "command-injection",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

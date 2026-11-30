@@ -1,0 +1,16 @@
+{
+  "description": "Dev-only ephemeral secret, production throws without the real one",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "insecure-random",
+      "present": false,
+      "severity": "warning"
+    },
+    {
+      "rule": "insecure-random",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

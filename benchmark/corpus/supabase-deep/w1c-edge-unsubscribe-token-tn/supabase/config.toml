@@ -1,0 +1,4 @@
+project_id = "demo"
+
+[functions.handle-email-unsubscribe]
+verify_jwt = false

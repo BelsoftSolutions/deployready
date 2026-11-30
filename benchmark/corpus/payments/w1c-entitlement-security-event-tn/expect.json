@@ -1,0 +1,10 @@
+{
+  "description": "Checkout logs a security event; nothing is granted",
+  "expected": [
+    {
+      "rule": "payment-entitlement-on-redirect",
+      "present": false,
+      "file": "supabase/functions/create-payment/index.ts"
+    }
+  ]
+}

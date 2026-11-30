@@ -1,0 +1,11 @@
+{
+  "description": "SECURITY DEFINER function anyone can call that reads auth.users",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-exposed",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

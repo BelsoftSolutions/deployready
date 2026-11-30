@@ -1,0 +1,11 @@
+{
+  "description": "eval of a request body field",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "eval-usage",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

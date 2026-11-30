@@ -1,0 +1,10 @@
+{
+  "description": "ORDER BY column checked against a literal allowlist",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": false
+    }
+  ]
+}

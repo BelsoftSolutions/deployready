@@ -1,0 +1,11 @@
+{
+  "description": "Value interpolated into a WHERE clause",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "py-sql-fstring",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

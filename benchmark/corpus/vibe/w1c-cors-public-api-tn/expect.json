@@ -1,0 +1,16 @@
+{
+  "description": "Public read-only API with a wildcard and no credentials",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "cors-wildcard",
+      "present": false,
+      "severity": "warning"
+    },
+    {
+      "rule": "cors-wildcard",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

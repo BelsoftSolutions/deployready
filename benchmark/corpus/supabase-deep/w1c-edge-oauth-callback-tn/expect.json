@@ -1,0 +1,16 @@
+{
+  "description": "OAuth callback that reads the state parameter",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": false,
+      "severity": "critical"
+    },
+    {
+      "rule": "edge-function-no-auth",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

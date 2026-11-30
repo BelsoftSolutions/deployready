@@ -76,10 +76,16 @@ const SIGNATURE_RE =
 const SECRET_COMPARE_RE =
   /(?:headers\.get\([^)]*\)|\b\w*(?:secret|token|key)\w*)\s*[!=]==?\s*(?:Deno\.env\.get|process\.env)|(?:Deno\.env\.get\([^)]*\)|process\.env\.\w+)\s*[!=]==?\s*(?:req\.headers\.get|\w*(?:secret|token|key))/i;
 /** Flows that must work without a session: sign-up, password reset, OAuth callback, unsubscribe link, email confirm. */
-const PUBLIC_FLOW_NAME_RE = /(?:^|[-_])(?:sign-?up|register|login|sign-?in|password|reset|forgot|unsubscribe|verify|confirm|oauth|callback|magic-?link|invite|accept|coupon|promo|voucher|guest|checkout|waitlist|subscribe|newsletter|contact)(?:$|[-_])/i;
+const PUBLIC_FLOW_NAME_RE = /(?:^|[-_])(?:sign-?up|register|login|sign-?in|password|reset|forgot|unsubscribe|verify|confirm|oauth|callback|magic-?link|invite|accept|coupon|promo|voucher|guest|checkout|order|cart|booking|quote|waitlist|subscribe|newsletter|contact)(?:$|[-_])/i;
 /** ... that read the one-time value the flow is built on (OAuth state/code, an emailed token, an OTP, the email). */
 const ONE_TIME_INPUT_RE =
   /searchParams\.get\(\s*['"`](?:state|token|code|otp|email)['"`]|\{[^}]*\b(?:state|token|code|otp|email)\b[^}]*\}\s*=\s*(?:await\s+)?(?:req|request)\.json\s*\(/;
+/** Guest-facing commerce flows (no account yet): a warning, not a critical, when nothing proves intent. Login / sign-up stay critical. */
+const GUEST_FLOW_NAME_RE = /(?:^|[-_])(?:coupon|promo|voucher|guest|checkout|order|cart|booking|quote|waitlist|subscribe|newsletter|contact)(?:$|[-_])/i;
+/** Functions that are public endpoints by their very name: OAuth callbacks, unsubscribe links, webhooks. */
+const HARD_PUBLIC_NAME_RE = /(?:^|[-_])(?:unsubscribe|webhook|webhooks|public)(?:$|[-_])/i;
+/** An opaque one-time value (OAuth state, emailed token, OTP) read from the request: the request is only useful with a value the server issued. */
+const OPAQUE_TOKEN_INPUT_RE = /searchParams\.get\(\s*['"`](?:state|token|code|otp)['"`]/;
 /** ... or the function limits how often one caller can use it. */
 const RATE_LIMIT_RE = /rate[-_ ]?limit|ratelimit|too many requests|\b429\b|\bthrottle/i;
 const FORWARDS_AUTH_RE = /headers\.get\(\s*['"`]authorization['"`]\s*\)/i;
@@ -132,6 +138,9 @@ export function analyzeEdgeFunctions(tomlRelPath: string, configs: FunctionConfi
     const writes = WRITE_RE.test(all);
     const line = lineOf(entry.source, service ? SERVICE_ROLE_RE : DB_ACCESS_RE);
     const publicFlow = PUBLIC_FLOW_NAME_RE.test(cfg.name) && (ONE_TIME_INPUT_RE.test(all) || RATE_LIMIT_RE.test(all));
+    // A public-by-design endpoint (callback / unsubscribe / webhook / public by name, or a public flow that reads an opaque
+    // one-time token, OAuth state or is rate limited) is a review item, not a hole.
+    const lowered = HARD_PUBLIC_NAME_RE.test(cfg.name) || publicFlow || OPAQUE_TOKEN_INPUT_RE.test(all);
     const url = `https://<project-ref>.supabase.co/functions/v1/${cfg.name}`;
     res.findings.push(
       makeFinding({
@@ -140,7 +149,7 @@ export function analyzeEdgeFunctions(tomlRelPath: string, configs: FunctionConfi
           ? `Edge Function "${cfg.name}" uses the service-role key with JWT verification off and no auth check`
           : `Edge Function "${cfg.name}" reads or writes data with JWT verification off and no auth check`,
         // No service-role client and nothing written: at worst it reads what RLS lets the anon key read.
-        severity: service && !publicFlow ? 'critical' : !service && !writes ? 'info' : 'warning',
+        severity: lowered ? 'info' : service && !publicFlow && !GUEST_FLOW_NAME_RE.test(cfg.name) ? 'critical' : !service && !writes ? 'info' : 'warning',
         category: 'security',
         source: 'static',
         file: entry.relPath,

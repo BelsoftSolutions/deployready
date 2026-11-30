@@ -84,8 +84,9 @@ describe('firebase/rules: Firestore and Storage', () => {
     expect(rulesOf(FS('    match /{document=**} {\n      allow read: if true;\n    }'))[0]).toMatch(/^firebase-rules-open:critical/);
   });
 
-  it('reports a public read on a specific path as a warning only', () => {
-    expect(rulesOf(FS('    match /products/{id} {\n      allow read: if true;\n    }'))).toEqual(['firebase-rules-open-read:warning:5']);
+  it('reports a public read on a content path as info, and on an unknown path as a warning', () => {
+    expect(rulesOf(FS('    match /products/{id} {\n      allow read: if true;\n    }'))).toEqual(['firebase-rules-open-read:info:5']);
+    expect(rulesOf(FS('    match /widgets/{id} {\n      allow read: if true;\n    }'))).toEqual(['firebase-rules-open-read:warning:5']);
   });
 
   it('handles storage rules', () => {

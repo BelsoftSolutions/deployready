@@ -1,0 +1,11 @@
+{
+  "description": "Route handler builds a shell command from the query string",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "command-injection",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

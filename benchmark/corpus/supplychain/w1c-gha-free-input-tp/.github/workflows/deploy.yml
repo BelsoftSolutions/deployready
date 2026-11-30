@@ -1,0 +1,13 @@
+name: deploy
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        type: string
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ github.event.inputs.note }}"

@@ -171,8 +171,9 @@ describe('postgres/deep — SECURITY DEFINER functions', () => {
     expect(rules("create function private.h() returns int language sql security definer as $$ select 1 $$; alter function private.h() set search_path = '';")).toEqual([]);
   });
 
-  it('an exposed definer function that does not touch private data: warning for anon, info once it checks the caller', () => {
-    expect(rules("create function public.ping() returns int language sql security definer set search_path = '' as $$ select 1 $$;")).toEqual(['security-definer-exposed:warning']);
+  it('an exposed definer function that does not touch private data is info (no table access); one that reads an application table stays a warning for anon', () => {
+    expect(rules("create function public.ping() returns int language sql security definer set search_path = '' as $$ select 1 $$;")).toEqual(['security-definer-exposed:info']);
+    expect(rules("create function public.who(p text) returns boolean language sql security definer set search_path = '' as $$ select exists (select 1 from auth.users where email = p) $$;")).toEqual(['security-definer-exposed:warning']);
     expect(rules("create function public.me() returns uuid language sql security definer set search_path = '' as $$ select auth.uid() $$;")).toEqual(['security-definer-exposed:info']);
     expect(rules("create function public.me() returns uuid language sql security definer set search_path = '' as $$ select auth.uid() $$; revoke execute on function public.me from public, anon, authenticated;")).toEqual([]);
   });
@@ -304,14 +305,14 @@ describe('supabase/edgeFunctions', () => {
     expect(run([fn('hook', `const c = createClient(u, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization')! } } }); await c.from('orders').select();`)])).toEqual([]);
   });
 
-  it('a sign-up / OAuth callback / unsubscribe flow that reads its one-time value is a warning to review, not critical', () => {
+  it('a sign-up / OAuth callback / unsubscribe flow that reads its one-time value is info, not critical', () => {
     const t = (name: string) => `[functions.${name}]\nverify_jwt = false\n`;
     const run = (name: string, src: string) => analyzeEdgeFunctions('supabase/config.toml', parseFunctionsToml(t(name)), [fn(name, SERVICE + src)]).findings;
     const cb = run('xero-callback', "Deno.serve(async (req) => { const u = new URL(req.url); const state = u.searchParams.get('state'); await admin.from('connections').upsert({ state }); return new Response('ok'); });");
-    expect(cb.map((f) => f.severity)).toEqual(['warning']);
+    expect(cb.map((f) => f.severity)).toEqual(['info']);
     expect(cb[0]!.description).toMatch(/state, token or code/);
-    expect(run('handle-email-unsubscribe', "Deno.serve(async (req) => { const token = new URL(req.url).searchParams.get('token'); await admin.from('subs').update({ off: true }).eq('token', token); return new Response('ok'); });").map((f) => f.severity)).toEqual(['warning']);
-    // same name, but nothing one-time is read: still critical; a non-flow name stays critical
+    expect(run('handle-email-unsubscribe', "Deno.serve(async (req) => { const token = new URL(req.url).searchParams.get('token'); await admin.from('subs').update({ off: true }).eq('token', token); return new Response('ok'); });").map((f) => f.severity)).toEqual(['info']);
+    // a callback that reads no one-time value stays critical; a non-flow name still reading a body field stays critical
     expect(run('process-document-callback', "Deno.serve(async (req) => { const { docId } = await req.json(); await admin.from('docs').update({ done: true }).eq('id', docId); return new Response('ok'); });").map((f) => f.severity)).toEqual(['critical']);
     expect(run('ai-answer-bot', "Deno.serve(async (req) => { const { token } = await req.json(); await admin.from('tickets').insert({ token }); return new Response('ok'); });").map((f) => f.severity)).toEqual(['critical']);
   });

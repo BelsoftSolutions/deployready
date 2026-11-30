@@ -131,47 +131,13 @@ interface StorageOpening {
   bucket: string | null;
 }
 
-function storageChecks(model: DbModel, cfg: RlsProjectConfig, out: DeepIssue[]): void {
-  for (const b of model.buckets.values()) {
-    if (!b.public) continue;
-    const v = classifyBucket(b.id, cfg);
-    if (v.level === 'public') continue;
-    out.push({
-      rule: 'storage-bucket-public',
-      title: v.level === 'sensitive' ? `Storage bucket "${b.id}" is public but looks private` : `Storage bucket "${b.id}" is public — review required: is that intended?`,
-      severity: v.level === 'sensitive' ? 'critical' : 'warning',
-      file: b.loc.file,
-      line: b.loc.line,
-      cwe: 'CWE-284',
-      object: `storage bucket "${b.id}"`,
-      description:
-        `Anyone who has or guesses a file's path can download it from "${b.id}" without signing in: for a public bucket, Storage serves ` +
-        `GET /storage/v1/object/public/${b.id}/<path> to everyone and does not check any policy on storage.objects. ` +
-        `Paths are often predictable (user id + file name). ${v.level === 'sensitive' ? `The bucket name suggests private files (${v.reason}).` : 'DeployReady cannot tell whether these files are meant to be public; list the bucket under publicBuckets or sensitiveBuckets in .deployready.json to settle it.'} ` +
-        'This is the final state after replaying the migrations in order.',
-      recommendation:
-        `Make the bucket private and hand out signed URLs: update storage.buckets set public = false where id = '${b.id}'; then add an owner-scoped read policy, e.g. ` +
-        `create policy "owners read ${b.id}" on storage.objects for select to authenticated using (bucket_id = '${b.id}' and (storage.foldername(name))[1] = (select auth.uid())::text); ` +
-        'and serve files with createSignedUrl().',
-    });
-  }
+/** Bucket-name words that mean private files even when nothing else is known. */
+const CLEARLY_PRIVATE_BUCKET_WORDS = new Set(['private', 'invoice', 'document', 'doc', 'upload', 'backup', 'export', 'kyc', 'id', 'medical']);
 
+function storageChecks(model: DbModel, cfg: RlsProjectConfig, out: DeepIssue[]): void {
   const objects = model.tables.get(tableKey('storage', 'objects'));
-  if (!objects) return;
-  const known = [...model.buckets.keys()];
-  const bucketVerdict = (id: string | null): { level: Sensitivity; reason: string } => {
-    if (id !== null) return classifyBucket(id, cfg);
-    // No bucket filter: the policy covers every bucket.
-    let best: { level: Sensitivity; reason: string } = { level: 'unknown', reason: 'the policy applies to every bucket' };
-    for (const k of known) {
-      const v = classifyBucket(k, cfg);
-      if (RANK[v.level] > RANK[best.level]) best = { level: v.level, reason: `the policy applies to every bucket, including "${k}" (${v.reason})` };
-    }
-    return best;
-  };
-  const restrictive = [...objects.policies.values()].filter((q) => !q.permissive);
-  for (const p of objects.policies.values()) {
-    if (!p.permissive) continue;
+  const restrictive = objects ? [...objects.policies.values()].filter((q) => !q.permissive) : [];
+  const policyOpens = (p: PolicyState): StorageOpening[] => {
     const opens: StorageOpening[] = [];
     for (const role of ROLES) {
       if (!appliesTo(p, role)) continue;
@@ -189,6 +155,55 @@ function storageChecks(model: DbModel, cfg: RlsProjectConfig, out: DeepIssue[]):
         }
       }
     }
+    return opens;
+  };
+  /** Can anon (no sign-in) write into this bucket through an always-true policy? Signed-in uploads are the normal pattern. */
+  const writableByAnyone = (id: string): boolean =>
+    objects !== null && objects !== undefined &&
+    [...objects.policies.values()].some((p) => p.permissive && policyOpens(p).some((o) => o.cmd !== 'select' && o.role === 'anon' && (o.bucket === null || o.bucket === id)));
+  for (const b of model.buckets.values()) {
+    if (!b.public) continue;
+    const v = classifyBucket(b.id, cfg);
+    if (v.level === 'public') continue;
+    // Critical only when the bucket is also writable by anyone, was marked private by the project config, or its name clearly says private files.
+    const writable = writableByAnyone(b.id);
+    const clearlyPrivate = v.reason === 'listed in sensitiveBuckets' || words(b.id).some((w) => CLEARLY_PRIVATE_BUCKET_WORDS.has(w));
+    const critical = v.level === 'sensitive' && (writable || clearlyPrivate);
+    out.push({
+      rule: 'storage-bucket-public',
+      title: critical ? `Storage bucket "${b.id}" is public but looks private` : `Storage bucket "${b.id}" is public — review required: is that intended?`,
+      severity: critical ? 'critical' : 'warning',
+      file: b.loc.file,
+      line: b.loc.line,
+      cwe: 'CWE-284',
+      object: `storage bucket "${b.id}"`,
+      description:
+        `Anyone who has or guesses a file's path can download it from "${b.id}" without signing in: for a public bucket, Storage serves ` +
+        `GET /storage/v1/object/public/${b.id}/<path> to everyone and does not check any policy on storage.objects. ` +
+        `Paths are often predictable (user id + file name). ${critical ? `${writable ? 'Anyone can also write into it. ' : ''}The bucket name suggests private files (${v.reason}).` : 'Public by design if these files are meant to be public (audio, images, site assets). DeployReady cannot tell; list the bucket under publicBuckets or sensitiveBuckets in .deployready.json to settle it.'} ` +
+        'This is the final state after replaying the migrations in order.',
+      recommendation:
+        `Make the bucket private and hand out signed URLs: update storage.buckets set public = false where id = '${b.id}'; then add an owner-scoped read policy, e.g. ` +
+        `create policy "owners read ${b.id}" on storage.objects for select to authenticated using (bucket_id = '${b.id}' and (storage.foldername(name))[1] = (select auth.uid())::text); ` +
+        'and serve files with createSignedUrl().',
+    });
+  }
+
+  if (!objects) return;
+  const known = [...model.buckets.keys()];
+  const bucketVerdict = (id: string | null): { level: Sensitivity; reason: string } => {
+    if (id !== null) return classifyBucket(id, cfg);
+    // No bucket filter: the policy covers every bucket.
+    let best: { level: Sensitivity; reason: string } = { level: 'unknown', reason: 'the policy applies to every bucket' };
+    for (const k of known) {
+      const v = classifyBucket(k, cfg);
+      if (RANK[v.level] > RANK[best.level]) best = { level: v.level, reason: `the policy applies to every bucket, including "${k}" (${v.reason})` };
+    }
+    return best;
+  };
+  for (const p of objects.policies.values()) {
+    if (!p.permissive) continue;
+    const opens = policyOpens(p);
     if (!opens.length) continue;
     let severity: DeepSeverity | null = null;
     const bump = (s: DeepSeverity): void => {
@@ -312,6 +327,23 @@ function fnSignature(f: FunctionState): string {
 
 const SCALAR_RETURN_RE = /^(?:boolean|bool|smallint|integer|int|int2|int4|int8|bigint|numeric|decimal|real|double precision|float\d?|uuid|void)\b/i;
 
+/**
+ * A function that reads no application table: pure computation (a password-strength check, a formatter) or catalogue
+ * metadata (`pg_*`, `information_schema` only). Every `from` / `join` target must be a system relation; a bare variable
+ * after `from` (`extract(epoch from ts)`) is treated as a table, so the check stays conservative.
+ */
+function touchesNoUserTables(body: string): boolean {
+  const text = body.replace(/--[^\n]*/g, ' ').replace(/'(?:[^']|'')*'/g, "''");
+  if (/\b(?:insert\s+into|delete\s+from|truncate|update\s+[\w."]+\s+set)\b/i.test(text)) return false;
+  for (const m of text.matchAll(/\b(?:from|join)\s+([\w."]+)\s*(\()?/gi)) {
+    const target = m[1]!.replace(/"/g, '').toLowerCase();
+    if (m[2]) continue; // a function call: `from now()`, `from generate_series(...)`
+    if (/^(?:pg_catalog\.|information_schema\.)/.test(target) || /^pg_/.test(target) || /^information_schema/.test(target)) continue;
+    return false;
+  }
+  return true;
+}
+
 function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<string>, out: DeepIssue[]): void {
   for (const f of model.functions.values()) {
     if (f.kind !== 'function' || !f.securityDefiner || SYSTEM_SCHEMAS.has(f.schema)) continue;
@@ -379,7 +411,9 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
     const harmless =
       !writesRows &&
       !refs.some((r) => r.write) &&
-      (/^void\b/i.test(f.returns.trim()) || (refs.length > 0 && refs.every((r) => classifyTable(r.table, cfg).level === 'public')));
+      (/^void\b/i.test(f.returns.trim()) ||
+        (refs.length > 0 && refs.every((r) => classifyTable(r.table, cfg).level === 'public')) ||
+        (refs.length === 0 && touchesNoUserTables(f.body)));
     out.push({
       rule: 'security-definer-exposed',
       title: `SECURITY DEFINER function ${qn(f.schema, f.name)} is callable by ${callers.join(' and ')}`,
