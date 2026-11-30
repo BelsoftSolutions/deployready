@@ -1,0 +1,8 @@
+{
+  "description": "Hard negative (real-app review): key-prefix and key-name constants, test fixtures and mock/demo values are not hardcoded secrets",
+  "strict": true,
+  "expected": [
+    { "rule": "possible-hardcoded-secret", "present": false },
+    { "rule": "hardcoded-secret", "present": false }
+  ]
+}

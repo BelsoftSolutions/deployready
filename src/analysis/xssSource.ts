@@ -1,0 +1,270 @@
+/**
+ * Where does the value assigned to an HTML sink come from? (xss-sink precision, 0.8)
+ * Answers from the file's AST, no cross-file flow:
+ *   'static'  constants, imported config, calls with only constant arguments, sanitizer calls: nothing an attacker or visitor controls
+ *   'self'    only values the same visitor typed into this page (local state set from inputs): self-XSS, not a vulnerability
+ *   'other'   request data, fetched / stored / model output, props, anything not proven static or self
+ * Also reports the JSX element the sink sits on (`<style>`, `<script type="application/ld+json">`).
+ */
+import { calleeName, chainOf, isFunctionNode, parseCached, scopeChain, unwrap, walk, type N, type Scope } from './web/taint';
+
+export type SinkSource = 'static' | 'self' | 'other';
+export interface SinkInfo {
+  source: SinkSource;
+  /** Lower-case JSX tag the sink attribute sits on, if any. */
+  element: string | null;
+  jsonLd: boolean;
+}
+
+type Kind = 'static' | 'state' | 'dynamic';
+
+/** Names of functions that make a string safe to place in HTML (or that say so). */
+export const SANITIZER_NAME_RE = /^(?:safe|escape|sanitize|sanitise|purify|encodeHtml|encodeHTML|encodeForHtml|encodeURI(?:Component)?|htmlEscape|xss|filterXSS)|(?:Sanitize|Sanitise|Escape|Purify|Purified|Sanitized)\w*$|^(?:encode|escape)$/;
+const SANITIZER_ROOT_RE = /^(?:DOMPurify|purify|sanitizer|sanitizeHtml|xss|he|validator|escapeHtml|_|lodash)$/;
+const FETCHY_RE = /\b(?:fetch|axios|supabase|prisma|db|http|request|ajax|readFile|query|localStorage|sessionStorage|openai|anthropic|llm|chat|ai)\b/i;
+const PURE_GLOBALS = new Set(['JSON', 'Math', 'Object', 'Array', 'Number', 'String', 'Boolean', 'Date', 'Intl', 'encodeURIComponent', 'encodeURI']);
+/** Calls whose result is a number, a boolean or a date string: it cannot carry markup. */
+const NUMERIC_CALLS = new Set(['Number', 'parseInt', 'parseFloat', 'toFixed', 'toISOString', 'toLocaleDateString', 'toLocaleTimeString', 'toLocaleString', 'toDateString', 'getTime', 'getFullYear', 'Boolean', 'round', 'floor', 'ceil', 'abs', 'min', 'max', 'now']);
+/** Property names that hold a number or a server-generated id. */
+const NUMERIC_PROP_RE = /^(?:id|ids|index|idx|length|size|count|total|price|amount|quantity|qty|[a-z]+_id|[a-z]+Id)$/;
+const NEUTRAL_CALLS = new Set(['stringify', 'String', 'Number', 'parseInt', 'parseFloat', 'toString', 'toFixed', 'toLocaleString', 'toLocaleDateString', 'toISOString', 'join', 'map', 'filter', 'slice', 'concat', 'replace', 'replaceAll', 'trim', 'toUpperCase', 'toLowerCase', 'entries', 'keys', 'values', 'flat', 'flatMap', 'reduce', 'padStart', 'padEnd', 'repeat', 'split', 'sort', 'reverse', 'Boolean', 'Math', 'Date', 'floor', 'round', 'ceil', 'min', 'max', 'abs']);
+
+interface Ctx {
+  chain: Scope[];
+  program: N;
+  states: Map<string, { setter: string; init: N }>; // state var -> setter name and initial value
+  override: Map<string, Kind>;
+  depth: number;
+  seen: Set<N>;
+}
+
+const stateCache = new WeakMap<object, Map<string, { setter: string; init: N }>>();
+function useStateMap(ast: N): Map<string, { setter: string; init: N }> {
+  const hit = stateCache.get(ast);
+  if (hit) return hit;
+  const m = new Map<string, { setter: string; init: N }>();
+  walk(ast.program ?? ast, (n) => {
+    if (n.type === 'VariableDeclarator' && n.id.type === 'ArrayPattern' && n.init) {
+      const init = unwrap(n.init);
+      if (init.type === 'CallExpression' && calleeName(init) === 'useState') {
+        const [a, b] = n.id.elements;
+        if (a?.type === 'Identifier') m.set(a.name, { setter: b?.type === 'Identifier' ? b.name : '', init: init.arguments[0] });
+      }
+    }
+  });
+  stateCache.set(ast, m);
+  return m;
+}
+
+function union(...ks: Kind[]): Kind {
+  if (ks.includes('dynamic')) return 'dynamic';
+  if (ks.includes('state')) return 'state';
+  return 'static';
+}
+
+function kindsOf(nodes: N[], cx: Ctx): Kind {
+  return union(...nodes.map((n) => kindOf(n, cx)), 'static');
+}
+
+/** A state variable is the visitor's own typing only when every use of its setter passes input / constants / other own state. */
+function stateKind(name: string, cx: Ctx): Kind {
+  const st = cx.states.get(name);
+  if (st === undefined) return 'dynamic';
+  const setter = st.setter;
+  if (st.init && kindOf(st.init, { ...cx, depth: cx.depth + 1 }) === 'dynamic') return 'dynamic'; // useState(props.x)
+  if (cx.seen.has(`state:${name}` as unknown as N)) return 'state';
+  cx.seen.add(`state:${name}` as unknown as N);
+  let ok = true;
+  let calls = 0;
+  const local = { ...cx, depth: cx.depth + 1 };
+  walk(cx.program.program ?? cx.program, (n, anc) => {
+    if (!ok) return false;
+    if (n.type === 'Identifier' && n.name === setter && setter !== '') {
+      const parent = anc[anc.length - 1];
+      if (parent?.type === 'VariableDeclarator' || parent?.type === 'ArrayPattern') return undefined; // the declaration itself
+      if (parent?.type === 'CallExpression' && parent.callee === n) {
+        calls++;
+        for (const a of parent.arguments) {
+          const arg = unwrap(a);
+          if (isFunctionNode(arg)) {
+            const o = new Map(cx.override);
+            for (const p of arg.params) if (p.type === 'Identifier') o.set(p.name, 'state');
+            const body = arg.body.type === 'BlockStatement' ? arg.body.body.filter((s: N) => s.type === 'ReturnStatement').map((s: N) => s.argument).filter(Boolean) : [arg.body];
+            if (kindsOf(body, { ...local, override: o }) === 'dynamic') ok = false;
+          } else if (kindOf(arg, local) === 'dynamic') ok = false;
+        }
+      } else ok = false; // passed by reference (`.then(setHtml)`), assigned, returned...
+    }
+    return undefined;
+  });
+  cx.seen.delete(`state:${name}` as unknown as N);
+  return ok && calls > 0 ? 'state' : ok ? 'static' : 'dynamic';
+}
+
+function rootKind(name: string, cx: Ctx): Kind {
+  const o = cx.override.get(name);
+  if (o) return o;
+  if (cx.states.has(name)) return stateKind(name, cx);
+  for (const sc of cx.chain) {
+    const inits = sc.bindings.get(name);
+    if (inits) {
+      if (cx.depth > 5) return 'dynamic';
+      const kinds: Kind[] = [];
+      for (const init of inits) {
+        if (cx.seen.has(init)) continue;
+        cx.seen.add(init);
+        kinds.push(kindOf(init, { ...cx, depth: cx.depth + 1 }));
+        cx.seen.delete(init);
+      }
+      return union(...kinds, 'static');
+    }
+    if (sc.params.has(name)) return 'dynamic';
+  }
+  // Not declared in this file's functions or top level: an import (config, constants, icons) or a global.
+  if (PURE_GLOBALS.has(name)) return 'static';
+  return importedNames(cx.program).has(name) ? 'static' : name === 'undefined' || name === 'Infinity' || name === 'NaN' ? 'static' : 'dynamic';
+}
+
+const importCache = new WeakMap<object, Set<string>>();
+function importedNames(ast: N): Set<string> {
+  const hit = importCache.get(ast);
+  if (hit) return hit;
+  const s = new Set<string>();
+  for (const st of (ast.program ?? ast).body) if (st.type === 'ImportDeclaration' && st.importKind !== 'type') for (const sp of st.specifiers) s.add(sp.local.name);
+  importCache.set(ast, s);
+  return s;
+}
+
+function kindOf(raw: N, cx: Ctx): Kind {
+  if (!raw) return 'static';
+  if (raw.type === 'AwaitExpression') return 'dynamic';
+  const n = unwrap(raw);
+  switch (n.type) {
+    case 'StringLiteral':
+    case 'NumericLiteral':
+    case 'BooleanLiteral':
+    case 'NullLiteral':
+    case 'BigIntLiteral':
+    case 'RegExpLiteral':
+    case 'TemplateElement':
+      return 'static';
+    case 'TemplateLiteral':
+      return kindsOf(n.expressions, cx);
+    case 'BinaryExpression':
+      return kindsOf([n.left, n.right], cx);
+    case 'LogicalExpression':
+      return kindsOf([n.left, n.right], cx);
+    case 'ConditionalExpression':
+      return kindsOf([n.consequent, n.alternate], cx);
+    case 'UnaryExpression':
+      return kindOf(n.argument, cx);
+    case 'SequenceExpression':
+      return kindsOf(n.expressions, cx);
+    case 'ObjectExpression':
+      return kindsOf(n.properties.map((p: N) => (p.type === 'SpreadElement' ? p.argument : p.type === 'ObjectProperty' ? p.value : p.type === 'ObjectMethod' ? null : p)).filter(Boolean), cx);
+    case 'ArrayExpression':
+      return kindsOf(n.elements.filter(Boolean).map((e: N) => (e.type === 'SpreadElement' ? e.argument : e)), cx);
+    case 'Identifier':
+      return rootKind(n.name, cx);
+    case 'MemberExpression':
+    case 'OptionalMemberExpression': {
+      const ch = chainOf(n);
+      // `event.target.value`: what the visitor typed
+      if (ch && ch.length >= 3 && /^(?:target|currentTarget)$/.test(ch[ch.length - 2]!) && ch[ch.length - 1] === 'value') return 'state';
+      if (!n.computed && n.property.type === 'Identifier' && NUMERIC_PROP_RE.test(n.property.name)) return 'static';
+      const base = kindOf(n.object, cx);
+      return n.computed ? union(base, kindOf(n.property, cx)) : base;
+    }
+    case 'NewExpression': {
+      const c = unwrap(n.callee);
+      if (c.type === 'Identifier' && /^(?:Date|Map|Set|URL|Intl|Error)$/.test(c.name)) return kindsOf(n.arguments, cx);
+      return 'dynamic';
+    }
+    case 'CallExpression':
+    case 'OptionalCallExpression': {
+      const callee = unwrap(n.callee);
+      const name = calleeName(n) ?? '';
+      const root = chainOf(callee)?.[0] ?? '';
+      if (SANITIZER_NAME_RE.test(name) && (name !== 'encode' && name !== 'escape' ? true : SANITIZER_ROOT_RE.test(root) || root === name)) return 'static';
+      if (/^sanitize|^purify$/i.test(name) && SANITIZER_ROOT_RE.test(root)) return 'static';
+      const fn = n.arguments.filter((a: N) => isFunctionNode(unwrap(a)));
+      const plain = n.arguments.filter((a: N) => !isFunctionNode(unwrap(a)));
+      const recv = callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression' ? kindOf(callee.object, cx) : null;
+      const args = kindsOf(plain, cx);
+      const calleeChain = chainOf(callee)?.join('.') ?? '';
+      if (NUMERIC_CALLS.has(name) && !FETCHY_RE.test(calleeChain)) return 'static';
+      if (FETCHY_RE.test(calleeChain)) return 'dynamic';
+      // Callbacks (`.map(([t, p]) => ...)`): their parameters carry what the receiver carries.
+      let cb: Kind = 'static';
+      for (const f of fn) {
+        const o = new Map(cx.override);
+        const pk = recv ?? args;
+        const names: string[] = [];
+        for (const p of unwrap(f).params) collectNames(p, names);
+        for (const nm of names) o.set(nm, pk);
+        const body = unwrap(f).body;
+        const exprs = body.type === 'BlockStatement' ? returnsOf(body) : [body];
+        cb = union(cb, kindsOf(exprs, { ...cx, override: o, depth: cx.depth + 1 }));
+      }
+      if (recv !== null) {
+        // `list.map((x) => '<li>' + escapeHtml(x) + '</li>')`: the result is made of what the callback returns, which already reflects its parameters
+        if ((name === 'map' || name === 'flatMap') && fn.length > 0) return union(args, cb);
+        if (NEUTRAL_CALLS.has(name) || recv !== 'dynamic') return union(recv, args, cb);
+        return 'dynamic';
+      }
+      // A plain call: a function of constants / own input is as safe as its arguments (it cannot read request data or the network by itself).
+      if (callee.type === 'Identifier' && cx.depth < 6 && !FETCHY_RE.test(name)) return union(args, cb);
+      return NEUTRAL_CALLS.has(name) ? union(args, cb) : 'dynamic';
+    }
+    default:
+      return 'dynamic';
+  }
+}
+
+function collectNames(p: N, out: string[]): void {
+  if (!p) return;
+  if (p.type === 'Identifier') out.push(p.name);
+  else if (p.type === 'ObjectPattern') for (const q of p.properties) collectNames(q.type === 'RestElement' ? q.argument : q.value, out);
+  else if (p.type === 'ArrayPattern') for (const e of p.elements) collectNames(e, out);
+  else if (p.type === 'AssignmentPattern') collectNames(p.left, out);
+  else if (p.type === 'RestElement') collectNames(p.argument, out);
+}
+
+function returnsOf(block: N): N[] {
+  const out: N[] = [];
+  walk(block, (n) => {
+    if (isFunctionNode(n) && n !== block) return false;
+    if (n.type === 'ReturnStatement' && n.argument) out.push(n.argument);
+    return undefined;
+  });
+  return out;
+}
+
+/** Classify the HTML-sink value that starts at `valueFrom` (absolute offset, `valueLen` chars long). null when the file cannot be parsed or the node is not found. */
+export function classifySinkValue(relPath: string, source: string, valueFrom: number, valueLen: number): SinkInfo | null {
+  const ast = parseCached(relPath, source);
+  if (!ast) return null;
+  let target: N = null;
+  let targetAnc: N[] = [];
+  walk(ast.program, (n, anc) => {
+    if (n.start === valueFrom && n.end <= valueFrom + valueLen + 1 && n.type !== 'JSXExpressionContainer' && n.type !== 'JSXAttribute' && (!target || n.end > target.end)) {
+      target = n;
+      targetAnc = [...anc];
+    }
+    return n.end >= valueFrom && n.start <= valueFrom ? undefined : false;
+  });
+  if (!target) return null;
+  let element: string | null = null;
+  let jsonLd = false;
+  for (let i = targetAnc.length - 1; i >= 0; i--) {
+    const a = targetAnc[i];
+    if (a.type === 'JSXOpeningElement') {
+      element = a.name?.type === 'JSXIdentifier' ? String(a.name.name).toLowerCase() : null;
+      jsonLd = a.attributes.some((at: N) => at.type === 'JSXAttribute' && at.name?.name === 'type' && /ld\+json/i.test(String(at.value?.value ?? '')));
+      break;
+    }
+  }
+  const cx: Ctx = { chain: scopeChain(targetAnc, ast), program: ast, states: useStateMap(ast), override: new Map(), depth: 0, seen: new Set() };
+  const k = kindOf(target, cx);
+  return { source: k === 'static' ? 'static' : k === 'state' ? 'self' : 'other', element, jsonLd };
+}

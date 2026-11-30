@@ -50,9 +50,22 @@ const projectChecks: ProjectCheck[] = [
         if (isJsPath(relPath)) out.push(...unscopedJs(relPath, source, { sources }));
         else if (isPy(relPath)) out.push(...unscopedPython(relPath, source, source.split(/\r?\n/), { sources }));
       }
-      return out;
+      return collapseUnscoped(out);
     },
   },
 ];
+
+/** One finding per project: a data model with many list routes must not outweigh everything else in the report. */
+function collapseUnscoped(hits: Finding[]): Finding[] {
+  if (hits.length <= 1) return hits;
+  const [first, ...rest] = hits;
+  const where = hits.slice(0, 3).map((f) => `${f.file}:${f.line ?? 1}`).join(', ');
+  return [
+    {
+      ...first!,
+      description: `${first!.description} The same pattern appears on ${hits.length} endpoints in this project (first three: ${where}${rest.length > 3 ? `, and ${hits.length - 3} more` : ''}).`,
+    },
+  ];
+}
 
 export const webChecks: CheckModule = { fileChecks, projectChecks };

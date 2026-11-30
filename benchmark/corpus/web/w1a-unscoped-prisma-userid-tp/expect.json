@@ -1,0 +1,4 @@
+{
+  "description": "A signed-in list endpoint returns every invoice; the Invoice model has a userId column",
+  "expected": [{ "rule": "unscoped-list-query", "present": true, "file": "server.js" }]
+}

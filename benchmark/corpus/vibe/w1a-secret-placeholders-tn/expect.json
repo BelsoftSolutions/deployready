@@ -1,0 +1,8 @@
+{
+  "description": "Hard negative: placeholder words, repeated characters and plain-word names on secret-named keys",
+  "strict": true,
+  "expected": [
+    { "rule": "possible-hardcoded-secret", "present": false },
+    { "rule": "hardcoded-secret", "present": false }
+  ]
+}

@@ -10,6 +10,7 @@
  * Keep every pattern anchored/bounded — no nested quantifiers — to avoid ReDoS,
  * since we run them over untrusted source files.
  */
+import { classifySinkValue } from './xssSource';
 import type { Category, Severity } from '../types';
 import type { CodeContext, TextSpan } from './codeContext';
 
@@ -198,6 +199,33 @@ function readExpression(source: string, from: number): string {
   return source.slice(from, i).trim();
 }
 
+/**
+ * What the value is made of (xssSource): constants and sanitized values are no finding, the visitor's own typing is
+ * self-XSS (info), a `<style>` tag is not a script sink, JSON-LD from non-input data is a hardening note.
+ * undefined when the file could not be analysed or the value is external (the text-based rules above decide).
+ */
+function bySource(c: RuleContext, valueFrom: number, len: number, requestish: boolean): RuleRefinement | undefined {
+  const info = classifySinkValue(c.relPath, c.source, valueFrom, len);
+  if (!info) return undefined;
+  if (info.source === 'static') return { skip: true };
+  if (info.element === 'style') return requestish ? { severity: 'info', title: 'Style tag fed by request-like input (CSS injection only)' } : { skip: true };
+  if (info.source === 'self') {
+    return {
+      severity: 'info',
+      title: "HTML sink fed by the visitor's own input (self-XSS)",
+      recommendation: 'The value comes from what this visitor typed on this page and is shown only to them, so it is not exploitable on its own. Prefer textContent or escaped rendering anyway, and never store it and show it to other users.',
+    };
+  }
+  if (info.jsonLd && !requestish) {
+    return {
+      severity: 'info',
+      title: 'JSON serialized into an HTML sink (JSON-LD)',
+      recommendation: "If this data can contain user-provided content, escape `<` so a \"</script>\" inside it cannot break out, e.g. JSON.stringify(data).replace(/</g, '\\u003c'). Static JSON-LD you control is fine.",
+    };
+  }
+  return undefined;
+}
+
 const ESCAPED_LT_RE = /\.replace\s*\(\s*\/<|u003c/i;
 
 /** Severity of an HTML sink by what is assigned to it. */
@@ -213,7 +241,7 @@ function xssRefinement(c: RuleContext): RuleRefinement | undefined {
     const m = /^\s*[=:]\s*\{?\s*\{?\s*(?:__html\s*:\s*)?/.exec(rest);
     if (!m) return { skip: true }; // a type, a prop name in a signature, ...
     valueFrom = after + m[0].length;
-    if (!/__html/.test(m[0])) return xssWarning(); // dangerouslySetInnerHTML={markup}: the object is built elsewhere
+    if (!/__html/.test(m[0])) return bySource(c, valueFrom, 1200, false) ?? xssWarning(); // dangerouslySetInnerHTML={markup}: the object is built elsewhere
   } else {
     // innerHTML / outerHTML: only a write is a sink; reading the property is harmless.
     const m = /^\s*(?:\+?=(?!=)|:)\s*/.exec(rest);
@@ -227,6 +255,8 @@ function xssRefinement(c: RuleContext): RuleRefinement | undefined {
   if (/^`(?:[^`\\$]|\\.|\$(?!\{))*`$/.test(x)) return { skip: true };
   if (/^[A-Z][A-Z0-9_]*$/.test(x)) return { skip: true };
   if (SANITIZER_CALL_RE.test(x) && closeParen(x, x.indexOf('(')) === x.length) return { skip: true };
+  const bySrc = bySource(c, valueFrom, x.length, REQUESTISH_RE.test(dynamicCode(x) ?? x));
+  if (bySrc) return bySrc;
   if (/^JSON\.stringify\s*\(/.test(x)) {
     if (ESCAPED_LT_RE.test(x)) return { skip: true };
     return {

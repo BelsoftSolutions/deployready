@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative: values passed through DOMPurify / he.encode, and a helper called with constants only",
+  "strict": true,
+  "expected": [{ "rule": "xss-sink", "present": false }]
+}
