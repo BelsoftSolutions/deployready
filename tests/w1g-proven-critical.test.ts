@@ -12,12 +12,12 @@ describe('w1g: missing-auth-route needs proof', () => {
     expect(sev(f, 'missing-auth-route')).toEqual(['critical']);
   });
 
-  it('warning: no auth model anywhere in the app', async () => {
+  it('critical: no auth model anywhere but a public web service (no local-tool signal) with a sensitive delete', async () => {
     const f = await scanFiles({
       'package.json': AUTH['package.json'],
       'app/api/items/[id]/route.ts': 'export async function DELETE(req: Request, { params }: any) {\n  await prisma.item.delete({ where: { id: params.id } });\n  return Response.json({ ok: true });\n}\n',
     });
-    expect(sev(f, 'missing-auth-route')).toEqual(['warning']);
+    expect(sev(f, 'missing-auth-route')).toEqual(['critical']);
   });
 
   it('warning: admin GET with nothing sensitive in the handler', async () => {
@@ -66,6 +66,16 @@ describe('w1g: missing-auth-route needs proof', () => {
       'app/admin/dashboard/page.tsx': 'export default function P() { return <div />; }\n',
     });
     expect(byRule(f, 'missing-auth-route')).toHaveLength(0);
+  });
+});
+
+describe('w1g: local tool with no auth model', () => {
+  it('stays a warning for a desktop tool', async () => {
+    const f = await scanFiles({
+      'package.json': '{"dependencies":{"next":"14.0.0","electron":"30.0.0"}}',
+      'app/api/items/[id]/route.ts': 'export async function DELETE(req: Request, { params }: any) {\n  await prisma.item.delete({ where: { id: params.id } });\n  return Response.json({ ok: true });\n}\n',
+    });
+    expect(sev(f, 'missing-auth-route')).toEqual(['warning']);
   });
 });
 

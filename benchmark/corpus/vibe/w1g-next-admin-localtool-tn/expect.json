@@ -1,5 +1,5 @@
 {
-  "description": "An admin route with no guard in an app that has no authentication at all: reported only as a warning, never critical",
+  "description": "The same unguarded admin route in an Electron desktop tool with no auth model: warning only",
   "strict": true,
   "expected": [
     {

@@ -178,10 +178,9 @@ describe('w1e: missing-auth-route on a local tool with no auth model', () => {
     expect(sev(f, 'missing-auth-route')).toContain('critical');
   });
 
-  it('is a warning (not critical) for a plain web service with no auth model at all: no auth model, no proof', async () => {
+  it('keeps critical for a plain web service with no auth and no local-tool signal when the handler deletes data', async () => {
     const f = await scanFiles({ 'backend/main.py': routes });
-    expect(sev(f, 'missing-auth-route')).not.toContain('critical');
-    expect(sev(f, 'missing-auth-route')).toContain('warning');
+    expect(sev(f, 'missing-auth-route')).toContain('critical');
   });
 });
 

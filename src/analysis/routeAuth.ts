@@ -378,7 +378,8 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     else {
       // Critical needs proof: the handler touches sensitive data or actions, with no guard anywhere we can see, in an app
       // that does have an authentication model elsewhere. "No guard found" alone is a warning.
-      const proven = reason !== 'mutating' && projectUsesAuth && handlerIsSensitive(r, sources.get(r.file));
+      // No auth model anywhere still counts for a public web service; the local / desktop tool case was capped above.
+      const proven = reason !== 'mutating' && (projectUsesAuth || !opts.noAuthLocalApp) && handlerIsSensitive(r, sources.get(r.file));
       out.push({ route: r, severity: proven ? 'critical' : 'warning', reason });
     }
   }
