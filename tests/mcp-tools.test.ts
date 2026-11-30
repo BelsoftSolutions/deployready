@@ -121,10 +121,10 @@ describe('MCP tool handlers', () => {
     const server = buildMcpServer(new DeployReadyTools('.')) as unknown as {
       _registeredTools: Record<string, { description?: string; annotations?: Record<string, boolean> }>;
     };
-    expect(Object.keys(server._registeredTools).sort()).toEqual(['get_finding', 'scan', 'score', 'supabase_check', 'verify']);
+    expect(Object.keys(server._registeredTools).sort()).toEqual(['explain', 'get_finding', 'plan_fixes', 'scan', 'score', 'supabase_check', 'verify', 'verify_all']);
     for (const [name, tool] of Object.entries(server._registeredTools)) {
       expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
-      if (name !== 'supabase_check') expect(tool.description).toMatch(/scan -> fix the findings yourself/);
+      if (!['supabase_check', 'explain', 'plan_fixes', 'verify_all'].includes(name)) expect(tool.description).toMatch(/scan -> fix the findings yourself/);
     }
   });
 
@@ -135,13 +135,16 @@ describe('MCP tool handlers', () => {
     const tools = server._registeredTools;
     expect(Object.keys(tools).sort()).toEqual([
       'apply_safe_fixes',
+      'explain',
       'get_finding',
+      'plan_fixes',
       'scan',
       'scan_live',
       'score',
       'supabase_check',
       'supabase_check_live',
       'verify',
+      'verify_all',
     ]);
     expect(tools.apply_safe_fixes!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
     expect(tools.apply_safe_fixes!.description).toMatch(/MODIFIES FILES[\s\S]*--allow-fixes/);

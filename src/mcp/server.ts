@@ -117,6 +117,36 @@ export function buildMcpServer(tools: DeployReadyTools): McpServer {
   );
 
   server.registerTool(
+    'explain',
+    {
+      description: `Explain one finding in plain English: what can happen, the fix steps for this stack, and how to verify. Pass a finding id from scan. ${READ_ONLY}`,
+      inputSchema: { finding_id: z.string().describe('Finding id from scan.'), path: pathArg },
+      annotations: readOnly,
+    },
+    wrap(tools.explain.bind(tools)),
+  );
+
+  server.registerTool(
+    'plan_fixes',
+    {
+      description: `List the fixes in order: criticals first, grouped by file, each with fix steps and its verify call. Needs a prior scan. ${READ_ONLY}`,
+      inputSchema: { path: pathArg },
+      annotations: readOnly,
+    },
+    wrap(tools.planFixes.bind(tools)),
+  );
+
+  server.registerTool(
+    'verify_all',
+    {
+      description: `Re-scan once and return fixed or still-present for every finding id scan returned. Run it after your fixes, before claiming done. Writes no files.`,
+      inputSchema: { path: pathArg },
+      annotations: profile.allowLive ? { ...readOnly, readOnlyHint: false, openWorldHint: true } : readOnly,
+    },
+    wrap(tools.verifyAll.bind(tools)),
+  );
+
+  server.registerTool(
     'score',
     {
       description: `Re-scan and return the production-readiness score (0-100) a ready/not-ready verdict (ready = no open critical findings), plus the policy-driven release state (release, releaseLine) and per-area coverage (what was tested; a score of 100 means no confirmed findings in the areas tested, not that the app is secure). Call it last to confirm the loop is done. ${LOOP}`,

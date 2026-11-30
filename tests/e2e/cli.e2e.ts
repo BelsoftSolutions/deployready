@@ -143,6 +143,34 @@ describe('exit codes', () => {
   });
 });
 
+describe('agent loop (init --agent, verify)', () => {
+  it('init --agent writes AGENTS.md idempotently and --dry-run writes nothing', () => {
+    const proj = path.join(work, 'agentproj');
+    write(path.join(proj, 'package.json'), '{"name":"a"}');
+    const dry = run(['init', '--agent', proj, '--dry-run']);
+    expect(dry.status).toBe(0);
+    expect(fs.existsSync(path.join(proj, 'AGENTS.md'))).toBe(false);
+    expect(run(['init', '--agent', proj]).status).toBe(0);
+    const first = fs.readFileSync(path.join(proj, 'AGENTS.md'), 'utf8');
+    expect(first).toContain('<!-- deployready:start -->');
+    expect(run(['init', '--agent', proj]).status).toBe(0);
+    expect(fs.readFileSync(path.join(proj, 'AGENTS.md'), 'utf8')).toBe(first);
+  });
+
+  it('verify exits 1 while a rule is still present and 0 once it is gone', () => {
+    const proj = path.join(work, 'verifyproj');
+    write(path.join(proj, 'package.json'), '{"name":"v"}');
+    write(path.join(proj, 'server.js'), "const https = require('https')\nmodule.exports = new https.Agent({ rejectUnauthorized: false })\n");
+    const bad = run(['verify', 'tls-verification-disabled', proj]);
+    expect(bad.status).toBe(1);
+    expect(bad.stdout).toMatch(/STILL PRESENT/);
+    write(path.join(proj, 'server.js'), 'module.exports = {}\n');
+    const good = run(['verify', 'tls-verification-disabled', proj]);
+    expect(good.status).toBe(0);
+    expect(good.stdout).toMatch(/FIXED/);
+  });
+});
+
 describe('badge', () => {
   it('prints a markdown badge for the score', () => {
     const r = run(['badge', clean]);
@@ -181,6 +209,7 @@ describe('mcp (stdio)', () => {
       const list = await call(2, 'tools/list', {});
       const names = (list.result.tools as Array<{ name: string }>).map((t) => t.name);
       expect(names.length).toBeGreaterThan(0);
+      expect(names).toEqual(expect.arrayContaining(['explain', 'plan_fixes', 'verify_all']));
       expect(names.every((n) => typeof n === 'string' && n.length > 0)).toBe(true);
     } finally {
       child.kill();
