@@ -80,8 +80,10 @@ const PUBLIC_FLOW_NAME_RE = /(?:^|[-_])(?:sign-?up|register|login|sign-?in|passw
 /** ... that read the one-time value the flow is built on (OAuth state/code, an emailed token, an OTP, the email). */
 const ONE_TIME_INPUT_RE =
   /searchParams\.get\(\s*['"`](?:state|token|code|otp|email)['"`]|\{[^}]*\b(?:state|token|code|otp|email)\b[^}]*\}\s*=\s*(?:await\s+)?(?:req|request)\.json\s*\(/;
+/** Guest-facing commerce flows (no account yet): a warning, not a critical, when nothing proves intent. Login / sign-up stay critical. */
+const GUEST_FLOW_NAME_RE = /(?:^|[-_])(?:coupon|promo|voucher|guest|checkout|order|cart|booking|quote|waitlist|subscribe|newsletter|contact)(?:$|[-_])/i;
 /** Functions that are public endpoints by their very name: OAuth callbacks, unsubscribe links, webhooks. */
-const HARD_PUBLIC_NAME_RE = /(?:^|[-_])(?:callback|unsubscribe|webhook|webhooks|public)(?:$|[-_])/i;
+const HARD_PUBLIC_NAME_RE = /(?:^|[-_])(?:unsubscribe|webhook|webhooks|public)(?:$|[-_])/i;
 /** An opaque one-time value (OAuth state, emailed token, OTP) read from the request: the request is only useful with a value the server issued. */
 const OPAQUE_TOKEN_INPUT_RE = /searchParams\.get\(\s*['"`](?:state|token|code|otp)['"`]/;
 /** ... or the function limits how often one caller can use it. */
@@ -147,7 +149,7 @@ export function analyzeEdgeFunctions(tomlRelPath: string, configs: FunctionConfi
           ? `Edge Function "${cfg.name}" uses the service-role key with JWT verification off and no auth check`
           : `Edge Function "${cfg.name}" reads or writes data with JWT verification off and no auth check`,
         // No service-role client and nothing written: at worst it reads what RLS lets the anon key read.
-        severity: lowered ? 'info' : service && !publicFlow && !PUBLIC_FLOW_NAME_RE.test(cfg.name) ? 'critical' : !service && !writes ? 'info' : 'warning',
+        severity: lowered ? 'info' : service && !publicFlow && !GUEST_FLOW_NAME_RE.test(cfg.name) ? 'critical' : !service && !writes ? 'info' : 'warning',
         category: 'security',
         source: 'static',
         file: entry.relPath,

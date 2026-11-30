@@ -157,10 +157,10 @@ function storageChecks(model: DbModel, cfg: RlsProjectConfig, out: DeepIssue[]):
     }
     return opens;
   };
-  /** Can anon or any signed-in user write (insert / update / delete) into this bucket through an always-true policy? */
+  /** Can anon (no sign-in) write into this bucket through an always-true policy? Signed-in uploads are the normal pattern. */
   const writableByAnyone = (id: string): boolean =>
     objects !== null && objects !== undefined &&
-    [...objects.policies.values()].some((p) => p.permissive && policyOpens(p).some((o) => o.cmd !== 'select' && (o.bucket === null || o.bucket === id)));
+    [...objects.policies.values()].some((p) => p.permissive && policyOpens(p).some((o) => o.cmd !== 'select' && o.role === 'anon' && (o.bucket === null || o.bucket === id)));
   for (const b of model.buckets.values()) {
     if (!b.public) continue;
     const v = classifyBucket(b.id, cfg);

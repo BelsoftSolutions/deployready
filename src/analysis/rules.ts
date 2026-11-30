@@ -764,6 +764,7 @@ function refinePyExec(c: RuleContext): RuleRefinement | undefined {
   let sawOwn = false;
   for (const m of before.matchAll(def)) {
     if (/\.read(?:_text|_bytes)?\s*\(|getsource|__file__|importlib|open\s*\(|^\s*['"]/.test(m[1]!)) sawOwn = true;
+    else if (new RegExp(`^${name}\\.replace\\(`).test(m[1]!.trim())) continue;
     else return undefined;
   }
   return sawOwn ? { severity: 'info', title: "exec() of the project's own source file (a loader; critical only if the code came from a request, an upload or a model)" } : undefined;

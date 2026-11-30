@@ -312,8 +312,8 @@ describe('supabase/edgeFunctions', () => {
     expect(cb.map((f) => f.severity)).toEqual(['info']);
     expect(cb[0]!.description).toMatch(/state, token or code/);
     expect(run('handle-email-unsubscribe', "Deno.serve(async (req) => { const token = new URL(req.url).searchParams.get('token'); await admin.from('subs').update({ off: true }).eq('token', token); return new Response('ok'); });").map((f) => f.severity)).toEqual(['info']);
-    // a callback by name is public by design (info, 0.8.0 round 2); a non-flow name still reading a body field stays critical
-    expect(run('process-document-callback', "Deno.serve(async (req) => { const { docId } = await req.json(); await admin.from('docs').update({ done: true }).eq('id', docId); return new Response('ok'); });").map((f) => f.severity)).toEqual(['info']);
+    // a callback that reads no one-time value stays critical; a non-flow name still reading a body field stays critical
+    expect(run('process-document-callback', "Deno.serve(async (req) => { const { docId } = await req.json(); await admin.from('docs').update({ done: true }).eq('id', docId); return new Response('ok'); });").map((f) => f.severity)).toEqual(['critical']);
     expect(run('ai-answer-bot', "Deno.serve(async (req) => { const { token } = await req.json(); await admin.from('tickets').insert({ token }); return new Response('ok'); });").map((f) => f.severity)).toEqual(['critical']);
   });
 
