@@ -40,6 +40,8 @@ import { toSarif } from '../ui/Sarif';
 import { renderJson } from '../ui/sanitize';
 import { parseOwnedHosts } from '../active/scope';
 import { generateSbom } from '../sbom';
+import { registerTelemetry } from './telemetryCmd';
+import { registerFeedback } from './feedbackCmd';
 import { describeSession, loadSession, recordSession, scriptedLogin } from '../auth';
 
 const VERSION = getVersion();
@@ -492,6 +494,9 @@ export function buildProgram(): Command {
         });
       },
     );
+
+  registerTelemetry(program);
+  registerFeedback(program);
 
   return program;
 }

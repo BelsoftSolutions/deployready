@@ -1,0 +1,52 @@
+name: False positive
+description: DeployReady flagged something that is not a problem
+title: "False positive: "
+labels: ["false-positive"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping. **Do not paste secrets, tokens or private code.** Replace real values with fake ones. `deployready feedback` can prepare a redacted report for you.
+  - type: input
+    id: version
+    attributes:
+      label: DeployReady version
+      description: Output of `deployready --version`
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command used
+      description: For example `deployready`, `deployready --deep`, `deployready analyze --json`
+    validations:
+      required: true
+  - type: input
+    id: rule_id
+    attributes:
+      label: Rule id
+      description: The rule id of the finding, for example hardcoded-secret
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Minimal code sample
+      description: The smallest code that shows it. No secrets, no private code.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: Why this code is safe
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+      description: What DeployReady reported
+    validations:
+      required: true
