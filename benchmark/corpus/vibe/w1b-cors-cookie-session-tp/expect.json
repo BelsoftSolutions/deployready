@@ -1,0 +1,11 @@
+{
+  "description": "Wildcard CORS on an API that authenticates with a session cookie",
+  "expected": [
+    {
+      "rule": "cors-wildcard",
+      "present": true,
+      "file": "server.js",
+      "severity": "warning"
+    }
+  ]
+}

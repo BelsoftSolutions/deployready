@@ -1,0 +1,4 @@
+project_id = "demo"
+
+[functions.generate-summary]
+verify_jwt = false

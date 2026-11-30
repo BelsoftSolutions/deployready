@@ -1,0 +1,12 @@
+{
+  "description": "A cron-style cleanup with the service-role client, callable by anyone",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": true,
+      "severity": "critical",
+      "file": "supabase/functions/nightly-cleanup/index.ts"
+    }
+  ]
+}

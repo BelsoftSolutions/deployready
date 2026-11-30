@@ -1,0 +1,21 @@
+{
+  "description": "verify_jwt = false on a function that only reads through the anon key: info",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": true,
+      "severity": "info"
+    },
+    {
+      "rule": "edge-function-no-auth",
+      "present": false,
+      "severity": "warning"
+    },
+    {
+      "rule": "edge-function-no-auth",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

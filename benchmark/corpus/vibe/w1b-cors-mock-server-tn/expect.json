@@ -1,0 +1,10 @@
+{
+  "description": "A mock server for local development allows any origin",
+  "expected": [
+    {
+      "rule": "cors-wildcard",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

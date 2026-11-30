@@ -1,0 +1,16 @@
+{
+  "description": "An anon-callable SECURITY DEFINER function returns void and changes nothing (a ping / cache-warm helper): info, not a warning",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-exposed",
+      "present": true,
+      "severity": "info"
+    },
+    {
+      "rule": "security-definer-exposed",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

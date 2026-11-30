@@ -1,0 +1,11 @@
+{
+  "description": "A client component builds the admin client: the key can end up in the browser bundle",
+  "expected": [
+    {
+      "rule": "supabase-service-role",
+      "present": true,
+      "file": "components/AdminPanel.tsx",
+      "severity": "warning"
+    }
+  ]
+}

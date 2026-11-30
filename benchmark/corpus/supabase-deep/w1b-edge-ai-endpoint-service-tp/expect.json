@@ -1,0 +1,12 @@
+{
+  "description": "An AI endpoint with the service-role client and no caller check",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": true,
+      "severity": "critical",
+      "file": "supabase/functions/generate-summary/index.ts"
+    }
+  ]
+}

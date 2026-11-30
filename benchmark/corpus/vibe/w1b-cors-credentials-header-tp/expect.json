@@ -1,0 +1,11 @@
+{
+  "description": "Wildcard origin together with the credentials header",
+  "expected": [
+    {
+      "rule": "cors-wildcard",
+      "present": true,
+      "file": "server.js",
+      "severity": "warning"
+    }
+  ]
+}

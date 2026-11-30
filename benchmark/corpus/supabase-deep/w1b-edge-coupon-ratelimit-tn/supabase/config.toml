@@ -1,0 +1,4 @@
+project_id = "demo"
+
+[functions.validate-coupon]
+verify_jwt = false

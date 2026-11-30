@@ -1,0 +1,21 @@
+{
+  "description": "A job board: anyone can read open jobs. No user column, the policy says anyone: lowered to info, still visible",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-permissive-policy",
+      "present": true,
+      "severity": "info"
+    },
+    {
+      "rule": "rls-permissive-policy",
+      "present": false,
+      "severity": "warning"
+    },
+    {
+      "rule": "rls-permissive-policy",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}
