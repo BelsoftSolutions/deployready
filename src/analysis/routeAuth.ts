@@ -80,7 +80,7 @@ function tablesOf(text: string, sources: Map<string, string>): string[] | null {
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 export const ADMIN_PATH_RE = /(?:^|\/)admin(?:$|[/_-])/i;
 const PUBLIC_POST_RE =
-  /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth|token|refresh|session|webhooks?|callback|contact|feedback|subscribe|newsletter|waitlist|forgot[-_]?password|reset[-_]?password|verify|health|graphql|(?:re)?captcha|\[\.\.\.nextauth\])(?:$|[/_.-])/i;
+  /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth|token|refresh|session|webhooks?|callback|contacts?|feedback|(?:un)?subscribe|newsletter|waitlist|track(?:ing)?|beacon|analytics|collect|unsubscribe|signup|forgot[-_]?password|reset[-_]?password|verify|health|graphql|(?:re)?captcha|\[\.\.\.nextauth\])(?:$|[/_.-])/i;
 
 /** In-handler guard calls and decorators the route graph does not model. */
 const GUARD_RE = new RegExp(
@@ -108,6 +108,8 @@ const GUARD_RE = new RegExp(
     '\\bgetAuth\\w*\\s*\\(',
     '\\bverify\\w*(?:Auth|Admin|Secret|Signature|Session|Token|Key)\\w*\\s*\\(',
     '\\bisAdmin\\w*\\s*\\(',
+    // A helper that checks a shared secret / cron key / token for the request: `isAuthorized(req)`, `isDrainAuthenticated(req)`, `authorizeCron(req)`.
+    "\\b(?:is|has|check|assert|validate|authori[sz]e)\\w*(?:Authori[sz]ed|Authenticated|Authori[sz]e|Secret|Cron|JobKey|ApiKey|Signature)\\w*\\s*\\(",
     '\\bget(?:Caller|CurrentUser|SessionUser|AuthenticatedUser)\\w*\\s*\\(',
   ].join('|'),
 );
@@ -234,11 +236,61 @@ export function nextMiddlewareGuards(sources: Map<string, string>): RegExp[] {
   return out;
 }
 
+/** A layout / middleware body that checks who the caller is and sends the rest away. */
+const LAYOUT_ENFORCES_RE = /\b(?:redirect|permanentRedirect|notFound|unauthorized|forbidden)\s*\(|NextResponse\.redirect\s*\(|status\s*:\s*40[13]/;
+const LAYOUT_IDENTITY_RE = /\bauth\s*\(|\bgetSession\b|\bgetServerSession\b|\bgetUser\b|\bcurrentUser\b|\bgetToken\b|\bsession\b|\bsupabase\.auth\b|\brequire(?:Auth|Admin|User|Session)\w*\s*\(|\bcookies\s*\(\s*\)|\bverify\w*\s*\(/;
+
+/**
+ * Next.js App Router pages are wrapped by every `layout.tsx` on their path: a layout that reads the session and redirects
+ * covers each `page.tsx` below it (route groups such as `(admin)` included). Route handlers (`route.ts`) are NOT wrapped.
+ */
+function coveredByAuthLayout(file: string, sources: Map<string, string>): boolean {
+  if (!/(?:^|\/)page\.[jt]sx?$/.test(file)) return false;
+  const parts = file.split('/');
+  const appAt = parts.lastIndexOf('app');
+  if (appAt < 0) return false;
+  for (let i = parts.length - 1; i > appAt; i--) {
+    const dir = parts.slice(0, i).join('/');
+    for (const ext of ['tsx', 'jsx', 'ts', 'js']) {
+      const src = sources.get(`${dir}/layout.${ext}`);
+      if (src && LAYOUT_ENFORCES_RE.test(src) && (LAYOUT_IDENTITY_RE.test(src) || GUARD_RE.test(src))) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * URL prefixes a root middleware sends unauthenticated callers away from, written without a matcher helper
+ * (`pathname.startsWith('/admin')`, `config.matcher: ['/admin/:path*']`). Requires an identity check and a redirect / 401 in the file.
+ */
+function plainMiddlewareGuards(sources: Map<string, string>): RegExp[] {
+  const out: RegExp[] = [];
+  for (const [file, src] of sources) {
+    if (!MIDDLEWARE_FILE_RE.test(file) || !LAYOUT_ENFORCES_RE.test(src) || !LAYOUT_IDENTITY_RE.test(src)) continue;
+    // Maintenance / locale / rewrite middleware is not an auth check: it must read a token, session or user.
+    if (!/\bgetToken\b|\bsession\b|\bauth\s*\(|\bgetUser\b|\bjwtVerify\b|\bverify\w*\s*\(|cookies\.get\(\s*['"`][\w-]*(?:token|session|auth|jwt)/i.test(src)) continue;
+    for (const m of src.matchAll(/\b(?:pathname|path|url\.pathname|nextUrl\.pathname)\.startsWith\(\s*['"`](\/[\w\-/]*)['"`]\s*\)/g)) {
+      const re = matcherPattern(`${m[1]!.replace(/\/$/, '')}(.*)`);
+      if (re) out.push(re);
+    }
+    const cfg = /\bmatcher\s*:\s*\[([^\]]{0,1000})\]/.exec(src);
+    if (cfg) {
+      for (const lit of cfg[1]!.matchAll(/['"`](\/[\w\-/:*()]{1,200})['"`]/g)) {
+        // a catch-all matcher says nothing about which paths are protected
+        if (/^\/\(\?|^\/\(\.\*\)$/.test(lit[1]!)) continue;
+        const re = matcherPattern(lit[1]!);
+        if (re) out.push(re);
+      }
+    }
+  }
+  return out;
+}
+
 export function unauthenticatedRoutes(routes: Route[], sources: Map<string, string>, opts: RouteAuthOptions = {}): UnauthRoute[] {
   const code = routes.filter((r) => r.source !== 'openapi');
   const projectUsesAuth = code.some((r) => r.guarded) || [...sources.values()].some((s) => GUARD_RE.test(s));
   const aliases = authAliases(sources);
-  const middleware = nextMiddlewareGuards(sources);
+  const middleware = [...nextMiddlewareGuards(sources), ...plainMiddlewareGuards(sources)];
   const publicOnly = nextMiddlewarePublicOnly(sources);
   const honoAuth = honoAppUsesAuth(sources);
   const out: UnauthRoute[] = [];
@@ -254,6 +306,7 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     if (!admin && method !== 'DELETE' && (!projectUsesAuth || PUBLIC_POST_RE.test(r.path))) continue;
     if (handlerHasGuard(r, sources.get(r.file), aliases)) continue;
     if (middleware.some((re) => re.test(r.path))) continue;
+    if (coveredByAuthLayout(r.file, sources)) continue;
     // A catch-all that only hands every request to a Hono app: the app's own routes carry the auth middleware.
     if (honoAuth && isHonoMount(sources.get(r.file))) continue;
     // Middleware requires sign-in for every non-public path: only an admin path can still be missing its role check.

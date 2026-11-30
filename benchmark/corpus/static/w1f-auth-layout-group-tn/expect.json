@@ -1,0 +1,10 @@
+{
+  "description": "An admin page below a route-group layout that checks the session and redirects is covered by that layout",
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

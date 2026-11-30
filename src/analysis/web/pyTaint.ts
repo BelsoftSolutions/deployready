@@ -143,6 +143,15 @@ export function pyResolvedUrlTaint(fn: PyFunction, lines: string[], lineIdx: num
 const SANITIZER_CALL_PY_RE = /^\s*[\w.]*?(?:(?<!un)safe|sanitiz|validat|allowed|clean)\w*\s*\(/i;
 
 /** Names inside a function that hold request data (taint-lite: direct reads, route parameters, simple propagation). */
+/**
+ * Calls that percent-encode every reserved character (`/`, `?`, `#`, `:`), so what they return cannot change a URL's host:
+ * `urlencode(params)` and `quote_plus(x)` (plain `quote` keeps `/`, so it is not listed).
+ */
+const URL_ENCODER_CALL_RE = /\b(?:urlencode|urllib\.parse\.urlencode|quote_plus|urllib\.parse\.quote_plus|urlquote_plus)\s*\((?:[^()]|\([^()]*\))*\)/g;
+
+/** The whole value is the app's own route from a named-route lookup (`reverse('name', kwargs={...})`, `url_for('view', id=x)`): a path on this site whatever the arguments. */
+const ROUTE_RESOLVER_PY_RE = /^\s*(?:(?:django\.urls\.|flask\.)?(?:reverse|reverse_lazy|url_for|resolve_url))\s*\((?:[^()]|\([^()]*\))*\)\s*$/;
+
 export function pyTaintedNames(fn: PyFunction, lines: string[]): Set<string> {
   const names = new Set<string>();
   if (isRouteFunction(fn)) for (const p of routeParams(fn)) names.add(p);
@@ -150,9 +159,10 @@ export function pyTaintedNames(fn: PyFunction, lines: string[]): Set<string> {
   for (let round = 0; round < 3; round++) {
     for (const a of asg) {
       if (names.has(a.name)) continue;
-      if (SOURCE_RE.test(a.rhs) || mentionsName(a.rhs, names)) {
+      const rhs = a.rhs.replace(URL_ENCODER_CALL_RE, '0');
+      if (SOURCE_RE.test(rhs) || mentionsName(rhs, names)) {
         // `int(x)`, and the app's own cleaners: `next_url = _safe_next_url(request.args.get("next"))`
-        if (!/^\s*(?:int|float|bool|len|Decimal|uuid\.UUID|UUID)\s*\(/.test(a.rhs) && !SANITIZER_CALL_PY_RE.test(a.rhs)) names.add(a.name);
+        if (!/^\s*(?:int|float|bool|len|Decimal|uuid\.UUID|UUID)\s*\(/.test(a.rhs) && !SANITIZER_CALL_PY_RE.test(a.rhs) && !ROUTE_RESOLVER_PY_RE.test(a.rhs)) names.add(a.name);
       }
     }
   }
@@ -252,11 +262,11 @@ function templateTaint(body: string, re: RegExp, names: Set<string>): UrlTaint {
   const prefix = body.slice(0, first);
   const m = /\{([^{}]*)\}/.exec(body.slice(first));
   if (!m) return 'none';
-  const firstTainted = isTaintedPy(m[1]!, names);
+  const firstTainted = isTaintedPy(m[1]!.replace(URL_ENCODER_CALL_RE, '0'), names);
   const rest = body.slice(first + m[0].length);
   if (firstTainted) return prefixFixesOrigin(prefix) ? 'path' : 'origin';
   void re;
-  return /\{[^{}]*\}/.test(rest) && [...rest.matchAll(/\{([^{}]*)\}/g)].some((mm) => isTaintedPy(mm[1]!, names)) ? 'path' : 'none';
+  return /\{[^{}]*\}/.test(rest) && [...rest.matchAll(/\{([^{}]*)\}/g)].some((mm) => isTaintedPy(mm[1]!.replace(URL_ENCODER_CALL_RE, '0'), names)) ? 'path' : 'none';
 }
 
 const PY_GUARD_FN = /\b(?:url_has_allowed_host_and_scheme|is_safe_url|is_safe_redirect|safe_redirect|is_safe_redirect_url|validate_(?:redirect|url|host)\w*|is_allowed\w*|is_trusted\w*|check_(?:redirect|url|host)\w*|allowed_(?:host|url|redirect)\w*|assert_safe\w*|is_valid_redirect\w*|is_internal\w*|is_private\w*|ssrf\w*)\s*\(/i;

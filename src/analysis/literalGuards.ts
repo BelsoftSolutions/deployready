@@ -42,7 +42,22 @@ function initializerOf(source: string, name: string): string | null {
   const re = new RegExp(`\\b(?:const|let|var)\\s+${escapeRe(name)}\\s*(?::[^=\\n]{1,60})?=\\s*`, 'g');
   const m = re.exec(source);
   if (!m) return null;
-  const start = m.index + m[0].length;
+  return initializerAt(source, m.index + m[0].length);
+}
+
+/** Every `const NAME = <initializer>` in the file (the same name is often declared in several functions). */
+function initializersOf(source: string, name: string): string[] {
+  const re = new RegExp(`\\bconst\\s+${escapeRe(name)}\\s*(?::[^=\\n]{1,60})?=\\s*`, 'g');
+  const out: string[] = [];
+  for (const m of source.matchAll(re)) {
+    const init = initializerAt(source, m.index! + m[0].length);
+    if (init === null) return [];
+    out.push(init);
+  }
+  return out;
+}
+
+function initializerAt(source: string, start: number): string | null {
   const ch = source[start];
   if (ch === '[' || ch === '{') {
     const body = balanced(source, start);
@@ -139,12 +154,173 @@ function splitTop(expr: string, sep: string): string[] {
   return out;
 }
 
+
+// ---- placeholder lists and clause lists ------------------------------------------------------------------------------
+
+/** A string made only of SQL placeholders and their punctuation: `?`, `$1`, `(?, ?)`, `:a`-free. */
+const PLACEHOLDER_CHARS = String.raw`[?$\d,\s()]*`;
+const PLACEHOLDER_LIT_RE = new RegExp(`^(?:'${PLACEHOLDER_CHARS}'|"${PLACEHOLDER_CHARS}"|\`${PLACEHOLDER_CHARS}\`)$`);
+
+/** The body of an arrow function that yields a placeholder (`'?'`, `'(?, ?)'`, `` `$${i + 1}` ``, `'$' + (i + 1)`). */
+function isPlaceholderBody(body: string, params: string[]): boolean {
+  const b = body.trim().replace(/^\(([\s\S]*)\)$/, '$1').trim();
+  if (PLACEHOLDER_LIT_RE.test(b)) return true;
+  const idx = String.raw`\(?\s*(?:${params.map(escapeRe).join('|') || '_'})\s*(?:\+\s*\d+\s*)?\)?`;
+  if (new RegExp(`^'\\$'\\s*\\+\\s*${idx}$`).test(b)) return true;
+  if (b[0] === '`' && b[b.length - 1] === '`') {
+    const stripped = b.slice(1, -1).replace(/\$\{\s*(?:[\w$]+)\s*(?:\+\s*\d+\s*)?\}/g, (h) => (params.some((p) => new RegExp(`^\\$\\{\\s*${escapeRe(p)}\\s*(?:\\+\\s*\\d+\\s*)?\\}$`).test(h)) ? '1' : h));
+    return new RegExp(`^${PLACEHOLDER_CHARS}$`).test(stripped);
+  }
+  return false;
+}
+
+/** `ids.map(() => '?').join(',')`, `'?'.repeat(n)`, `Array(n).fill('?').join(',')`, `Array.from({ length: n }, () => '?').join(',')`. */
+function isPlaceholderList(expr: string): boolean {
+  const e = expr.trim().replace(/^\(([\s\S]*)\)$/, '$1').trim();
+  const lit = String.raw`(?:'${PLACEHOLDER_CHARS}'|"${PLACEHOLDER_CHARS}"|\`${PLACEHOLDER_CHARS}\`)`;
+  if (new RegExp(`^${lit}\\.repeat\\([^;]{0,80}\\)(?:\\.(?:slice|trim)\\([^)]*\\))*$`).test(e)) return true;
+  if (new RegExp(`\\.fill\\(\\s*${lit}\\s*\\)\\.join\\(`).test(e) && /^(?:new\s+)?Array\b/.test(e)) return true;
+  const arrow = /^[\w$.\s[\]()]+?\.map\(\s*\(?([\w$,\s]*)\)?\s*=>\s*([\s\S]+)\)\s*\.join\(\s*(?:'[^']*'|"[^"]*"|`[^`$]*`)?\s*\)$/.exec(e);
+  if (arrow) return isPlaceholderBody(arrow[2]!, arrow[1]!.split(',').map((x) => x.trim()).filter(Boolean));
+  const from = /^Array\.from\(\s*\{[^}]*\}\s*,\s*\(?([\w$,\s]*)\)?\s*=>\s*([\s\S]+)\)\s*\.join\(/.exec(e);
+  if (from) return isPlaceholderBody(from[2]!.replace(/\)\s*\.join\([\s\S]*$/, ''), from[1]!.split(',').map((x) => x.trim()).filter(Boolean));
+  return false;
+}
+
+/** A template or concatenation made of placeholder lists and punctuation only: `(${ids.map(() => '?').join(',')})`. */
+function isPlaceholderish(source: string, expr: string, seen: Set<string>, depth: number): boolean {
+  const e = expr.trim();
+  if (!e || depth > 6) return false;
+  if (PLACEHOLDER_LIT_RE.test(e) || isPlaceholderList(e)) return true;
+  if (e[0] === '`' && e[e.length - 1] === '`') {
+    const holes = interpolationsOf(e);
+    if (holes.length === 0) return false;
+    const rest = e.slice(1, -1).replace(/\$\{[^}]*\}/g, '');
+    return new RegExp(`^${PLACEHOLDER_CHARS}$`).test(rest) && holes.every((h) => isPlaceholderish(source, h, seen, depth + 1));
+  }
+  if (IDENT_RE.test(e) && !e.includes('.') && !seen.has(e)) {
+    seen.add(e);
+    const inits = initializersOf(source, e);
+    return inits.length > 0 && !new RegExp(`\\b(?:let|var)\\s+${escapeRe(e)}\\b`).test(source) && inits.every((i) => isPlaceholderish(source, i, seen, depth + 1));
+  }
+  return false;
+}
+
+/** Top-level comma separated parts of `text` (the text between brackets). */
+function splitArgs(text: string): string[] {
+  return splitTop(text, ',').map((x) => x.trim()).filter(Boolean);
+}
+
+/** A string that is part of a SQL clause list: a literal, or a template whose holes are literal-backed (`${col} = ?`). */
+function isSafeFragment(source: string, text: string, seen: Set<string>, depth: number): boolean {
+  const t = text.trim();
+  if (!t || t.startsWith('...')) return false;
+  if (t[0] === '`' && t[t.length - 1] === '`') {
+    const holes = interpolationsOf(t);
+    return holes.every((h) => literalExpr(source, h, new Set(seen), depth + 1) || isPlaceholderish(source, h, new Set(), 0));
+  }
+  return literalExpr(source, t, new Set(seen), depth + 1);
+}
+
+/**
+ * `name` is an array of SQL fragments written in the source: every initializer element, `name.push(...)` argument and
+ * `name = [...]` element is a literal (or a template of literal-backed holes). Typical: `sets.push('a = ?')`.
+ */
+function isClauseList(source: string, name: string, seen: Set<string>, depth: number): boolean {
+  if (depth > 6 || !IDENT_RE.test(name) || name.includes('.')) return false;
+  const key = `list:${name}`;
+  if (seen.has(key)) return false;
+  seen.add(key);
+  const n = escapeRe(name);
+  const decl = new RegExp(`\\b(?:const|let|var)\\s+${n}\\s*(?::[^=\\n]{1,60})?=\\s*(?=\\[)`, 'g');
+  const decls = [...source.matchAll(decl)];
+  if (decls.length === 0) return false;
+  const elements: string[] = [];
+  for (const m of decls) {
+    const body = balanced(source, m.index! + m[0].length);
+    if (!body) return false;
+    elements.push(...splitArgs(body.slice(1, -1)));
+  }
+  // reassignments: `name = [...]` (anything else may carry input)
+  for (const m of source.matchAll(new RegExp(`(?:^|[^\\w$.])${n}\\s*=(?![=>])\\s*`, 'gm'))) {
+    const at = m.index! + m[0].length;
+    if (/(?:const|let|var)\s+$/.test(source.slice(Math.max(0, m.index! - 8), m.index! + m[0].indexOf(name[0]!)))) continue;
+    if (source[at] !== '[') return false;
+    const body = balanced(source, at);
+    if (!body) return false;
+    elements.push(...splitArgs(body.slice(1, -1)));
+  }
+  for (const m of source.matchAll(new RegExp(`(?:^|[^\\w$.])${n}\\.(?:push|unshift)\\(`, 'gm'))) {
+    const body = balanced(source, m.index! + m[0].length - 1);
+    if (!body) return false;
+    elements.push(...splitArgs(body.slice(1, -1)));
+  }
+  // anything that grows the list another way (concat, spread into it, splice) is not tracked
+  if (new RegExp(`(?:^|[^\\w$.])${n}\\.(?:concat|splice|fill)\\(|\\.\\.\\.${n}\\b|${n}\\s*\\[[^\\]]*\\]\\s*=(?!=)`).test(source)) return false;
+  return elements.every((el) => isSafeFragment(source, el, seen, depth));
+}
+
+/** `OBJ` has only keys written in the file: an object literal with plain keys, extended only as `OBJ[k] = ...` with `k` literal-backed. */
+function hasLiteralKeys(source: string, obj: string, seen: Set<string>, depth: number): boolean {
+  if (depth > 6 || !IDENT_RE.test(obj) || obj.includes('.')) return false;
+  const key = `keys:${obj}`;
+  if (seen.has(key)) return false;
+  seen.add(key);
+  const init = initializerOf(source, obj);
+  if (init === null || init[0] !== '{') return false;
+  const body = init.slice(1, -1).replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const parts = splitArgs(body);
+  if (!parts.every((p) => /^(?:[\w$]+|'[^'\n]*'|"[^"\n]*")\s*(?::|$|,)/.test(p) && !p.startsWith('...') && !p.startsWith('['))) return false;
+  for (const m of source.matchAll(new RegExp(`(?:^|[^\\w$.])${escapeRe(obj)}\\s*\\[\\s*([^\\]]+?)\\s*\\]\\s*=(?!=)`, 'gm'))) {
+    const k = m[1]!;
+    if (!(STRING_LITERAL_RE.test(k) || (IDENT_RE.test(k) && !k.includes('.') && isLiteralBacked(source, k, new Set(seen), depth + 1)))) return false;
+  }
+  return !new RegExp(`Object\\.assign\\(\\s*${escapeRe(obj)}\\b|\\.\\.\\.${escapeRe(obj)}\\b.*=`).test(source);
+}
+
+/** `for (const NAME of ALLOWED)`, `ALLOWED.forEach((NAME) => ...)`: the loop variable walks a collection of the file's own strings. */
+function isLoopVarOverLiteral(source: string, name: string, seen: Set<string>, depth: number): boolean {
+  const n = escapeRe(name);
+  const overLiteral = (expr: string): boolean => {
+    const e = expr.trim();
+    if (e[0] === '[') return isLiteralCollection(e);
+    const keys = /^Object\.keys\(\s*([A-Za-z_$][\w$]*)\s*\)$/.exec(e);
+    // a cycle (the keys are being judged right now, and this callback only walks them) adds no new source
+    if (keys) return seen.has(`keys:${keys[1]!}`) || hasLiteralKeys(source, keys[1]!, new Set(seen), depth + 1);
+    if (IDENT_RE.test(e) && !e.includes('.')) return isLiteralCollection(initializerOf(source, e));
+    return false;
+  };
+  let found = false;
+  for (const m of source.matchAll(new RegExp(`\\bfor\\s*\\(\\s*(?:const|let|var)\\s+${n}\\s+of\\s+([^)]+)\\)`, 'g'))) {
+    if (!overLiteral(m[1]!)) return false;
+    found = true;
+  }
+  for (const m of source.matchAll(new RegExp(`([A-Za-z_$][\\w$.]*(?:\\([^()]*\\))?)\\.(?:forEach|map|filter|flatMap|some|every)\\(\\s*\\(?\\s*${n}\\s*[,)=]`, 'g'))) {
+    if (!overLiteral(m[1]!)) return false;
+    found = true;
+  }
+  return found;
+}
+
+/** `Object.keys(OBJ).map((k) => \`${k} = ?\`).join(', ')` where OBJ only has keys written in the file. */
+function isKeyClauseList(source: string, expr: string, seen: Set<string>, depth: number): boolean {
+  const m = /^Object\.keys\(\s*([A-Za-z_$][\w$]*)\s*\)\s*\.map\(\s*\(?\s*([\w$]+)\s*\)?\s*=>\s*([\s\S]+)\)\s*\.join\(/.exec(expr.trim());
+  if (!m || !hasLiteralKeys(source, m[1]!, new Set(seen), depth + 1)) return false;
+  const body = m[3]!.trim();
+  const holes = body[0] === '`' ? interpolationsOf(body) : [];
+  return body[0] === '`' && holes.length > 0 && holes.every((h) => h === m[2]!);
+}
+
 /** Is `expr` provably one of the literals in `source`? `seen` stops cycles. */
 function literalExpr(source: string, expr: string, seen: Set<string>, depth: number): boolean {
   const e = expr.trim().replace(/^\(([\s\S]*)\)$/, '$1').trim().replace(/\s+as\s+(?:const|string)$/, '');
   if (!e || depth > 6) return false;
   if (STRING_LITERAL_RE.test(e) || /^`[^`$]*`$/.test(e)) return true;
   if (/^-?\d+(?:\.\d+)?$/.test(e)) return true;
+  if (isPlaceholderList(e)) return true;
+  if (isKeyClauseList(source, e, seen, depth)) return true;
+  const joined = /^([A-Za-z_$][\w$]*)\.join\(\s*(?:'[^']*'|"[^"]*"|`[^`$]*`)?\s*\)$/.exec(e);
+  if (joined && isClauseList(source, joined[1]!, seen, depth + 1)) return true;
   const plus = splitTop(e, '+');
   if (plus.length > 1) return plus.every((part) => literalExpr(source, part, seen, depth + 1));
   const t = splitTernary(e);
@@ -196,6 +372,10 @@ export function isLiteralBacked(source: string, name: string, seen: Set<string> 
   if (seen.has(name) || depth > 6) return false;
   seen.add(name);
   const init = initializerOf(source, name);
+  // the same `const` name declared in several functions: each declaration is judged on its own
+  const inits = initializersOf(source, name);
+  if (inits.length > 1 && !new RegExp(`\\b(?:let|var)\\s+${escapeRe(name)}\\b`).test(source) && inits.every((i) => !/^[[{]/.test(i) && literalExpr(source, i, new Set(seen), depth + 1))) return true;
+  if (isLoopVarOverLiteral(source, name, seen, depth)) return true;
   const declared = new RegExp(`\\b(?:const|let|var)\\s+${escapeRe(name)}\\b`).test(source);
   if (declared && init !== null && !/^[[{]/.test(init) && literalExpr(source, init, seen, depth + 1)) {
     // `let x = 'a'; ... x = req.query.y` is not literal: every other assignment must be literal too.

@@ -591,9 +591,10 @@ export function urlTaint(expr: N, chain: Scope[], depth = 0, seen = new Set<N>()
     }
     case 'CallExpression':
     case 'OptionalCallExpression': {
-      if (isTainted(x, chain)) return 'origin';
       const callee = unwrap(x.callee);
-      if (callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier' && PASS_METHODS.has(callee.property.name)) return rec(callee.object);
+      // `url.toString()`: as tainted as `url` itself, and `new URL(req.url)` is only path control, not origin control
+      if (callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier' && PASS_METHODS.has(callee.property.name) && !isRequestSource(x)) return rec(callee.object);
+      if (isTainted(x, chain)) return 'origin';
       return 'none';
     }
     case 'MemberExpression':
@@ -616,8 +617,7 @@ function worst(list: UrlTaint[]): UrlTaint {
 /** Classify the constant text in front of a user value: does it already fix the origin? */
 export function prefixFixesOrigin(prefix: string): boolean {
   if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#\\]+[/?#]/i.test(prefix)) return true; // https://host/...
-  // A complete constant host (`https://api.example.com` + `${rest}`): scheme and host are fixed, only the path / query varies.
-  if (/^[a-z][a-z0-9+.-]*:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?$/i.test(prefix)) return true;
+  // `https://api.example.com` + `${rest}` WITHOUT a trailing `/` is not safe: rest = `.evil.com` or `@evil.com` changes the host.
   if (/^\/[^/\\]/.test(prefix)) return true; // /path/...
   if (prefix === '' || /^[/\\]{1,2}$/.test(prefix)) return false;
   if (/^[a-z][a-z0-9+.-]*:\/*[^/?#]*$/i.test(prefix)) return false; // scheme, scheme://, scheme://partial-host

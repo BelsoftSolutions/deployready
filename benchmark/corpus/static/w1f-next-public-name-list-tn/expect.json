@@ -1,0 +1,10 @@
+{
+  "description": "Env var NAMES listed as strings (a requirements list) are not reads of a public secret",
+  "expected": [
+    {
+      "rule": "next-public-secret",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

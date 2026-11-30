@@ -120,12 +120,12 @@ describe('w1e: sql-injection and py-sql-fstring with literal fragments', () => {
 });
 
 describe('w1e: ssrf with a fixed host', () => {
-  it('does not flag a constant https host with a user path', async () => {
+  it('does not flag a constant https host with a user path after a slash', async () => {
     const f = await scanFiles({
       'api/proxy.ts': [
         'export default async function handler(req: any, res: any) {',
         "  const rest = (req.url ?? '').replace(/^\\/api\\/proxy/, '');",
-        '  const target = `https://data.example.com${rest}`;',
+        '  const target = `https://data.example.com/${rest}`;',
         '  const r = await fetch(target);',
         '  res.send(await r.text());',
         '}',

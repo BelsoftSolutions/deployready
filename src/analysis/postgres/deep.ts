@@ -376,6 +376,7 @@ function returnColumns(f: FunctionState): string[] | null {
 }
 
 const OWNER_ARG_RE = /(?:^|_)(?:user|owner|account|profile|member|customer|client|tenant|org|organization|team|workspace|company)(?:_?id|_?uuid)?(?:_param)?$|^(?:p_|_)?(?:uid|user_id|owner_id)$/;
+const PASSWORD_ARG_RE = /(?:^|_)(?:password|passwd|pwd|pin|otp)(?:$|_)/;
 const SECRET_ARG_RE = /(?:^|_)(?:token|secret|passcode|signature|api_?key|share_?key|access_?code|invite_?code)(?:$|_)/;
 
 /**
@@ -389,6 +390,9 @@ function softDefinerReason(f: FunctionState, hits: BodyRef[]): string | null {
   const writes = hits.some((h) => h.write);
   const gate = names.find((n) => SECRET_ARG_RE.test(n) && new RegExp(`\\b${n.replace(/[^\w]/g, '')}\\b`, 'i').test(f.body));
   if (gate) return `it is gated by the secret argument "${gate}" (a capability token the caller must know)`;
+  // A login / verification RPC: the caller must supply a password or PIN that the body checks with crypt() / a hash compare.
+  const cred = names.find((n) => PASSWORD_ARG_RE.test(n) && new RegExp(`crypt\\s*\\(\\s*${n.replace(/[^\w]/g, '')}\\b|\\bcrypt\\s*\\([^;]{0,80}\\b${n.replace(/[^\w]/g, '')}\\b|\\b${n.replace(/[^\w]/g, '')}\\b[^;]{0,60}\\b(?:crypt|digest|check_password|verify_password)\\s*\\(`, 'i').test(f.body));
+  if (cred) return `it is a login / verification function that checks the credential argument "${cred}" before returning anything`;
   if (!writes) {
     const cols = returnColumns(f);
     // A function that takes someone's id and returns anything about them is a lookup of that person: soft only when it is a *public* lookup by name.

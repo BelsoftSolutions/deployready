@@ -19,7 +19,7 @@ export interface SinkInfo {
 type Kind = 'static' | 'state' | 'dynamic';
 
 /** Names of functions that make a string safe to place in HTML (or that say so). */
-export const SANITIZER_NAME_RE = /^(?:safe|escape|sanitize|sanitise|purify|encodeHtml|encodeHTML|encodeForHtml|encodeURI(?:Component)?|htmlEscape|xss|filterXSS)|(?:Sanitize|Sanitise|Escape|Purify|Purified|Sanitized)\w*$|^(?:encode|escape)$/;
+export const SANITIZER_NAME_RE = /^(?:safe|escape|sanitize|sanitise|purify|encodeHtml|encodeHTML|encodeForHtml|encodeURI(?:Component)?|htmlEscape|xss|filterXSS)|(?:Sanitize|Sanitise|Escape|Purify|Purified|Sanitized)\w*$|^(?:encode|escape|esc|escHtml|escHTML)$/;
 const SANITIZER_ROOT_RE = /^(?:DOMPurify|purify|sanitizer|sanitizeHtml|xss|he|validator|escapeHtml|_|lodash)$/;
 const FETCHY_RE = /\b(?:fetch|axios|supabase|prisma|db|http|request|ajax|readFile|query|localStorage|sessionStorage|openai|anthropic|llm|chat|ai)\b/i;
 const PURE_GLOBALS = new Set(['JSON', 'Math', 'Object', 'Array', 'Number', 'String', 'Boolean', 'Date', 'Intl', 'encodeURIComponent', 'encodeURI']);

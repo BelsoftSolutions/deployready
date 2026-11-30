@@ -1,0 +1,10 @@
+{
+  "description": "TLS verification disabled in application code",
+  "expected": [
+    {
+      "rule": "tls-verification-disabled",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

@@ -11,7 +11,7 @@
  * since we run them over untrusted source files.
  */
 import { classifySinkValue } from './xssSource';
-import { allInterpolationsLiteralBacked, callArgsAreConstant } from './literalGuards';
+import { allInterpolationsLiteralBacked, callArgsAreConstant, interpolationsOf } from './literalGuards';
 import type { Category, Severity } from '../types';
 import type { CodeContext, TextSpan } from './codeContext';
 import { isScriptPath, isTestPath } from '../utils/pathContext';
@@ -347,7 +347,7 @@ function xssRefinement(c: RuleContext): RuleRefinement | undefined {
   return xssWarning();
 }
 
-const SANITIZER_ANY_RE = /(?:[\w$]+\.)*(?:sanitize\w*|escapeHtml|escapeHTML|escape|xss|filterXSS|encodeURIComponent)\s*\(/g;
+const SANITIZER_ANY_RE = /(?:[\w$]+\.)*(?:sanitize\w*|escapeHtml|escapeHTML|escapeXml|escapeText|escape|esc|escHtml|escHTML|htmlEscape|xss|filterXSS|encodeURIComponent)\s*\(/g;
 const HARMLESS_CODE_RE = /new\s+Date\s*\([^()]*\)(?:\.\w+\(\))*|(?<![.\w$])[A-Z][A-Z0-9_]*\b|\b\d+(?:\.\d+)?\b|\btrue\b|\bfalse\b|\bnull\b/g;
 
 /**
@@ -1020,10 +1020,14 @@ const PY_RULES: LineRule[] = [
     category: 'security',
     re: /\bverify\s*=\s*False\b/,
     exts: PY,
-    refine: ({ line }) =>
+    refine: ({ line, relPath }) =>
       /^\s*(?:async\s+)?def\s+\w+\s*\(|^\s*\w+\s*:\s*bool\s*=\s*False\b/.test(line)
         ? { severity: 'info', title: 'TLS verification is a parameter that defaults to off (callers can turn it on)' }
-        : undefined,
+        : /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])\b/.test(line)
+          ? { severity: 'info', title: 'TLS verification disabled for a localhost URL (self-signed development certificate)' }
+          : isScriptPath(relPath)
+            ? { severity: 'warning', title: 'TLS verification disabled (verify=False) in a developer script' }
+            : undefined,
     owasp: 'A04:2025',
     cwe: 'CWE-295',
     recommendation: 'Do not set verify=False on requests; fix the certificate trust chain instead.',
@@ -1131,6 +1135,60 @@ const SQL_INJECTION_RE = new RegExp(
   'i',
 );
 
+
+/** Parameter names of every function in the file (over-inclusive on purpose: a name that may come from a caller counts as input). */
+function functionParamNames(source: string): Set<string> {
+  const names = new Set<string>();
+  const NOT_NAMES = new Set(['string', 'number', 'boolean', 'any', 'unknown', 'void', 'null', 'undefined', 'Promise', 'Array', 'Record', 'Request', 'Response', 'NextRequest', 'NextResponse', 'Partial', 'Readonly', 'Omit', 'Pick', 'Date', 'object']);
+  const take = (params: string): void => {
+    for (const m of params.matchAll(/[A-Za-z_$][\w$]*/g)) if (!NOT_NAMES.has(m[0]!)) names.add(m[0]!);
+  };
+  for (const m of source.matchAll(/\bfunction\s*\*?\s*[\w$]*\s*(?:<[^>()]*>)?\(([^)]*)\)/g)) take(m[1]!);
+  for (const m of source.matchAll(/\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*(?::\s*[^=;{]+?)?\s*=>/g)) take(m[1]!);
+  for (const m of source.matchAll(/\b([A-Za-z_$][\w$]*)\s*=>/g)) names.add(m[1]!);
+  for (const m of source.matchAll(/^\s*(?:(?:async|static|public|private|protected)\s+)*(?!if\b|for\b|while\b|switch\b|catch\b|function\b|return\b)[A-Za-z_$][\w$]*\s*(?:<[^>()]*>)?\(([^)]*)\)\s*(?::\s*[^{;=]+)?\{/gm)) take(m[1]!);
+  return names;
+}
+
+const INPUT_WORDS_RE = /\b(?:req|request|ctx|event)\b|\bsearchParams\b|\bformData\b|\bprocess\.argv\b|\b(?:params|body|query)\b/;
+
+/** Does `name` hold something that came from outside: a function parameter, or a value built from one or from a request read (a few steps deep)? */
+function nameCarriesInput(source: string, name: string, params: Set<string>, depth: number, seen: Set<string>): boolean {
+  if (params.has(name)) return true;
+  if (depth > 3 || seen.has(name)) return false;
+  seen.add(name);
+  const n = name.replace(/\$/g, '\\$');
+  const feeders: string[] = [];
+  for (const m of source.matchAll(new RegExp(`(?:\\b(?:const|let|var)\\s+(?:\\{[^}]*\\b${n}\\b[^}]*\\}|\\[[^\\]]*\\b${n}\\b[^\\]]*\\]|${n})|(?<![\\w$.])${n})\\s*(?::[^=\\n]{1,40})?\\+?=(?!=)\\s*([^;\\n]{0,200})`, 'g'))) feeders.push(m[1]!);
+  for (const m of source.matchAll(new RegExp(`(?<![\\w$.])${n}\\.(?:push|unshift|add|set)\\(([^;\\n]{0,200})`, 'g'))) feeders.push(m[1]!);
+  for (const m of source.matchAll(new RegExp(`\\bfor\\s*\\(\\s*(?:const|let|var)\\s+(?:\\[[^\\]]*\\b${n}\\b[^\\]]*\\]|\\{[^}]*\\b${n}\\b[^}]*\\}|${n})\\s+(?:of|in)\\s+([^)]{0,200})\\)`, 'g'))) feeders.push(m[1]!);
+  for (const m of source.matchAll(new RegExp(`([\\w$.?()\\[\\]]{1,120})\\.(?:forEach|map|filter|flatMap|some|every|reduce)\\(\\s*\\(?\\s*(?:\\[[^\\]]*\\b${n}\\b[^\\]]*\\]|\\{[^}]*\\b${n}\\b[^}]*\\}|${n})\\b`, 'g'))) feeders.push(m[1]!);
+  for (const f of feeders) {
+    if (INPUT_WORDS_RE.test(f)) return true;
+    for (const m of f.matchAll(/(?<![\w$.'"`])([A-Za-z_$][\w$]*)/g)) if (m[1] !== name && nameCarriesInput(source, m[1]!, params, depth + 1, seen)) return true;
+  }
+  return false;
+}
+
+/**
+ * Does a value that came from outside reach this SQL string? True when a `${}` hole or `+` operand is a request read, a name
+ * built from one, or a function parameter (the caller may pass user input). Anything else (a constant, a value computed from
+ * the program's own state) is a pattern with no input shown: the string is built by interpolation, but nobody visible controls it.
+ */
+function sqlHasVisibleInput(c: RuleContext): boolean {
+  const line = c.line;
+  if (REQUEST_DATA_RE.test(line)) return true;
+  const holes = interpolationsOf(line);
+  const exprs: string[] = holes.length > 0 ? holes : [...line.matchAll(/\+\s*([A-Za-z_$][\w$.?[\]]*)|([A-Za-z_$][\w$.?[\]]*)\s*\+\s*['"`]/g)].map((m) => (m[1] ?? m[2])!);
+  if (exprs.length === 0) return true; // cannot tell: keep the severity
+  const params = functionParamNames(c.source);
+  for (const e of exprs) {
+    if (INPUT_WORDS_RE.test(e)) return true;
+    for (const m of e.matchAll(/(?<![\w$.'"`])([A-Za-z_$][\w$]*)/g)) if (nameCarriesInput(c.source, m[1]!, params, 0, new Set())) return true;
+  }
+  return false;
+}
+
 const PARAMETERIZED_CALL_RE = /\.(?:query|execute|raw|\w+Unsafe)\s*(?:<[^>;\n]{0,60}>)?\s*\(\s*(?:'[^'\n]*'|"[^"\n]*")\s*,/;
 
 /** Env var names that a bundler inlines into client code. */
@@ -1145,7 +1203,11 @@ const PUBLIC_LABEL_NAME_RE = /(?:TOKEN|KEY|SECRET|PASSWORD)_(?:TYPE|NAME|LABEL|H
 function isNameString(line: string, index: number, match: string): boolean {
   const q = line[index - 1];
   if ((q !== '"' && q !== "'" && q !== '`') || line[index + match.length] !== q) return false;
-  return /(?:cookie|header)s?[\w.?]*\(\s*$|(?:cookie|header)s?\s*\[\s*$/i.test(line.slice(0, index - 1));
+  const before = line.slice(0, index - 1);
+  if (/(?:cookie|header)s?[\w.?]*\(\s*$|(?:cookie|header)s?\s*\[\s*$/i.test(before)) return true;
+  // A whole string that is only the name, in a list / map / argument (`['VITE_X_TOKEN', ...]`, `required: 'NEXT_PUBLIC_X_SECRET'`): a name, not an
+  // env read, unless it indexes an env object (`import.meta.env['VITE_X']`, `process.env["X"]`).
+  return !/\benv\??\.?\[\s*$/.test(before);
 }
 /** A Remix / React Router resource route: a plain .ts route module that exports a loader or action and renders nothing. */
 function isResourceRoute(relPath: string, source: string): boolean {
@@ -1182,6 +1244,12 @@ const GENERIC_RULES: LineRule[] = [
       (c.cc !== null && !sqlStringIsBuilt(c)) ||
       (JS_FAMILY_RE.test(c.relPath) && allInterpolationsLiteralBacked(c.source, c.line)) ||
       (/\.py$/i.test(c.relPath) && pyConcatAllFixed(c)),
+    // Critical only when a value from outside reaches the string (a request read, or a function parameter that a caller can fill);
+    // a string built from the program's own constants and state is the same bad habit but nobody visible controls it.
+    refine: (c) =>
+      JS_FAMILY_RE.test(c.relPath) && !sqlHasVisibleInput(c)
+        ? { severity: 'warning', title: 'SQL query built by string interpolation (no request-derived value visible: use bound parameters)' }
+        : undefined,
     owasp: 'A05:2025',
     cwe: 'CWE-89',
     recommendation:

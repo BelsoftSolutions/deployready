@@ -59,6 +59,17 @@ function inPreflight(ancestors: N[], source: string): boolean {
   });
 }
 
+const DEV_TEST_RE = /\bimport\.meta\.env\.DEV\b|\b__DEV__\b|NODE_ENV\s*===?\s*['"](?:development|dev)['"]|NODE_ENV\s*!==?\s*['"]production['"]|\bisDev(?:elopment)?\b/;
+
+/** The node sits in the branch of an `if (NODE_ENV === 'development')` that only runs in development. */
+function inDevBranch(node: N, ancestors: N[], source: string): boolean {
+  return ancestors.some((a) => {
+    if (a.type !== 'IfStatement' || !a.consequent || a.consequent.start === undefined) return false;
+    if (node.start < a.consequent.start || node.end > a.consequent.end) return false;
+    return DEV_TEST_RE.test(snippet(source, a.test, 160)) && !/NODE_ENV\s*===?\s*['"]production['"]/.test(snippet(source, a.test, 160));
+  });
+}
+
 export function corsJs(relPath: string, source: string): Finding[] {
   if (!isJsPath(relPath)) return [];
   if (!/access-control-allow-origin|cors/i.test(source)) return [];
@@ -71,6 +82,8 @@ export function corsJs(relPath: string, source: string): Finding[] {
     evidence: string;
     /** Set only inside an OPTIONS (preflight) handler. */
     preflight?: boolean;
+    /** Set only inside a development-only branch. */
+    devOnly?: boolean;
   }
   const hits: Hit[] = [];
   let allowlistMiddleware = false;
@@ -93,7 +106,7 @@ export function corsJs(relPath: string, source: string): Finding[] {
       if (method && /^(?:setHeader|header|set|append)$/.test(method) && a0 && ACAO.test(a0) && n.arguments[1]) {
         const chain = scopeChain(ancestors, ast);
         const v = n.arguments[1];
-        if (isTainted(v, chain) && guardStrength(n, [v], ancestors, ast, { mode: 'request' }) !== 'strong') hits.push({ node: n, line: lineOf(n), evidence: snippet(source, n), preflight: inPreflight(ancestors, source) });
+        if (isTainted(v, chain) && guardStrength(n, [v], ancestors, ast, { mode: 'request' }) !== 'strong') hits.push({ node: n, line: lineOf(n), evidence: snippet(source, n), preflight: inPreflight(ancestors, source), devOnly: inDevBranch(n, ancestors, source) });
       }
       // cors({ origin: true }) / app.enableCors({ origin: ... }) / register(cors, { origin: ... })
       const name = callee.type === 'Identifier' ? callee.name : callee.type === 'MemberExpression' ? callee.property?.name : '';
@@ -122,7 +135,7 @@ export function corsJs(relPath: string, source: string): Finding[] {
       const k = propKey(n);
       if (k && ACAO.test(k)) {
         const chain = scopeChain(ancestors, ast);
-        if (isTainted(n.value, chain) && guardStrength(n, [n.value], ancestors, ast, { mode: 'request' }) !== 'strong') hits.push({ node: n, line: lineOf(n), evidence: snippet(source, n) });
+        if (isTainted(n.value, chain) && guardStrength(n, [n.value], ancestors, ast, { mode: 'request' }) !== 'strong') hits.push({ node: n, line: lineOf(n), evidence: snippet(source, n), devOnly: inDevBranch(n, ancestors, source) });
       }
     }
     return undefined;
@@ -152,10 +165,12 @@ export function corsJs(relPath: string, source: string): Finding[] {
       webFinding({
         rule: 'cors-reflected-origin',
         title: credentials ? 'CORS reflects any Origin with credentials allowed' : 'CORS reflects the request Origin',
-        severity: preflightOnly ? 'info' : credentials ? 'critical' : 'warning',
+        severity: preflightOnly || h.devOnly ? 'info' : credentials ? 'critical' : 'warning',
         file: relPath,
         line: h.line,
-        description: preflightOnly
+        description: h.devOnly
+          ? 'Access-Control-Allow-Origin is copied from the request Origin, but only in a development-only branch; production takes the other branch. Make sure NODE_ENV is "production" on the deployed server.'
+          : preflightOnly
           ? 'The OPTIONS (preflight) handler copies the request Origin into Access-Control-Allow-Origin, but the main CORS middleware restricts origins, so real responses are not readable cross-site. Still, make the preflight use the same allowlist.'
           : credentials
           ? 'Access-Control-Allow-Origin is copied from the request Origin while credentials are allowed. Any website a logged-in user visits can read authenticated responses from this API with their cookies.'

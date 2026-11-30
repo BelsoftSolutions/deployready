@@ -1,0 +1,10 @@
+{
+  "description": "A layout does not wrap a route handler: an admin DELETE handler in the same group stays unguarded",
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}
