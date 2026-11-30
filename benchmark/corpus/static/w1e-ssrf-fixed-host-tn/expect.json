@@ -1,0 +1,9 @@
+{
+  "description": "A fixed https host with only the path and query taken from the request is not SSRF",
+  "expected": [
+    {
+      "rule": "ssrf",
+      "present": false
+    }
+  ]
+}

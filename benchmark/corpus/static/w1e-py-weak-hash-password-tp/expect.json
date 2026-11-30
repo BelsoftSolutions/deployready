@@ -1,0 +1,10 @@
+{
+  "description": "md5 over a password stays a warning",
+  "expected": [
+    {
+      "rule": "py-weak-hash",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

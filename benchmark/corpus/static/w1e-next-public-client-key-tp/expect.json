@@ -1,0 +1,10 @@
+{
+  "description": "A paid-API key behind a VITE_/NEXT_PUBLIC_ name read in client code is exposed in the bundle",
+  "expected": [
+    {
+      "rule": "next-public-secret",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

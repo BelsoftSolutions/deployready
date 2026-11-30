@@ -1,0 +1,10 @@
+{
+  "description": "sha1 used for text fingerprints and md5 with usedforsecurity=False are not weak-password hashing",
+  "expected": [
+    {
+      "rule": "py-weak-hash",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

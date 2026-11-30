@@ -1,0 +1,10 @@
+{
+  "description": "pickle.loads of request bytes stays a warning",
+  "expected": [
+    {
+      "rule": "py-pickle-loads",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

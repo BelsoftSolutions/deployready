@@ -48,12 +48,18 @@ export interface RuleRefinement {
  * passwords, tokens or signatures; the HaveIBeenPwned range API requires SHA-1 and is skipped.
  */
 const WEAK_HASH_SECURITY_RE = /passw|passwd|\bpwd\b|secret|token|signature|\bsign(?:ed|ing)?\b|hmac|credential|\botp\b|\bauth/i;
-function refineWeakHash({ source, lineNo }: RuleContext): RuleRefinement | undefined {
+/** The hash is for deduplication, caching, ETags or fingerprints, not for a secret. */
+const WEAK_HASH_BENIGN_RE = /dedup|cache|etag|fingerprint|checksum|content[_-]?hash|cache[_-]?key/i;
+const WEAK_HASH_STRONG_SECURITY_RE = /passw|passwd|\bpwd\b|secret|signature|hmac|credential|\botp\b/i;
+function refineWeakHash({ source, lineNo, relPath }: RuleContext): RuleRefinement | undefined {
   const lines = source.split('\n');
   const near = (k: number): string => lines.slice(Math.max(0, lineNo - 1 - k), lineNo + k).join('\n');
   if (/pwned|hibp/i.test(near(5))) return { skip: true };
-  if (/usedforsecurity\s*=\s*False/.test(near(0))) return { skip: true };
-  if (!WEAK_HASH_SECURITY_RE.test(near(2))) return { severity: 'info', title: 'MD5/SHA-1 hash (fine for ids and cache keys, not for passwords or signatures)' };
+  if (/usedforsecurity\s*=\s*False/.test(near(1))) return { skip: true };
+  const info = { severity: 'info' as const, title: 'MD5/SHA-1 hash (fine for ids and cache keys, not for passwords or signatures)' };
+  const around = near(2);
+  if ((WEAK_HASH_BENIGN_RE.test(around) || WEAK_HASH_BENIGN_RE.test(relPath)) && !WEAK_HASH_STRONG_SECURITY_RE.test(around)) return info;
+  if (!WEAK_HASH_SECURITY_RE.test(around)) return info;
   return undefined;
 }
 
@@ -282,6 +288,15 @@ function bySource(c: RuleContext, valueFrom: number, len: number, requestish: bo
   return undefined;
 }
 
+const SAFE_RENDERER_RE = /\.codeToHtml\s*\(|\bcodeToHtml\s*\(|\bhljs\.highlight(?:Auto)?\s*\([^]*\)\.value\b|\bhighlight(?:Auto)?\s*\([^]*\)\.value\b|\bPrism\.highlight\s*\(/;
+/** `const name = \`...\`` / `tag\`...\`` / "..." in this file whose text holds no `${` interpolation. */
+function declaredStaticText(source: string, name: string): boolean {
+  const m = new RegExp(`\\b(?:const|let|var)\\s+${name.replace(/\$/g, '\\$')}\\s*(?::[^=\\n]+)?=\\s*(?:[A-Za-z_$][\\w$.]*)?(\`(?:[^\`\\\\]|\\\\.)*\`|"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*')`).exec(source);
+  if (!m || m[1]!.includes('${')) return false;
+  // Never reassigned elsewhere in the file.
+  return (source.match(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}\\s*=(?!=)`, 'g')) ?? []).length === 1;
+}
+
 const ESCAPED_LT_RE = /\.replace\s*\(\s*\/<|u003c/i;
 
 /** Severity of an HTML sink by what is assigned to it. */
@@ -311,6 +326,10 @@ function xssRefinement(c: RuleContext): RuleRefinement | undefined {
   if (/^`(?:[^`\\$]|\\.|\$(?!\{))*`$/.test(x)) return { skip: true };
   if (/^[A-Z][A-Z0-9_]*$/.test(x)) return { skip: true };
   if (SANITIZER_CALL_RE.test(x) && closeParen(x, x.indexOf('(')) === x.length) return { skip: true };
+  // Syntax highlighters escape their input (Shiki codeToHtml, highlight.js `.value`, Prism.highlight).
+  if (SAFE_RENDERER_RE.test(x)) return { skip: true };
+  // A constant declared in this file as a plain template / string with no interpolation (a static inline theme script).
+  if (/^[A-Za-z_$][\w$]*$/.test(x) && declaredStaticText(c.source, x)) return { skip: true };
   const bySrc = bySource(c, valueFrom, x.length, REQUESTISH_RE.test(dynamicCode(x) ?? x));
   if (bySrc) return bySrc;
   if (/^JSON\.stringify\s*\(/.test(x)) {
@@ -705,6 +724,8 @@ function pyFixedName(source: string, name: string, depth = 0, seen = new Set<str
   const esc = name.replace(/[$]/g, '\\$');
   const fixedRhs = (rhs: string): boolean => {
     const r = rhs.trim();
+    // `a, b = [], []`: every element fixed.
+    if (/^(?:\[\s*\]|\(\s*\)|\{\s*\})(?:\s*,\s*(?:\[\s*\]|\(\s*\)|\{\s*\}))+$/.test(r)) return true;
     if (/^(?:[rbfu]*(['"]).*\1|\[[^\]]*\]|\([^)]*\)|\{[^}]*\})$/i.test(r) && !/\{[^}]*\}["']/.test(r)) return !/^f['"]/i.test(r);
     if (/^[A-Z][A-Z0-9_]*(?:\.\w+\([^)]*\)|\[[^\]]*\]|\.\w+)*$/.test(r)) return true;
     const call = /^(?:list|tuple|set|sorted)\(\s*([\w.]+?)(?:\.(?:keys|values|items)\(\))?\s*\)$/.exec(r);
@@ -739,7 +760,27 @@ function pyFixedName(source: string, name: string, depth = 0, seen = new Set<str
     const it = m[1]!.trim();
     if (!(/^[\[(].*[\])]$/.test(it) || /^[A-Z][A-Z0-9_]*(?:\.\w+\(\))?$/.test(it) || fixedRhs(it.replace(/\.(?:keys|values|items)\(\)$/, '')))) return false;
   }
+  // `for key, col in [("a", "x"), ("b", "y")]:` spread over several lines: only string literals inside.
+  for (const m of source.matchAll(new RegExp(`^[ \\t]*for\\s+(?:[\\w, ]*,\\s*)?${esc}\\s*(?:,[\\w, ]*)?\\s+in\\s+(\\[[^\\]:]*\\])\\s*:`, 'gm'))) {
+    if (!m[1]!.includes('\n')) continue; // one-line loops are checked above
+    sawDef = true;
+    if (/[^\s,()[\]]/.test(m[1]!.replace(/(['"])(?:\\.|(?!\1).)*\1/g, ''))) return false;
+  }
   if (!sawDef) return false;
+  // A list that grows by `.append(...)` takes only string literals, or f-strings over fixed names (`fields.append(f"{col} = ?")`);
+  // checked inside the function that uses it, so another function's list of the same name does not count.
+  const scope = useLine > 0 ? pyEnclosingDef(source, useLine) : source;
+  for (const m of scope.matchAll(new RegExp(`\\b${esc}\\.(?:append|insert)\\s*\\(\\s*(?:\\d+\\s*,\\s*)?([^\\n]*)`, 'g'))) {
+    if (/^(['"])(?:\\.|(?!\1).)*\1\s*\)/.test(m[1]!)) continue;
+    const f = /^f(['"])((?:\\.|(?!\1).)*)\1\s*\)/.exec(m[1]!);
+    if (f) {
+      const braces = [...f[2]!.matchAll(/\{([^{}]*)\}/g)].map((b) => b[1]!.trim());
+      if (braces.every((b) => pyFixedName(source, b, depth + 1, seen, useLine))) continue;
+      return false;
+    }
+    const arg = splitPyArgs(m[1]!.replace(/\)\s*(?:;.*)?$/, ''))[0]?.trim() ?? '';
+    if (!pyFixedName(source, arg, depth + 1, seen)) return false;
+  }
   // `name = {}` then `name[key] = ...`: the keys (the columns) must be fixed too; `.update(...)` / `|=` take anything.
   if (new RegExp(`\\b${esc}\\.update\\(|\\b${esc}\\s*\\|=`).test(source)) return false;
   for (const m of source.matchAll(new RegExp(`\\b${esc}\\[([^\\]\\n]+)\\]\\s*=(?!=)`, 'g'))) {
@@ -747,6 +788,89 @@ function pyFixedName(source: string, name: string, depth = 0, seen = new Set<str
     if (!/^(['"]).*\1$/.test(key) && !pyFixedName(source, key, depth + 1, seen)) return false;
   }
   return true;
+}
+
+/**
+ * `pickle.load(f)` of a file the program itself opens from a fixed path (a cache / feature file it wrote) is not the
+ * untrusted-bytes case; bytes handed to `pickle.loads(data)` and apps that take requests or downloads in the same file are.
+ */
+const PICKLE_UNTRUSTED_RE = /\b(?:request|flask|fastapi|UploadFile|recv|socket|urlopen|requests|httpx|aiohttp|boto3|redis|base64|b64decode)\b/;
+function refinePickle({ source, line, lineNo, match }: RuleContext): RuleRefinement | undefined {
+  if (/pickle\.loads\s*\(/.test(match)) return undefined;
+  if (PICKLE_UNTRUSTED_RE.test(source)) return undefined;
+  const lines = source.split('\n');
+  const near = lines.slice(Math.max(0, lineNo - 4), lineNo).join('\n');
+  if (/\bpickle\.load\s*\(\s*\w+\s*\)/.test(line) && /\bopen\s*\(|\.open\s*\(/.test(near)) {
+    return { severity: 'info', title: 'pickle.load of a local file (safe only if nobody else can write that file)' };
+  }
+  return undefined;
+}
+
+/**
+ * Python `"UPDATE t SET " + ", ".join(fields) + " WHERE id = ?"`: every operand of the concatenation is a string literal, a
+ * `sep.join(name)` or a bare name, and each name is fixed by the code (built only from literals): no value reaches the SQL text.
+ */
+function pyConcatAllFixed(c: RuleContext): boolean {
+  const q = c.line.slice(c.index).search(/["']/);
+  if (q < 0) return false;
+  const text = c.line.slice(c.index + q);
+  if (!/["']\s*\+/.test(text)) return false;
+  const operands: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === '"' || ch === "'") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== ch) j += text[j] === '\\' ? 2 : 1;
+      cur += text.slice(i, j + 1);
+      i = j;
+      continue;
+    }
+    if ('([{'.includes(ch)) depth++;
+    else if (')]}'.includes(ch)) {
+      if (depth === 0) break;
+      depth--;
+    } else if (depth === 0 && (ch === ',' || ch === ';')) break;
+    if (depth === 0 && ch === '+') {
+      operands.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  operands.push(cur.trim());
+  return operands.every((o) => {
+    if (/^(['"])(?:\\.|(?!\1).)*\1$/.test(o)) return true;
+    const join = /^(['"])(?:\\.|(?!\1).)*\1\.join\(\s*([A-Za-z_]\w*)\s*\)$/.exec(o);
+    if (join) return pyFixedName(c.source, join[2]!, 0, new Set<string>(), c.lineNo);
+    return /^[A-Za-z_]\w*$/.test(o) && pyFixedName(c.source, o, 0, new Set<string>(), c.lineNo);
+  });
+}
+
+/** Source of the `def` block that holds 1-based line `lineNo` (the whole file when there is none). */
+function pyEnclosingDef(source: string, lineNo: number): string {
+  const lines = source.split('\n');
+  let start = -1;
+  let indent = 0;
+  for (let i = Math.min(lineNo - 1, lines.length - 1); i >= 0; i--) {
+    const m = /^(\s*)(?:async\s+)?def\s/.exec(lines[i]!);
+    if (m) {
+      start = i;
+      indent = m[1]!.length;
+      break;
+    }
+  }
+  if (start < 0) return source;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    const m = /^(\s*)(?:async\s+)?def\s|^(\s*)@\w/.exec(lines[i]!);
+    if (m && (m[1] ?? m[2] ?? '').length <= indent) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start, end).join('\n');
 }
 
 function refinePySqlFstring(c: RuleContext): RuleRefinement | undefined {
@@ -884,6 +1008,7 @@ const PY_RULES: LineRule[] = [
     category: 'security',
     re: /\bpickle\.loads?\s*\(/,
     exts: PY,
+    refine: refinePickle,
     owasp: 'A08:2025',
     cwe: 'CWE-502',
     recommendation: 'Never unpickle untrusted data — it can execute code. Use JSON or a signed/safe format.',
@@ -895,6 +1020,10 @@ const PY_RULES: LineRule[] = [
     category: 'security',
     re: /\bverify\s*=\s*False\b/,
     exts: PY,
+    refine: ({ line }) =>
+      /^\s*(?:async\s+)?def\s+\w+\s*\(|^\s*\w+\s*:\s*bool\s*=\s*False\b/.test(line)
+        ? { severity: 'info', title: 'TLS verification is a parameter that defaults to off (callers can turn it on)' }
+        : undefined,
     owasp: 'A04:2025',
     cwe: 'CWE-295',
     recommendation: 'Do not set verify=False on requests; fix the certificate trust chain instead.',
@@ -1009,6 +1138,33 @@ const CLIENT_ENV_RE = /\b(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC|P
 const SECRET_WORD = '(?:SECRET|SERVICE_ROLE|PRIVATE_KEY|PASSWORD|ACCESS_TOKEN|AUTH_TOKEN)';
 const SECRET_VENDOR = '(?:OPENAI|ANTHROPIC|STRIPE|SENDGRID|TWILIO|RESEND|MAILGUN|GROQ|GEMINI|DEEPSEEK|OPENROUTER|REPLICATE|HUGGINGFACE|MISTRAL|COHERE|AWS|GITHUB)';
 
+
+/** Names that describe a token (its type, a label, a limit, a URL, an id) rather than hold a secret. */
+const PUBLIC_LABEL_NAME_RE = /(?:TOKEN|KEY|SECRET|PASSWORD)_(?:TYPE|NAME|LABEL|HEADER|PREFIX|FIELD|LENGTH|EXPIRY|TTL)$|_(?:URL|URI|ID|ENDPOINT|HOST|ENABLED|MODE)$|MAX_?(?:COMPLETION_)?TOKENS?|TOKENS?_(?:LIMIT|COUNT|MAX)$/;
+/** The name is a string argument naming a cookie or a header (`Cookies.set('VITE_X_TOKEN', v)`), not an env read. */
+function isNameString(line: string, index: number, match: string): boolean {
+  const q = line[index - 1];
+  if ((q !== '"' && q !== "'" && q !== '`') || line[index + match.length] !== q) return false;
+  return /(?:cookie|header)s?[\w.?]*\(\s*$|(?:cookie|header)s?\s*\[\s*$/i.test(line.slice(0, index - 1));
+}
+/** A Remix / React Router resource route: a plain .ts route module that exports a loader or action and renders nothing. */
+function isResourceRoute(relPath: string, source: string): boolean {
+  return /(?:^|\/)routes\/[^/]+\.[cm]?[jt]s$/.test(relPath) && /\bexport\s+(?:async\s+)?(?:function|const)\s+(?:loader|action)\b|\b(?:LoaderFunctionArgs|ActionFunctionArgs)\b/.test(source);
+}
+/**
+ * A NEXT_PUBLIC_/VITE_ name only leaks when the value is inlined into client code. In a module that only runs on the
+ * server (API route, server handler, resource route, worker / edge function) the name is just an env key.
+ */
+function isServerEnvRead(relPath: string, source: string, line: string, index: number): boolean {
+  if (/^\s*['"]use client['"]/m.test(source)) return false;
+  if (isServerOnlyModule(relPath, source) || SERVER_PATH_RE.test(relPath) || NON_BROWSER_PATH_RE.test(relPath) || isResourceRoute(relPath, source)) return true;
+  // Cloudflare / edge bindings (`context.cloudflare.env.X`, `c.env.X`) exist only on the server side.
+  const before = line.slice(0, index);
+  if (/(?:\bcloudflare|\bplatform|\blocals\.runtime|\bc|\bctx|\bcontext)\??\.(?:[\w?.]*\.)?env\??\.$/.test(before)) return true;
+  // A Worker / Pages Function binding object (`fetch(req, env)`, `onRequest`, `ExecutionContext`).
+  return /(?<![\w.])env\??\.$/.test(before) && /\bExecutionContext\b|\bPagesFunction\b|\bonRequest\w*\b|\bfetch\s*\([^)]*\benv\b|\bscheduled\s*\([^)]*\benv\b/.test(source);
+}
+
 /** Language-agnostic rules (apply to every file). */
 const GENERIC_RULES: LineRule[] = [
   {
@@ -1024,7 +1180,8 @@ const GENERIC_RULES: LineRule[] = [
     skip: (c) =>
       PARAMETERIZED_CALL_RE.test(c.line) ||
       (c.cc !== null && !sqlStringIsBuilt(c)) ||
-      (JS_FAMILY_RE.test(c.relPath) && allInterpolationsLiteralBacked(c.source, c.line)),
+      (JS_FAMILY_RE.test(c.relPath) && allInterpolationsLiteralBacked(c.source, c.line)) ||
+      (/\.py$/i.test(c.relPath) && pyConcatAllFixed(c)),
     owasp: 'A05:2025',
     cwe: 'CWE-89',
     recommendation:
@@ -1113,8 +1270,14 @@ const GENERIC_RULES: LineRule[] = [
     ),
     context: 'any',
     // Publishable / anon / site keys, analytics ids and DSNs are public by design.
-    skip: ({ match, span, line, index, relPath }) =>
-      PUBLIC_BY_DESIGN_RE.test(match.replace(CLIENT_PREFIX_RE, '')) || isProseText(span) || isCommentedAt(line, index) || isTypeOnlyDeclaration(relPath, line),
+    skip: ({ match, span, line, index, relPath, source }) =>
+      PUBLIC_BY_DESIGN_RE.test(match.replace(CLIENT_PREFIX_RE, '')) ||
+      isProseText(span) ||
+      isCommentedAt(line, index) ||
+      isTypeOnlyDeclaration(relPath, line) ||
+      PUBLIC_LABEL_NAME_RE.test(match) ||
+      isNameString(line, index, match) ||
+      isServerEnvRead(relPath, source, line, index),
     owasp: 'A02:2025',
     cwe: 'CWE-200',
     recommendation:

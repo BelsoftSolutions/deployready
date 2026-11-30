@@ -22,11 +22,15 @@ export interface UnauthRoute {
   signedInOnly?: boolean;
   /** The route only touches tables whose RLS policies are admin-only (`is_admin()`), so the database backstops it. */
   rlsBacked?: string[];
+  /** The project has no authentication model at all and looks like a local / desktop tool: capped at a warning. */
+  noAuthApp?: boolean;
 }
 
 export interface RouteAuthOptions {
   /** Table (lower-case name) -> the commands (select / insert / update / delete) whose every RLS policy requires an admin check. */
   adminOnlyTables?: Map<string, Set<string>>;
+  /** No authentication model anywhere and the app looks like a local / desktop tool (decided by the caller). */
+  noAuthLocalApp?: boolean;
 }
 
 /** A Next.js route file that only re-exports a Hono app's handler (`export { handler as GET, ... }`). */
@@ -271,6 +275,7 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
       }
     }
     if (signedIn) out.push({ route: r, severity: 'warning', reason, signedInOnly: true });
+    else if (opts.noAuthLocalApp && !projectUsesAuth) out.push({ route: r, severity: 'warning', reason, noAuthApp: true });
     else out.push({ route: r, severity: reason === 'mutating' ? 'warning' : 'critical', reason });
   }
   return out;

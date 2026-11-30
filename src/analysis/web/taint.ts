@@ -616,6 +616,8 @@ function worst(list: UrlTaint[]): UrlTaint {
 /** Classify the constant text in front of a user value: does it already fix the origin? */
 export function prefixFixesOrigin(prefix: string): boolean {
   if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#\\]+[/?#]/i.test(prefix)) return true; // https://host/...
+  // A complete constant host (`https://api.example.com` + `${rest}`): scheme and host are fixed, only the path / query varies.
+  if (/^[a-z][a-z0-9+.-]*:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?$/i.test(prefix)) return true;
   if (/^\/[^/\\]/.test(prefix)) return true; // /path/...
   if (prefix === '' || /^[/\\]{1,2}$/.test(prefix)) return false;
   if (/^[a-z][a-z0-9+.-]*:\/*[^/?#]*$/i.test(prefix)) return false; // scheme, scheme://, scheme://partial-host

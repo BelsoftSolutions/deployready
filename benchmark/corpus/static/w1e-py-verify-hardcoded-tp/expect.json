@@ -1,0 +1,10 @@
+{
+  "description": "Hardcoded verify=False stays critical",
+  "expected": [
+    {
+      "rule": "py-requests-noverify",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "A route that skips the auth the rest of the app uses stays critical",
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}
