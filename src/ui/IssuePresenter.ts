@@ -9,6 +9,8 @@ import type { Finding, Proof, ReleaseState, ScanReport, Severity } from '../type
 import { SCORE_DISCLAIMER } from '../core/releaseState';
 import { coverageSymbol } from '../core/coverage';
 import { sanitizeFinding, sanitizeProof, sanitizeReport } from './sanitize';
+import { contextFromReport, explainFinding, fixToPlain } from '../analysis/explain';
+import type { ExplainContext } from '../analysis/explain';
 import { COMMON_PATH_TITLE, OUTCOME_LABEL, capLine, commonPathReport, controlLine, guessedFindings, isGuessed } from './commonPathSection';
 
 const BADGE: Record<Severity, string> = {
@@ -23,9 +25,20 @@ const HEADER: Record<Severity, (s: string) => string> = {
   info: (s) => chalk.blue.bold(s),
 };
 
+export interface DisplayOptions {
+  /** Show the step-by-step fix and verify line for every finding, not only criticals. */
+  fixes?: boolean;
+}
+
 export class IssuePresenter {
-  static display(raw: ScanReport): void {
+  /** Stack context and options of the report being printed, so every finding picks the same fix variant. */
+  private static ctx: ExplainContext = {};
+  private static showAllFixes = false;
+
+  static display(raw: ScanReport, opts: DisplayOptions = {}): void {
     const report = sanitizeReport(raw);
+    IssuePresenter.ctx = contextFromReport(report);
+    IssuePresenter.showAllFixes = opts.fixes === true;
     const bar = '━'.repeat(48);
     console.log('\n' + bar);
     console.log('  ' + chalk.bold('DeployReady Scan Results'));
@@ -129,6 +142,18 @@ export class IssuePresenter {
     if (f.evidence) console.log(chalk.gray(`     evidence: ${f.evidence}`));
     if (f.proof) for (const line of IssuePresenter.proofLines(f.proof)) console.log(chalk.gray(`     ${line}`));
     console.log(chalk.gray(`     fix: ${f.recommendation}`));
+    IssuePresenter.printExplanation(f);
+  }
+
+  /** `Why it matters` for every scored finding; the code-level fix and verify step for criticals (or all with `fixes`). */
+  private static printExplanation(f: Finding): void {
+    if (isNonScored(f)) return;
+    const x = explainFinding(f, IssuePresenter.ctx);
+    console.log(`     ${chalk.bold('Why it matters:')} ${x.whatCanHappen}`);
+    if (f.severity !== 'critical' && !IssuePresenter.showAllFixes) return;
+    console.log(`     ${chalk.bold('How to fix:')}`);
+    for (const line of fixToPlain(x.fix).split('\n')) console.log(chalk.gray(`       ${line}`));
+    console.log(`     ${chalk.bold('Verify:')} ${x.verify}`);
   }
 
   /** Plain-text lines for a finding's proof (already redacted at creation). */

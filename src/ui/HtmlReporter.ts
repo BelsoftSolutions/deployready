@@ -12,6 +12,8 @@ import { createHash } from 'crypto';
 import type { Finding, Proof, ScanReport, Severity } from '../types';
 import { SCORE_DISCLAIMER } from '../core/releaseState';
 import { coverageSymbol } from '../core/coverage';
+import { contextFromReport, explainFinding, fixSegments } from '../analysis/explain';
+import type { ExplainContext } from '../analysis/explain';
 import { sanitizeReport } from './sanitize';
 import { AUTHZ_CSS, authzHtml } from '../active/authzReport';
 import { PlatformRecommender, type PlatformPick } from '../deploy/PlatformRecommender';
@@ -67,9 +69,13 @@ function cspMeta(): string {
   return `<meta http-equiv="Content-Security-Policy" content="${policy}" />`;
 }
 
+/** Stack context of the report being rendered, so every card picks the same fix variant. */
+let explainCtx: ExplainContext = {};
+
 export class HtmlReporter {
   static render(raw: ScanReport): string {
     const report = sanitizeReport(raw);
+    explainCtx = contextFromReport(report);
     const scoreColor = report.score >= 80 ? ACCENT : report.score >= 50 ? '#f59e0b' : '#ef4444';
     const { critical, warning, info } = report.summary;
     const unverified = report.findings.filter(isUnverified).length;
@@ -229,8 +235,20 @@ function findingCard(f: Finding): string {
   ${f.evidence ? `<pre class="f-ev">${esc(f.evidence)}</pre>` : ''}
   ${f.proof ? proofBlock(f.proof) : ''}
   <p class="f-fix"><strong>Fix:</strong> ${esc(f.recommendation)}</p>
+  ${explainBlock(f)}
   <button type="button" class="copy-prompt" data-prompt="${esc(buildFixPrompt(f))}">Copy fix prompt</button>
 </article>`;
+}
+
+/** Plain-English layer: what can happen, the code-level fix (prose and code blocks) and how it is verified. */
+function explainBlock(f: Finding): string {
+  if (isUnverified(f) || isNote(f)) return '';
+  const x = explainFinding(f, explainCtx);
+  const fix = fixSegments(x.fix)
+    .map((s) => (s.code ? `<pre class="f-code">${esc(s.text)}</pre>` : `<p>${esc(s.text).replace(/\n/g, '<br>')}</p>`))
+    .join('');
+  return `<p class="f-what"><strong>What can happen:</strong> ${esc(x.whatCanHappen)}</p>
+  <details class="f-how"><summary>How to fix it</summary>${fix}<p class="f-verify"><strong>How DeployReady verifies it:</strong> ${esc(x.verify)}</p></details>`;
 }
 
 function proofBlock(p: Proof): string {
@@ -305,6 +323,11 @@ main{max-width:980px;margin:0 auto;padding:28px}
 .f-proof dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:4px 0}.f-proof dt{color:#888}.f-proof dd{margin:0;color:#cbd5e1}
 .f-proof dd pre{margin:0;white-space:pre-wrap;word-break:break-all;font-size:12px}
 .f-fix{margin:6px 0 0;color:#a7f3d0;font-size:14px}
+.f-what{margin:6px 0;color:#fde68a;font-size:14px}
+.f-how{margin:6px 0 0;font-size:14px;color:#cbd5e1}
+.f-how summary{cursor:pointer;color:#a7f3d0}
+.f-code{background:#0b1220;border:1px solid #1e293b;border-radius:6px;padding:8px;overflow:auto;font-size:12px}
+.f-verify{color:#94a3b8}
 .copy-prompt{margin-top:10px;background:#1a1a1a;color:#cbd5e1;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:5px 12px;font-size:12px;cursor:pointer}.copy-prompt:hover{border-color:${ACCENT};color:${ACCENT}}
 .probe{margin-top:28px;border-top:1px solid rgba(255,255,255,0.08);padding-top:16px}
 .probe h2{margin:0 0 6px;font-size:16px}
