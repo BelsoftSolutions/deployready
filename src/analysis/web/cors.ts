@@ -47,6 +47,18 @@ function matchAllRegex(n: N): boolean {
   return x?.type === 'RegExpLiteral' && /^(?:\^?\.[*+]\$?|\^?\(\.\*\)\$?)$/.test(x.pattern);
 }
 
+/** The node sits in an OPTIONS handler: `app.options(path, ...)` or `if (req.method === 'OPTIONS')`. */
+function inPreflight(ancestors: N[], source: string): boolean {
+  return ancestors.some((a) => {
+    if (a.type === 'CallExpression') {
+      const c = unwrap(a.callee);
+      return c.type === 'MemberExpression' && !c.computed && c.property?.name === 'options';
+    }
+    if (a.type === 'IfStatement') return /['"]OPTIONS['"]/i.test(snippet(source, a.test, 120));
+    return false;
+  });
+}
+
 export function corsJs(relPath: string, source: string): Finding[] {
   if (!isJsPath(relPath)) return [];
   if (!/access-control-allow-origin|cors/i.test(source)) return [];
@@ -57,8 +69,11 @@ export function corsJs(relPath: string, source: string): Finding[] {
     node: N;
     line: number;
     evidence: string;
+    /** Set only inside an OPTIONS (preflight) handler. */
+    preflight?: boolean;
   }
   const hits: Hit[] = [];
+  let allowlistMiddleware = false;
   let credentials = false;
 
   walk(ast.program, (n, ancestors) => {
@@ -78,7 +93,7 @@ export function corsJs(relPath: string, source: string): Finding[] {
       if (method && /^(?:setHeader|header|set|append)$/.test(method) && a0 && ACAO.test(a0) && n.arguments[1]) {
         const chain = scopeChain(ancestors, ast);
         const v = n.arguments[1];
-        if (isTainted(v, chain) && guardStrength(n, [v], ancestors, ast, { mode: 'request' }) !== 'strong') hits.push({ node: n, line: lineOf(n), evidence: snippet(source, n) });
+        if (isTainted(v, chain) && guardStrength(n, [v], ancestors, ast, { mode: 'request' }) !== 'strong') hits.push({ node: n, line: lineOf(n), evidence: snippet(source, n), preflight: inPreflight(ancestors, source) });
       }
       // cors({ origin: true }) / app.enableCors({ origin: ... }) / register(cors, { origin: ... })
       const name = callee.type === 'Identifier' ? callee.name : callee.type === 'MemberExpression' ? callee.property?.name : '';
@@ -90,6 +105,9 @@ export function corsJs(relPath: string, source: string): Finding[] {
             if (propKey(p) !== 'origin') continue;
             const v = p.type === 'ObjectMethod' ? p : unwrap(p.value);
             const chain = scopeChain(ancestors, ast);
+            if (v.type === 'ArrayExpression' || v.type === 'StringLiteral' || v.type === 'RegExpLiteral' || (isFunctionNode(v) && !acceptsEveryOrigin(v)) || (p.type === 'ObjectMethod' && !acceptsEveryOrigin(p))) {
+              if (!(v.type === 'RegExpLiteral' && matchAllRegex(v)) && !(v.type === 'StringLiteral' && v.value === '*')) allowlistMiddleware = true;
+            }
             if (isTrue(v) && v.type === 'BooleanLiteral') hits.push({ node: p, line: lineOf(p), evidence: snippet(source, p) });
             else if (matchAllRegex(v)) hits.push({ node: p, line: lineOf(p), evidence: snippet(source, p) });
             else if (v.type !== 'ObjectMethod' && !isFunctionNode(v) && isTainted(v, chain)) hits.push({ node: p, line: lineOf(p), evidence: snippet(source, p) });
@@ -123,17 +141,23 @@ export function corsJs(relPath: string, source: string): Finding[] {
 
   const out: Finding[] = [];
   const seen = new Set<number>();
+  // Reflection only in the preflight handler: the real responses carry the main middleware's headers, so with an allowlist
+  // there (or no cookie / session auth at all) a foreign site cannot read them.
+  const cookieAuth = /\bcookie|\bsession\b|express-session|passport|credentials\s*:\s*['"]include['"]/i.test(source);
   for (const h of hits) {
     if (seen.has(h.line)) continue;
     seen.add(h.line);
+    const preflightOnly = Boolean(h.preflight) && hits.every((x) => x.preflight) && (allowlistMiddleware || !cookieAuth);
     out.push(
       webFinding({
         rule: 'cors-reflected-origin',
         title: credentials ? 'CORS reflects any Origin with credentials allowed' : 'CORS reflects the request Origin',
-        severity: credentials ? 'critical' : 'warning',
+        severity: preflightOnly ? 'info' : credentials ? 'critical' : 'warning',
         file: relPath,
         line: h.line,
-        description: credentials
+        description: preflightOnly
+          ? 'The OPTIONS (preflight) handler copies the request Origin into Access-Control-Allow-Origin, but the main CORS middleware restricts origins, so real responses are not readable cross-site. Still, make the preflight use the same allowlist.'
+          : credentials
           ? 'Access-Control-Allow-Origin is copied from the request Origin while credentials are allowed. Any website a logged-in user visits can read authenticated responses from this API with their cookies.'
           : 'Access-Control-Allow-Origin is copied from the request Origin, so every website is treated as trusted. Combined with credentials or cookie auth this lets any site read private responses.',
         recommendation: 'Compare the Origin header against an explicit allowlist and only echo it back when it matches. Never combine a reflected or wildcard origin with Access-Control-Allow-Credentials: true.',

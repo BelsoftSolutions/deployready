@@ -1,0 +1,17 @@
+{
+  "description": "A SECURITY DEFINER RPC that returns one invoice only to a caller who knows its share token is a capability link, not an RLS bypass",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": false,
+      "severity": "critical"
+    },
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": true,
+      "severity": "warning",
+      "file": "supabase/migrations/20240101000000_init.sql"
+    }
+  ]
+}

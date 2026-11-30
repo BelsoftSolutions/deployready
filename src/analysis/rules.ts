@@ -144,6 +144,31 @@ function isBrowserModule(relPath: string, source: string): boolean {
 const CLIENT_SERVICE_ROLE_RE = /\b(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC)_[A-Z0-9_]*SERVICE_ROLE/;
 
 /** True when the match sits in prose (JSX text, or a string/template whose text contains whitespace). */
+/** The match sits in a `//` or block-comment line (commented-out code). */
+function isCommentedAt(line: string, index: number): boolean {
+  const t = line.trim();
+  if (/^(?:\/\/|\/\*|\*|#)/.test(t)) return true;
+  const c = line.indexOf('//');
+  return c >= 0 && c < index && !/['"`:]\s*$/.test(line.slice(0, c));
+}
+
+/** A type declaration of the variable (`readonly VITE_X: string`, `declare` / `.d.ts`), not a use of it. */
+function isTypeOnlyDeclaration(relPath: string, line: string): boolean {
+  if (/\.d\.[cm]?ts$/i.test(relPath)) return true;
+  return /^\s*(?:readonly\s+)?[A-Z][A-Z0-9_]*\??\s*:\s*(?:string|number|boolean|any|unknown|undefined)\b[\s;,|]*$/.test(line);
+}
+
+/** Within a few lines after a development-only condition (`import.meta.env.DEV`, `NODE_ENV !== 'production'`, `__DEV__`). */
+function underDevGuard(source: string, offset: number): boolean {
+  const before = source.slice(Math.max(0, offset - 700), offset).split('\n').slice(-9);
+  return before.some(
+    (l) =>
+      /\bif\b|\?|&&/.test(l) &&
+      /\bimport\.meta\.env\.DEV\b|\b__DEV__\b|NODE_ENV\s*===?\s*['"](?:development|dev|test)['"]|NODE_ENV\s*!==?\s*['"]production['"]|\bisDev(?:elopment)?\b/.test(l) &&
+      !/NODE_ENV\s*===?\s*['"]production['"]/.test(l),
+  );
+}
+
 function isProseText(span: TextSpan | null): boolean {
   if (!span) return false;
   return span.kind === 'jsx' || /\s/.test(span.text.trim());
@@ -486,6 +511,7 @@ const JS_RULES: LineRule[] = [
     re: /rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0/,
     exts: JS,
     context: 'any', // process.env['NODE_TLS_REJECT_UNAUTHORIZED'] = '0' starts inside a string
+    skip: ({ source, offset, line, index }) => isCommentedAt(line, index) || underDevGuard(source, offset),
     owasp: 'A04:2025',
     cwe: 'CWE-295',
     recommendation:
@@ -1087,7 +1113,8 @@ const GENERIC_RULES: LineRule[] = [
     ),
     context: 'any',
     // Publishable / anon / site keys, analytics ids and DSNs are public by design.
-    skip: ({ match, span }) => PUBLIC_BY_DESIGN_RE.test(match.replace(CLIENT_PREFIX_RE, '')) || isProseText(span),
+    skip: ({ match, span, line, index, relPath }) =>
+      PUBLIC_BY_DESIGN_RE.test(match.replace(CLIENT_PREFIX_RE, '')) || isProseText(span) || isCommentedAt(line, index) || isTypeOnlyDeclaration(relPath, line),
     owasp: 'A02:2025',
     cwe: 'CWE-200',
     recommendation:

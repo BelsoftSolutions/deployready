@@ -23,7 +23,7 @@ import { splitStatements, tokenize, type Token } from './lexer';
 import { alwaysTrueFor, identValue, type Expr, type Role } from './expr';
 import { appliesTo, clauseFor, coversCommand, COMMANDS, DEFAULT_EXPOSED, hasPrivilege, openings, ROLES } from './access';
 import { tableKey, triggerFunction, type DbModel, type FunctionState, type PolicyCommand, type PolicyState, type TableState, type ViewState } from './model';
-import { classifyBucket, classifyTable, columnSensitivity, words, type RlsProjectConfig, type Sensitivity } from './sensitivity';
+import { classifyBucket, classifyTable, columnLooksPrivate, columnSensitivity, words, type RlsProjectConfig, type Sensitivity } from './sensitivity';
 
 export type DeepSeverity = 'critical' | 'warning' | 'info';
 
@@ -344,6 +344,64 @@ function touchesNoUserTables(body: string): boolean {
   return true;
 }
 
+
+function splitTop(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of text) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    if (ch === ',' && depth === 0) {
+      parts.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  if (cur.trim()) parts.push(cur);
+  return parts.map((x) => x.trim()).filter(Boolean);
+}
+
+/** Argument names of a function (`_user_id uuid, _token text default ''` -> `_user_id`, `_token`). */
+function argNames(f: FunctionState): string[] {
+  return splitTop(f.args)
+    .map((a) => a.replace(/^(?:in|out|inout|variadic)\s+/i, '').trim().split(/\s+/)[0]!.replace(/"/g, '').toLowerCase())
+    .filter(Boolean);
+}
+
+/** Column names of `returns table(a int, b text)`, or null for any other return type. */
+function returnColumns(f: FunctionState): string[] | null {
+  const m = /^table\s*\(([\s\S]*)\)\s*$/i.exec(f.returns.trim());
+  if (!m) return null;
+  return splitTop(m[1]!).map((c) => c.split(/\s+/)[0]!.replace(/"/g, '').toLowerCase());
+}
+
+const OWNER_ARG_RE = /(?:^|_)(?:user|owner|account|profile|member|customer|client|tenant|org|organization|team|workspace|company)(?:_?id|_?uuid)?(?:_param)?$|^(?:p_|_)?(?:uid|user_id|owner_id)$/;
+const SECRET_ARG_RE = /(?:^|_)(?:token|secret|passcode|signature|api_?key|share_?key|access_?code|invite_?code)(?:$|_)/;
+
+/**
+ * Why a definer RPC that touches a sensitive table is only a warning, or null when it stays critical.
+ * Token-gated lookups, aggregate / public-column readers and scheduled-style jobs with no caller input
+ * are intentional patterns; reads that return private-looking columns or take a user id, and writes that
+ * take caller input, keep their critical severity.
+ */
+function softDefinerReason(f: FunctionState, hits: BodyRef[]): string | null {
+  const names = argNames(f);
+  const writes = hits.some((h) => h.write);
+  const gate = names.find((n) => SECRET_ARG_RE.test(n) && new RegExp(`\\b${n.replace(/[^\w]/g, '')}\\b`, 'i').test(f.body));
+  if (gate) return `it is gated by the secret argument "${gate}" (a capability token the caller must know)`;
+  if (!writes) {
+    const cols = returnColumns(f);
+    // A function that takes someone's id and returns anything about them is a lookup of that person: soft only when it is a *public* lookup by name.
+    const takesOwnerId = names.some((n) => OWNER_ARG_RE.test(n));
+    if (cols && cols.length && !cols.some((c) => columnLooksPrivate(c)) && (!takesOwnerId || /public/i.test(f.name))) return 'it returns only limited, non-private columns (public profile or aggregate data)';
+    if (!cols && names.length > 0 && !names.some((n) => OWNER_ARG_RE.test(n)) && /^(?:text|varchar|character varying|integer|int|bigint|numeric|boolean|bool)\b/i.test(f.returns.trim())) {
+      return 'it takes no user id and returns a single value';
+    }
+    return null;
+  }
+  return null;
+}
+
 function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<string>, out: DeepIssue[]): void {
   for (const f of model.functions.values()) {
     if (f.kind !== 'function' || !f.securityDefiner || SYSTEM_SCHEMAS.has(f.schema)) continue;
@@ -385,10 +443,11 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
       // A read-only helper that returns one boolean / number / id (has_role, is_admin, credits_left) is the
       // pattern Supabase recommends for policies: it leaks one value per call, not rows. Still worth fixing, not critical.
       const scalarOnly = SCALAR_RETURN_RE.test(f.returns);
+      const soft = worst.level === 'sensitive' ? softDefinerReason(f, hits) : null;
       out.push({
         rule: 'security-definer-rls-bypass',
         title: `RPC ${qn(f.schema, f.name)} ${worst.ref.write ? 'writes' : 'reads'} ${tname} as its owner, bypassing RLS`,
-        severity: worst.level === 'sensitive' && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
+        severity: worst.level === 'sensitive' && !soft && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
         file: f.loc.file,
         line: f.loc.line,
         cwe: 'CWE-285',
@@ -397,7 +456,8 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
           `${who(callers)} can call ${qn(f.schema, f.name)} through the API (POST /rest/v1/rpc/${f.name}) and it ${worst.ref.write ? 'changes rows' : scalarOnly ? 'returns a value computed from rows' : 'returns rows'} of ${tname} for everyone, not just the caller. ` +
           `The function is SECURITY DEFINER, so it runs as its owner and the Row-Level Security policies on ${tname} do not apply; its body never checks auth.uid() / auth.jwt(), ` +
           `so whatever ids the caller passes are trusted. ${worst.level === 'sensitive' ? `${tname} holds private data (${worst.reason}).` : `Review whether ${tname} is meant to be readable by everyone.`} ` +
-          `EXECUTE is held by ${[...f.execute].filter((r) => r !== 'service_role').join(', ')} (Postgres grants it to PUBLIC by default and Supabase to anon and authenticated).`,
+          `EXECUTE is held by ${[...f.execute].filter((r) => r !== 'service_role').join(', ')} (Postgres grants it to PUBLIC by default and Supabase to anon and authenticated).` +
+          (soft ? ` Rated warning because ${soft}; check that this is intended.` : ''),
         recommendation:
           `Make it security invoker so RLS applies (alter function ${sig} security invoker;), or keep it definer and filter by the caller inside it (where user_id = (select auth.uid())). ` +
           `If only your server calls it: ${revoke} grant execute on function ${sig} to service_role;`,
@@ -446,17 +506,26 @@ function viewChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<string>,
       if (!worst || RANK[c.level] > RANK[worst.level]) worst = { t, level: c.level, reason: c.reason };
     }
     if (!worst || worst.level === 'public') continue;
-    out.push(viewIssue(v, readers, worst));
+    out.push(viewIssue(v, readers, worst, viewExposesPrivate(v)));
   }
 }
 
-function viewIssue(v: ViewState, readers: Role[], worst: { t: TableState; level: Sensitivity; reason: string }): DeepIssue {
+/** The view's select list carries private-looking columns (email, phone, payments, per-user ids on raw rows). */
+function viewExposesPrivate(v: ViewState): boolean {
+  const o = v.outputs;
+  if (o.names.some((n) => columnLooksPrivate(n, true))) return true;
+  // `select *` hands over the raw rows of a table that is private by its name or per-user columns.
+  if (o.star && !o.aggregate) return true;
+  return false;
+}
+
+function viewIssue(v: ViewState, readers: Role[], worst: { t: TableState; level: Sensitivity; reason: string }, exposesPrivate: boolean): DeepIssue {
   const name = qn(v.schema, v.name);
   const tname = qn(worst.t.schema, worst.t.name);
   return {
     rule: 'view-rls-bypass',
     title: `${v.materialized ? 'Materialized view' : 'View'} ${name} exposes ${tname} without its RLS policies`,
-    severity: worst.level === 'sensitive' ? 'critical' : 'warning',
+    severity: worst.level === 'sensitive' && exposesPrivate ? 'critical' : 'warning',
     file: v.loc.file,
     line: v.loc.line,
     cwe: 'CWE-285',
@@ -653,7 +722,8 @@ function realtimeChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
     let why: string | null = null;
     let roles: Role[] = [];
     if (!t.rls) {
-      if (t.rlsUncertain) continue;
+      // Never created in these migrations (made in the dashboard or an earlier project): its RLS state is unknown.
+      if (t.rlsUncertain || t.stub) continue;
       why = 'it has no Row-Level Security';
       roles = ROLES.filter((r) => hasPrivilege(t, r, 'select'));
     } else {

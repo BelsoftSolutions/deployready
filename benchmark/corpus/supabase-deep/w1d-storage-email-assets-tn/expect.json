@@ -1,0 +1,16 @@
+{
+  "description": "A public bucket named like site assets (email-assets) read through a bucket-only SELECT policy is public by design",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "storage-policy-permissive",
+      "present": false,
+      "severity": "critical"
+    },
+    {
+      "rule": "storage-bucket-public",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

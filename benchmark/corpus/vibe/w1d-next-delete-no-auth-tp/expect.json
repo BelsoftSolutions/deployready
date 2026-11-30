@@ -1,0 +1,12 @@
+{
+  "description": "A Next.js DELETE route handler with no auth check anywhere",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": true,
+      "severity": "critical",
+      "file": "app/api/items/route.ts"
+    }
+  ]
+}

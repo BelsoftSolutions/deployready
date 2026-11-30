@@ -1,0 +1,16 @@
+{
+  "description": "Hard negative: the OPTIONS handler echoes the origin but the main cors middleware enforces an allowlist",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "cors-reflected-origin",
+      "present": false,
+      "severity": "critical"
+    },
+    {
+      "rule": "cors-reflected-origin",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

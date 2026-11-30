@@ -1,0 +1,12 @@
+{
+  "description": "Every origin is reflected with credentials on every response",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "cors-reflected-origin",
+      "present": true,
+      "severity": "critical",
+      "file": "server.js"
+    }
+  ]
+}

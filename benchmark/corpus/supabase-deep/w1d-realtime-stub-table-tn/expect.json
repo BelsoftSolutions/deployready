@@ -1,0 +1,11 @@
+{
+  "description": "A table that these migrations never create (made elsewhere) cannot be judged: no critical Realtime finding",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "realtime-table-exposed",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

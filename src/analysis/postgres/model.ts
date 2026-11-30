@@ -126,6 +126,8 @@ export interface ViewState {
   sources: TableState[];
   /** The defining query filters by the caller (auth.uid() / auth.jwt() / current_user). */
   callerScoped: boolean;
+  /** Names the select list exposes (lower-cased columns / aliases), and whether it has `*` or an aggregate. */
+  outputs: { names: string[]; star: boolean; aggregate: boolean };
   loc: Loc;
   grants: Map<string, Set<Privilege>>;
 }
@@ -1282,6 +1284,7 @@ class Replayer {
       securityInvoker: invoker ?? false,
       sources: this.querySources(query),
       callerScoped: callerScoped(query),
+      outputs: viewOutputs(query),
       loc: this.loc(st),
       grants: prev ? prev.grants : this.defaultGrants(schema),
     };
@@ -1635,6 +1638,33 @@ function viewOption(tokens: Token[]): boolean | null {
     return s === 'true' || s === 'on' || s === '1' || s === 'yes';
   }
   return null;
+}
+
+const AGGREGATES = new Set(['count', 'sum', 'avg', 'min', 'max', 'array_agg', 'string_agg', 'jsonb_agg', 'json_agg', 'bool_or', 'bool_and']);
+
+/** The select list of a view query: identifiers it exposes, `*`, aggregates. Conservative: unknown shapes report star. */
+function viewOutputs(q: Token[]): ViewState['outputs'] {
+  const out = { names: [] as string[], star: false, aggregate: false };
+  let k = 0;
+  while (k < q.length && !(q[k]!.type === 'word' && q[k]!.value === 'select')) k++;
+  if (k >= q.length) return { names: [], star: true, aggregate: false };
+  let depth = 0;
+  for (k++; k < q.length; k++) {
+    const t = q[k]!;
+    if (t.value === '(' && t.type === 'punct') depth++;
+    else if (t.value === ')' && t.type === 'punct') depth--;
+    else if (depth === 0 && t.type === 'word' && t.value === 'from') break;
+    if (t.type === 'word' || t.type === 'qident') {
+      const next = q[k + 1];
+      const isCall = next?.type === 'punct' && next.value === '(';
+      if (t.type === 'word' && AGGREGATES.has(t.value) && isCall) out.aggregate = true;
+      else if (!isCall) out.names.push(t.value.toLowerCase());
+    } else if (t.value === '*') {
+      const prev = q[k - 1];
+      if (!(prev?.type === 'punct' && prev.value === '(')) out.star = true;
+    }
+  }
+  return out;
 }
 
 /** The query filters by the caller: auth.uid() / auth.jwt() / current_user. */

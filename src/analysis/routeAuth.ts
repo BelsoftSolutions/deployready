@@ -20,6 +20,57 @@ export interface UnauthRoute {
   reason: 'admin' | 'delete' | 'mutating';
   /** Middleware requires a signed-in user for this path, but no admin / role check was seen. */
   signedInOnly?: boolean;
+  /** The route only touches tables whose RLS policies are admin-only (`is_admin()`), so the database backstops it. */
+  rlsBacked?: string[];
+}
+
+export interface RouteAuthOptions {
+  /** Table (lower-case name) -> the commands (select / insert / update / delete) whose every RLS policy requires an admin check. */
+  adminOnlyTables?: Map<string, Set<string>>;
+}
+
+/** A Next.js route file that only re-exports a Hono app's handler (`export { handler as GET, ... }`). */
+function isHonoMount(src: string | undefined): boolean {
+  if (!src) return false;
+  return /hono\/vercel|@hono\/(?:vercel|node-server)/.test(src) && /\bhandle\s*\(/.test(src) && /export\s*\{[^}]*\bas\s+(?:GET|POST|PUT|PATCH|DELETE|ALL)\b/.test(src);
+}
+
+/** Some Hono app in the project mounts an auth / session middleware (`app.use(...session...)`, a guard call). */
+function honoAppUsesAuth(sources: Map<string, string>): boolean {
+  for (const src of sources.values()) {
+    if (!/new\s+(?:OpenAPI)?Hono\b|\bHono\s*[<(]/.test(src)) continue;
+    if (/\.use\s*\([^)]{0,200}(?:session|auth|jwt|bearer|api-?key)/i.test(src) || GUARD_RE.test(src)) return true;
+  }
+  // Middleware defined in its own module and attached per route: `app.get('/x', withRequireSession, ...)`.
+  return [...sources.values()].some((src) => /\bcreateMiddleware\s*\(/.test(src) && /(?:session|auth|jwt|bearer|api-?key)/i.test(src));
+}
+
+const FROM_TABLE_RE = /\.from\s*\(\s*(?:(["'`])([\w.]+)\1|([A-Za-z_$][\w$.]*))\s*\)/g;
+
+/** Tables a handler reads or writes through `.from('t')` / `.from(Tables.T)`, constants resolved from the project sources. */
+function tablesOf(text: string, sources: Map<string, string>): string[] | null {
+  const out = new Set<string>();
+  FROM_TABLE_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = FROM_TABLE_RE.exec(text)) !== null) {
+    if (m[2]) {
+      out.add(m[2].split('.').pop()!.toLowerCase());
+      continue;
+    }
+    const member = m[3]!.split('.').pop()!;
+    const re = new RegExp(`\\b${member.replace(/\$/g, '\\$')}\\b\\s*[:=]\\s*(["'\`])([\\w]+)\\1`);
+    let found: string | null = null;
+    for (const src of sources.values()) {
+      const c = re.exec(src);
+      if (c) {
+        found = c[2]!.toLowerCase();
+        break;
+      }
+    }
+    if (!found) return null;
+    out.add(found);
+  }
+  return out.size ? [...out] : null;
 }
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -179,12 +230,13 @@ export function nextMiddlewareGuards(sources: Map<string, string>): RegExp[] {
   return out;
 }
 
-export function unauthenticatedRoutes(routes: Route[], sources: Map<string, string>): UnauthRoute[] {
+export function unauthenticatedRoutes(routes: Route[], sources: Map<string, string>, opts: RouteAuthOptions = {}): UnauthRoute[] {
   const code = routes.filter((r) => r.source !== 'openapi');
   const projectUsesAuth = code.some((r) => r.guarded) || [...sources.values()].some((s) => GUARD_RE.test(s));
   const aliases = authAliases(sources);
   const middleware = nextMiddlewareGuards(sources);
   const publicOnly = nextMiddlewarePublicOnly(sources);
+  const honoAuth = honoAppUsesAuth(sources);
   const out: UnauthRoute[] = [];
   const seen = new Set<string>();
 
@@ -198,6 +250,8 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     if (!admin && method !== 'DELETE' && (!projectUsesAuth || PUBLIC_POST_RE.test(r.path))) continue;
     if (handlerHasGuard(r, sources.get(r.file), aliases)) continue;
     if (middleware.some((re) => re.test(r.path))) continue;
+    // A catch-all that only hands every request to a Hono app: the app's own routes carry the auth middleware.
+    if (honoAuth && isHonoMount(sources.get(r.file))) continue;
     // Middleware requires sign-in for every non-public path: only an admin path can still be missing its role check.
     const signedIn = publicOnly !== null && /^\//.test(r.path) && !publicOnly.some((re) => re.test(r.path)) && /(?:^|\/)(?:src\/)?(?:app|pages)\//.test(r.file);
     if (signedIn && !admin) continue;
@@ -206,6 +260,16 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     if (seen.has(key)) continue;
     seen.add(key);
     const reason = admin ? 'admin' : method === 'DELETE' ? 'delete' : 'mutating';
+    // Only touches tables whose RLS policies are all admin-only: a non-admin caller gets no rows / no writes from the database.
+    const admins = opts.adminOnlyTables;
+    if (admins && admins.size > 0 && /(?:^|\/)route\.[jt]sx?$/.test(r.file)) {
+      const tables = tablesOf(sources.get(r.file) ?? '', sources);
+      const cmd = ({ GET: 'select', POST: 'insert', PUT: 'update', PATCH: 'update', DELETE: 'delete' } as Record<string, string>)[method];
+      if (tables && cmd && tables.every((t) => admins.get(t)?.has(cmd))) {
+        out.push({ route: r, severity: 'warning', reason, rlsBacked: tables });
+        continue;
+      }
+    }
     if (signedIn) out.push({ route: r, severity: 'warning', reason, signedInOnly: true });
     else out.push({ route: r, severity: reason === 'mutating' ? 'warning' : 'critical', reason });
   }

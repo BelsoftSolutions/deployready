@@ -1,0 +1,11 @@
+{
+  "description": "Hard negative: the Next catch-all only hands requests to a Hono app whose routes sit behind a session middleware",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

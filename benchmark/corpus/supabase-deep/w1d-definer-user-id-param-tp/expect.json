@@ -1,0 +1,12 @@
+{
+  "description": "A SECURITY DEFINER RPC takes a user id and returns that user's invoices to anyone (no auth.uid() check)",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": true,
+      "severity": "critical",
+      "file": "supabase/migrations/20240101000000_init.sql"
+    }
+  ]
+}

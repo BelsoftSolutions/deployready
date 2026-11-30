@@ -231,7 +231,7 @@ export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue
       if (readOnlyList && !verdict.reason.startsWith('listed in') && !list.some((o) => o.why.includes('compares'))) {
         const private_ = looksPrivateByNameOrColumns(t);
         if (severity === 'critical' && !private_) severity = 'warning';
-        else if (severity === 'warning' && verdict.level === 'unknown' && private_) severity = 'critical';
+        else if (severity === 'warning' && verdict.level === 'unknown' && private_ && !verdict.reason.startsWith('config / settings')) severity = 'critical';
       }
       // The public-by-design signal lowers it one more level.
       if (pbd) severity = severity === 'critical' ? 'warning' : 'info';
