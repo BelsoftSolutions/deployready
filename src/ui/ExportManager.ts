@@ -9,10 +9,14 @@ import { isNote, isNonScored, isUnverified } from '../analysis/ScoreCalculator';
 import { SCORE_DISCLAIMER } from '../core/releaseState';
 import type { Finding, ScanReport, Severity } from '../types';
 import { sanitizeReport } from './sanitize';
+import { contextFromReport, explainFinding } from '../analysis/explain';
+import type { ExplainContext } from '../analysis/explain';
 import { authzMarkdown } from '../active/authzReport';
 import { COMMON_PATH_TITLE, OUTCOME_LABEL, capLine, commonPathReport, controlLine, guessedFindings, isGuessed } from './commonPathSection';
 
 export class ExportManager {
+  private static ctx: ExplainContext = {};
+
   /** Write `deployready-report.md` to `outDir`; returns the path written. */
   static async saveMarkdown(report: ScanReport, outDir: string): Promise<string> {
     const file = path.join(outDir, 'deployready-report.md');
@@ -29,6 +33,7 @@ export class ExportManager {
 
   static toMarkdown(raw: ScanReport): string {
     const report = sanitizeReport(raw);
+    ExportManager.ctx = contextFromReport(report);
     const lines: string[] = [];
     lines.push(`# DeployReady Report`);
     lines.push('');
@@ -140,6 +145,12 @@ export class ExportManager {
     }
     out.push(`- **Description:** ${f.description}`);
     out.push(`- **Fix:** ${f.recommendation}`);
+    if (!isNonScored(f)) {
+      const x = explainFinding(f, ExportManager.ctx);
+      out.push(`- **What can happen:** ${x.whatCanHappen}`);
+      out.push('- **How to fix:**', '', ...x.fix.split('\n').map((l) => (l ? `  ${l}` : l)), '');
+      out.push(`- **How DeployReady verifies it:** ${x.verify}`);
+    }
     out.push('');
     return out;
   }

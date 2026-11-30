@@ -23,6 +23,8 @@ import type { Readiness } from './readiness';
 import type { CoverageArea, Finding, Proof, ReleaseAssessment, ScanReport } from '../types';
 import { SCORE_DISCLAIMER, withRelease } from '../core/releaseState';
 import { redact, redactDeep } from '../utils/redact';
+import { contextFromReport, explainFinding } from '../analysis/explain';
+import type { ExplainContext } from '../analysis/explain';
 import { confinePath, realRoot } from './paths';
 import { supabaseCheck } from './supabase';
 import type { SupabaseCheckResult } from './supabase';
@@ -54,6 +56,8 @@ export interface FindingSummary {
   evidence?: string;
   proof?: Finding['proof'];
   note?: boolean;
+  /** One plain-English sentence on the concrete consequence (0.8.0). */
+  whatCanHappen?: string;
 }
 
 export interface ScanResult extends Readiness {
@@ -144,7 +148,7 @@ export class DeployReadyTools {
       target: entry.target,
       dynamic: entry.dynamic,
       ...assess(entry.report.findings),
-      findings: entry.report.findings.map(summarize),
+      findings: entry.report.findings.map((f) => summarize(f, contextFromReport(entry.report))),
       hint: next,
       dataNotice: DATA_NOTICE,
     };
@@ -175,13 +179,16 @@ export class DeployReadyTools {
   private async getFindingRaw(args: { id: string; path?: string }): Promise<Record<string, unknown>> {
     const { entry, finding } = this.find(args.id, args.path);
     const out: Record<string, unknown> = {
-      ...summarize(finding),
+      ...summarize(finding, contextFromReport(entry.report)),
+      whatCanHappen: explainFinding(finding, contextFromReport(entry.report)).whatCanHappen,
+      verify: explainFinding(finding, contextFromReport(entry.report)).verify,
       dataNotice: DATA_NOTICE,
       category: finding.category,
       description: finding.description,
       fixPrompt: buildFixPrompt(finding),
       fix: {
         recommendation: finding.recommendation,
+        steps: explainFinding(finding, contextFromReport(entry.report)).fix,
         owasp: finding.owasp,
         cwe: finding.cwe,
         deterministicFixAvailable: FixManager.autoFixable(finding),
@@ -269,7 +276,7 @@ export class DeployReadyTools {
     return {
       target,
       ...assess(report.findings),
-      openCritical: report.findings.filter((f) => !isNonScored(f) && f.severity === 'critical').map(summarize),
+      openCritical: report.findings.filter((f) => !isNonScored(f) && f.severity === 'critical').map((f) => summarize(f, contextFromReport(report))),
       ...(report.release ? { release: report.release, releaseLine: report.release.line } : {}),
       ...(report.coverage ? { coverage: report.coverage } : {}),
       scoreNote: SCORE_DISCLAIMER,
@@ -277,7 +284,7 @@ export class DeployReadyTools {
   }
 }
 
-function summarize(f: Finding): FindingSummary {
+function summarize(f: Finding, ctx?: ExplainContext): FindingSummary {
   const ev = f.evidence && f.evidence.length > EVIDENCE_MAX ? f.evidence.slice(0, EVIDENCE_MAX) + '…' : f.evidence;
   return redactDeep({
     id: f.id,
@@ -291,6 +298,7 @@ function summarize(f: Finding): FindingSummary {
     evidence: ev,
     proof: f.proof,
     note: f.note ? true : undefined,
+    whatCanHappen: f.note ? undefined : explainFinding(f, ctx).whatCanHappen,
   });
 }
 
