@@ -1,0 +1,10 @@
+{
+  "description": "Authenticated server action deletes an order by a client-supplied id only",
+  "expected": [
+    {
+      "rule": "idor-missing-ownership-check",
+      "present": true,
+      "file": "app/actions.ts"
+    }
+  ]
+}

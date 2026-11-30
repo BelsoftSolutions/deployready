@@ -8,6 +8,7 @@ import { FIREBASE_RULES } from './firebase';
 import { INFRA_RULES } from './infra';
 import { PAYMENT_AI_RULES } from './payments_ai';
 import { SUPABASE_RULES } from './supabase';
+import { VULN_RULES } from './vuln';
 import type { ExplainContext, Explanation, Flavor, RuleTemplate } from './types';
 
 export type { ExplainContext, Explanation, Flavor, RuleTemplate } from './types';
@@ -18,6 +19,7 @@ export const RULE_EXPLANATIONS: Readonly<Record<string, RuleTemplate>> = {
   ...CODE_RULES,
   ...PAYMENT_AI_RULES,
   ...INFRA_RULES,
+  ...VULN_RULES,
 };
 
 const STATIC_VERIFY = 'Run `deployready verify <id>`; it re-scans the code and confirms this finding is gone.';

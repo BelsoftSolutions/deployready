@@ -1,0 +1,9 @@
+{
+  "description": "Flask route uses secure_filename before opening",
+  "expected": [
+    {
+      "rule": "path-traversal",
+      "present": false
+    }
+  ]
+}

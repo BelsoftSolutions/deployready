@@ -1,0 +1,10 @@
+{
+  "description": "Edge Function reads a table named by the request body with the service-role client",
+  "expected": [
+    {
+      "rule": "supabase-filter-injection",
+      "present": true,
+      "file": "supabase/functions/export/index.ts"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "Server action writes an upload under the client-supplied file name",
+  "expected": [
+    {
+      "rule": "path-traversal",
+      "present": true,
+      "file": "app/actions.ts"
+    }
+  ]
+}

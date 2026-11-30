@@ -1,0 +1,9 @@
+{
+  "description": "Server action stores the upload under a generated name",
+  "expected": [
+    {
+      "rule": "path-traversal",
+      "present": false
+    }
+  ]
+}

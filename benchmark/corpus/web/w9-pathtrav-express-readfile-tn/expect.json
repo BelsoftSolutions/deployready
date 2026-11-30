@@ -1,0 +1,9 @@
+{
+  "description": "Same handler reduces the name to its basename and checks containment",
+  "expected": [
+    {
+      "rule": "path-traversal",
+      "present": false
+    }
+  ]
+}

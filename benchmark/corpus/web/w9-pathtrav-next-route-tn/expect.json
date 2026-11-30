@@ -1,0 +1,9 @@
+{
+  "description": "Next route handler only serves names from an allowlist",
+  "expected": [
+    {
+      "rule": "path-traversal",
+      "present": false
+    }
+  ]
+}

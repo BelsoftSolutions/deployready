@@ -1,0 +1,10 @@
+{
+  "description": "Express sendFile with a path built from a route param",
+  "expected": [
+    {
+      "rule": "path-traversal",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

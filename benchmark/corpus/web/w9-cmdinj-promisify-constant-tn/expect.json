@@ -1,0 +1,9 @@
+{
+  "description": "promisify(exec) over a constant command",
+  "expected": [
+    {
+      "rule": "command-injection",
+      "present": false
+    }
+  ]
+}
