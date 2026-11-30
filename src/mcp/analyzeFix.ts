@@ -56,6 +56,8 @@ export async function runAnalyzeFix(
     logger.success(`Fixed: ${a.title} (${a.file ?? ''}${a.line ? ':' + a.line : ''}); backup: ${a.backup ?? 'none'}`);
   }
   for (const s of result.skipped) logger.warn(`Skipped: ${s.title}: ${s.message}`);
+  for (const t of result.tests ?? []) logger.success(`Regression test written: ${t} (edit freely)`);
+  for (const n of result.testNotes ?? []) logger.info(`--fix: ${n}`);
 
   if (result.applied.length === 0) {
     return { report, fix: { ...result, scoreBefore: report.score, scoreAfter: report.score } };

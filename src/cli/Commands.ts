@@ -30,7 +30,7 @@ import { getVersion } from '../utils/version';
 import { renderTokenHelp } from '../active/tokenHelp';
 import { projectDeclaresIdentities } from '../active/projectConfig';
 import { assertLoopback } from '../dynamic/httpClient';
-import { initPolicy } from '../active/policyInit';
+import { runPolicyInit } from '../analysis/policyDraft';
 import { CodeParser } from '../parser/CodeParser';
 import { FileWalker } from '../utils/FileWalker';
 import { runAnalyzeFix } from '../mcp/analyzeFix';
@@ -337,13 +337,15 @@ export function buildProgram(): Command {
       await guard(async () => {
         const root = await FileWalker.resolveRoot(path);
         const graph = await CodeParser.analyze(root);
-        const res = await initPolicy(root, graph.routes, { force: opts.force === true, print: opts.print === true });
+        const res = await runPolicyInit(root, graph.routes, { force: opts.force === true, print: opts.print === true });
         if (!res.written) {
           process.stdout.write(res.json);
+          logger.stderr(`Summary: ${res.summary}.`);
           return;
         }
         logger.success(`Wrote a DRAFT policy (${res.resources} resource(s), ${res.excluded} route(s) excluded) to ${res.file}.`);
-        logger.warn('Every access level is a guess from the route name. Review it, fill in identities (tokenEnv, params, objects), set "draft": false, then run `deployready analyze --active --dry-run` to see the matrix plan.');
+        logger.info(`Summary: ${res.summary}.`);
+        logger.warn('Each access level comes with a confidence and an evidence line (route names plus the data model). Review it, fill in identities (tokenEnv, params, objects), set "draft": false, then run `deployready analyze --active --dry-run` to see the matrix plan.');
       });
     });
 
