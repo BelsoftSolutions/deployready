@@ -21,6 +21,9 @@ inputs:
   sarif:
     description: Upload SARIF to GitHub code scanning (needs security-events write).
     default: 'true'
+  pr-mode:
+    description: On pull_request events, scan only the changed files (plus their importers) and report only findings that are new versus the base branch (needs the base branch history; the action fetches it). Set to false for a full scan on every event.
+    default: 'true'
   args:
     description: Extra CLI arguments appended to the analyze command (space separated).
     default: ''
@@ -52,6 +55,9 @@ runs:
         DR_FAIL_ON: ${{ inputs.fail-on }}
         DR_VERSION: ${{ inputs.version }}
         DR_ARGS: ${{ inputs.args }}
+        DR_PR_MODE: ${{ inputs.pr-mode }}
+        DR_EVENT: ${{ github.event_name }}
+        DR_BASE_REF: ${{ github.base_ref }}
       run: |
         set +e
         case "$DR_FAIL_ON" in critical|warning|info|none) ;; *) echo "::error::Invalid fail-on: $DR_FAIL_ON"; exit 1 ;; esac
@@ -59,8 +65,17 @@ runs:
         # Extra args are split on whitespace and never passed through a shell.
         # shellcheck disable=SC2206
         extra=($DR_ARGS)
+        # PR mode: compare with origin/<base> and report only new findings; any failure falls back to a full scan.
+        diff_args=()
+        if [ "$DR_PR_MODE" = "true" ] && [ "$DR_EVENT" = "pull_request" ] && printf '%s' "$DR_BASE_REF" | grep -Eq '^[A-Za-z0-9._/-]+$'; then
+          if git fetch --no-tags --depth=1000 origin "+refs/heads/${DR_BASE_REF}:refs/remotes/origin/${DR_BASE_REF}" >/dev/null 2>&1; then
+            diff_args=(--diff "origin/${DR_BASE_REF}")
+          else
+            echo "::warning::DeployReady PR mode: could not fetch origin/${DR_BASE_REF}; running a full scan."
+          fi
+        fi
         npx -y "deployready@${DR_VERSION}" analyze "$DR_PATH" --json --no-dynamic --no-ai \
-          --fail-on "$DR_FAIL_ON" --sarif deployready.sarif "${extra[@]}" > deployready.json
+          --fail-on "$DR_FAIL_ON" --sarif deployready.sarif "${diff_args[@]}" "${extra[@]}" > deployready.json
         code=$?
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
         echo "DR_EXIT_CODE=$code" >> "$GITHUB_ENV"

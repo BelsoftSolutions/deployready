@@ -43,7 +43,14 @@ function buildSummary(report, opts) {
     : code === 3
       ? 'gate failed: insufficient evidence (a required check errored or did not run)'
       : `gate failed (fail-on: ${o.failOn || report.failOn || 'critical'}${report.failOnReleaseState ? `, fail-on-release-state: ${report.failOnReleaseState}` : ''})`;
-  lines.push(`**Score: ${report.score}/100** - ${gate}`, '');
+  const d = report.diff && typeof report.diff === 'object' ? report.diff : null;
+  if (d) {
+    const nChanged = Array.isArray(d.changed) ? d.changed.length : 0;
+    lines.push(`**PR mode: new findings only** (${nChanged} changed file(s) vs \`${esc(d.base)}\`) - ${gate}`, '');
+    for (const n of Array.isArray(d.notes) ? d.notes : []) lines.push(`_${esc(n)}_`, '');
+  } else {
+    lines.push(`**Score: ${report.score}/100** - ${gate}`, '');
+  }
   const rel = report.release;
   if (rel && typeof rel === 'object' && rel.line) lines.push(`**${esc(rel.line)}**`, '');
   lines.push(
@@ -69,7 +76,7 @@ function buildSummary(report, opts) {
   const unverified = (Array.isArray(report.findings) ? report.findings : []).filter((f) => f.unverified).length;
   if (unverified) lines.push(`${unverified} unverified AI suggestion(s) not counted above: review them in the full report.`, '');
   if (findings.length === 0) {
-    lines.push('No confirmed findings in the areas tested.');
+    lines.push(d ? 'No new findings in this pull request.' : 'No confirmed findings in the areas tested.');
   } else {
     lines.push(`### Top ${Math.min(TOP_N, findings.length)} of ${findings.length} findings`, '', '| Severity | Finding | Location |', '| --- | --- | --- |');
     for (const f of findings.slice(0, TOP_N)) {
