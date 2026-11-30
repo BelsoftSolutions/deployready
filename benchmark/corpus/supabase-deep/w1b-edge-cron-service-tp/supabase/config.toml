@@ -1,0 +1,4 @@
+project_id = "demo"
+
+[functions.nightly-cleanup]
+verify_jwt = false

@@ -24,10 +24,10 @@ describe('supabase-service-role: server paths, generated types, test utilities',
   });
   it('test utilities are test code', async () => {
     expect(isTestPath('src/test-utils/supabase-test-client.ts')).toBe(true);
-    expect(await sev('src/test-utils/supabase-test-client.ts', ADMIN)).toEqual(['info']);
+    expect(await sev('src/test-utils/supabase-test-client.ts', ADMIN)).toEqual([]);
   });
-  it('an ambiguous lib module and a client component still warn', async () => {
-    expect(await sev('lib/supabase.ts', ADMIN)).toEqual(['warning']);
+  it('an ambiguous lib module is info (an unprefixed env read is never inlined); a client component still warns', async () => {
+    expect(await sev('lib/supabase.ts', ADMIN)).toEqual(['info']);
     expect(await sev('src/components/Admin.tsx', "'use client';\n" + ADMIN)).toEqual(['warning']);
   });
 });

@@ -1,0 +1,18 @@
+{
+  "description": "An anon-callable SECURITY DEFINER function deletes rows with no check of the caller",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-exposed",
+      "present": true,
+      "file": "supabase/migrations/20240101000000_init.sql",
+      "severity": "warning"
+    },
+    {
+      "rule": "rls-not-enabled",
+      "present": true,
+      "file": "supabase/migrations/20240101000000_init.sql",
+      "severity": "critical"
+    }
+  ]
+}

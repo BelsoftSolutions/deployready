@@ -13,6 +13,7 @@
 import { classifySinkValue } from './xssSource';
 import type { Category, Severity } from '../types';
 import type { CodeContext, TextSpan } from './codeContext';
+import { isScriptPath, isTestPath } from '../utils/pathContext';
 
 /** What a rule's `skip` / `refine` sees about one regex match. */
 export interface RuleContext {
@@ -105,10 +106,31 @@ export function isServerOnlyModule(relPath: string, source: string): boolean {
 const JS = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'];
 const PY = ['.py'];
 
+/** Mock / dev / fixture servers: not deployed, so `*` there is convenience. */
+const CORS_DEV_PATH_RE = /(?:^|\/)(?:mocks?|mock-[\w-]+|[\w-]+-mock|dev-server|devserver|playground|sandbox|stubs?)\/|(?:^|[\/.-])(?:mock|dev|stub)[-.]?(?:server|api)\.[cm]?[jt]s$|(?:^|\/)(?:vite|webpack|next|vue|rollup)\.config\.[cm]?[jt]s$/i;
+/** `*` next to credentials (the header or the cors package option). */
+const CORS_CREDENTIALS_RE = /Access-Control-Allow-Credentials|\bcredentials\s*:\s*true\b|\bwithCredentials\b/i;
+/** The API authenticates with a cookie or a server session, which a stranger's page could ride on. */
+const CORS_COOKIE_AUTH_RE = /\b(?:req|request)\.cookies\b|\bres\.cookie\s*\(|\bcookies\s*\(\s*\)|express-session|cookie-session|cookie-parser|getServerSession|\bset-cookie\b|\biron-session\b|\bpassport\.session\b/i;
+
 
 /** Names that are public by design even with a NEXT_PUBLIC_/VITE_ prefix (checked after the prefix). */
 const PUBLIC_BY_DESIGN_RE = /PUBLISHABLE|ANON_KEY|PUBLIC_KEY|SITE_KEY|MEASUREMENT_ID|(?:^|_)GA_ID|GTM_ID|POSTHOG_KEY|SENTRY_DSN|MAPBOX_TOKEN|USERBACK_(?:ACCESS_)?TOKEN/;
 const CLIENT_PREFIX_RE = /^(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC)_/;
+
+/** Paths that never ship to a browser even when they hold no `server` segment: edge/cron/worker/migration code and CLIs. */
+const NON_BROWSER_PATH_RE = /(?:^|\/)(?:supabase\/functions|netlify\/functions|workers?|cron|jobs?|migrations?|seeds?|cli|bin)\//i;
+/** Files that only read env names into a validator (t3 `createEnv`, zod / envalid / envsafe schemas): they name the variable, they do not use the key. */
+function isEnvValidationFile(relPath: string, source: string): boolean {
+  if (/(?:^|\/)(?:env|environment|config|constants?)(?:\.[\w-]+)*\.[cm]?[jt]s$/i.test(relPath) && /\b(?:z\.|createEnv\s*\(|cleanEnv\s*\(|envsafe\s*\(|Joi\.|process\.env|Deno\.env)/.test(source)) return true;
+  return /\bcreateEnv\s*\(|\bcleanEnv\s*\(|\benvsafe\s*\(/.test(source);
+}
+/** Code a browser bundle can contain: a 'use client' file, or a module that talks to the DOM / reads `import.meta.env`. */
+function isBrowserModule(relPath: string, source: string): boolean {
+  if (/^\s*['"]use client['"]/m.test(source)) return true;
+  if (/\bimport\.meta\.env\b|\bwindow\.|\bdocument\.|\blocalStorage\b/.test(source)) return true;
+  return /\.[jt]sx$/i.test(relPath) && /\bfrom\s+['"]react['"]/.test(source) && !/\bimport\s+['"]server-only['"]/.test(source) && /(?:^|\/)(?:components|hooks|views|src\/(?:pages|App))/.test(relPath);
+}
 
 const CLIENT_SERVICE_ROLE_RE = /\b(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC)_[A-Z0-9_]*SERVICE_ROLE/;
 
@@ -389,10 +411,17 @@ const JS_RULES: LineRule[] = [
     context: 'any', // the header name is itself a string
     // Supabase Edge Functions authenticate with the Authorization bearer token, which another site does not have;
     // `*` is the documented setting there (browsers never send cookies to a `*` origin).
-    refine: ({ relPath }) =>
-      /(?:^|\/)supabase\/functions\//.test(relPath)
-        ? { severity: 'info', title: 'CORS allows any origin (*) on a Supabase Edge Function (fine with bearer-token auth)' }
-        : undefined,
+    // Elsewhere `*` is only a problem when the response can carry the caller's credentials: the credentials header /
+    // `credentials: true`, or a cookie / session authenticated API. A bearer-token or public API with `*` exposes
+    // nothing a stranger's page could use, and mock / dev servers are not deployed.
+    refine: ({ relPath, source }) => {
+      if (/(?:^|\/)supabase\/functions\//.test(relPath)) {
+        return { severity: 'info', title: 'CORS allows any origin (*) on a Supabase Edge Function (fine with bearer-token auth)' };
+      }
+      if (CORS_DEV_PATH_RE.test(relPath)) return { severity: 'info', title: 'CORS allows any origin (*) in a mock / dev server' };
+      if (CORS_CREDENTIALS_RE.test(source) || CORS_COOKIE_AUTH_RE.test(source)) return undefined;
+      return { severity: 'info', title: 'CORS allows any origin (*) on an API without credentials or cookie sessions (fine for public or bearer-token APIs)' };
+    },
     owasp: 'A02:2025',
     cwe: 'CWE-942',
     recommendation:
@@ -829,12 +858,26 @@ const GENERIC_RULES: LineRule[] = [
       /\.sql$/i.test(relPath) ||
       isProseText(span) ||
       SUPABASE_TYPES_FILE_RE.test(relPath) ||
-      (!CLIENT_ENV_RE.test(line) && (isServerOnlyModule(relPath, source) || SERVER_PATH_RE.test(relPath))),
+      (!CLIENT_ENV_RE.test(line) &&
+        (isServerOnlyModule(relPath, source) ||
+          SERVER_PATH_RE.test(relPath) ||
+          isTestPath(relPath) ||
+          isScriptPath(relPath) ||
+          NON_BROWSER_PATH_RE.test(relPath) ||
+          isEnvValidationFile(relPath, source))),
     // A service_role key behind a NEXT_PUBLIC_/VITE_ name is inlined into the public bundle: that is a leak, not a review item.
-    refine: ({ line }) =>
-      CLIENT_SERVICE_ROLE_RE.test(line)
-        ? { severity: 'critical', title: 'Supabase service_role key exposed to the browser through a public environment variable' }
-        : undefined,
+    // Otherwise it only matters in code that is bundled for the browser (a 'use client' file, a Vite module); an unprefixed env
+    // read (`process.env.SUPABASE_SERVICE_ROLE_KEY`) is never inlined by Next or Vite, so a file we cannot place is only info.
+    refine: ({ line, relPath, source }) => {
+      if (CLIENT_SERVICE_ROLE_RE.test(line)) {
+        return { severity: 'critical', title: 'Supabase service_role key exposed to the browser through a public environment variable' };
+      }
+      if (isBrowserModule(relPath, source)) return undefined;
+      return {
+        severity: 'info',
+        title: 'Supabase service_role key referenced in a module that does not look browser-bundled (check that no client component imports it)',
+      };
+    },
     owasp: 'A01:2025',
     cwe: 'CWE-269',
     recommendation:

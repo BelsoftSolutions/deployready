@@ -1,0 +1,10 @@
+{
+  "description": "An env validator only names the variable; nothing uses the key",
+  "expected": [
+    {
+      "rule": "supabase-service-role",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

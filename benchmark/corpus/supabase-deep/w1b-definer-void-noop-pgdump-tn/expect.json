@@ -1,0 +1,16 @@
+{
+  "description": "pg_dump quoting twin of w1b-definer-void-noop-tn",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-exposed",
+      "present": true,
+      "severity": "info"
+    },
+    {
+      "rule": "security-definer-exposed",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

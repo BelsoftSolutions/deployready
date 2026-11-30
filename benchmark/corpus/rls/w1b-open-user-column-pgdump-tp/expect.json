@@ -1,0 +1,12 @@
+{
+  "description": "pg_dump quoting twin of w1b-open-user-column-tp",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-permissive-policy",
+      "present": true,
+      "file": "supabase/migrations/20240101000000_init.sql",
+      "severity": "critical"
+    }
+  ]
+}

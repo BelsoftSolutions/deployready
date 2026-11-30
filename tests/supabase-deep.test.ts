@@ -280,10 +280,11 @@ describe('supabase/edgeFunctions', () => {
     ]);
   });
 
-  it('service role + no auth = critical; anon-only data access = warning; no data access = nothing', () => {
+  it('service role + no auth = critical; anon-only read = info, anon-only write = warning; no data access = nothing', () => {
     const run = (src: string) => analyzeEdgeFunctions('supabase/config.toml', parseFunctionsToml(toml), [fn('hook', src)]);
     expect(run(SERVICE + "Deno.serve(async (req) => { await admin.from('orders').update({ paid: true }); return new Response('ok'); });").findings.map((f) => f.severity)).toEqual(['critical']);
-    expect(run("const c = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!); Deno.serve(async () => { await c.from('orders').select('*'); return new Response('ok'); });").findings.map((f) => f.severity)).toEqual(['warning']);
+    expect(run("const c = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!); Deno.serve(async () => { await c.from('orders').select('*'); return new Response('ok'); });").findings.map((f) => f.severity)).toEqual(['info']);
+    expect(run("const c = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!); Deno.serve(async () => { await c.from('orders').insert({ a: 1 }); return new Response('ok'); });").findings.map((f) => f.severity)).toEqual(['warning']);
     expect(run("Deno.serve(() => new Response('hello'));").findings).toEqual([]);
   });
 

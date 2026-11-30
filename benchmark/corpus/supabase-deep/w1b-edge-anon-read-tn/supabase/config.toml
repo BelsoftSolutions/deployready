@@ -1,0 +1,4 @@
+project_id = "demo"
+
+[functions.list-plans]
+verify_jwt = false

@@ -373,10 +373,17 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
       continue;
     }
     const anon = callers.includes('anon');
+    // Not a finding to act on: returns void and changes nothing, or only reads public catalogue tables.
+    const writesRows = /\b(?:insert\s+into|delete\s+from|truncate|execute)\b|\bupdate\s+[\w."]+\s+set\b/i.test(f.body);
+    const refs = bodyRefs(model, f);
+    const harmless =
+      !writesRows &&
+      !refs.some((r) => r.write) &&
+      (/^void\b/i.test(f.returns.trim()) || (refs.length > 0 && refs.every((r) => classifyTable(r.table, cfg).level === 'public')));
     out.push({
       rule: 'security-definer-exposed',
       title: `SECURITY DEFINER function ${qn(f.schema, f.name)} is callable by ${callers.join(' and ')}`,
-      severity: anon && !guarded ? 'warning' : 'info',
+      severity: anon && !guarded && !harmless ? 'warning' : 'info',
       file: f.loc.file,
       line: f.loc.line,
       cwe: 'CWE-250',
@@ -384,7 +391,8 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
       description:
         `${qn(f.schema, f.name)} is in an API-exposed schema, runs with its owner's privileges (SECURITY DEFINER) and ${who(callers)} may EXECUTE it ` +
         `via POST /rest/v1/rpc/${f.name}${guarded ? '. Its body checks the caller (auth.uid() / auth.jwt()), which is the right pattern; make sure every path does.' : ', and its body never checks who is calling.'} ` +
-        'Postgres grants EXECUTE on new functions to PUBLIC and Supabase also to anon and authenticated, so revoking from PUBLIC alone is not enough.',
+        'Postgres grants EXECUTE on new functions to PUBLIC and Supabase also to anon and authenticated, so revoking from PUBLIC alone is not enough.' +
+        (harmless ? ' It changes no rows and returns nothing or only public catalogue data, so this is informational.' : ''),
       recommendation: `If it is only used inside policies or by your server, move it to a schema the API does not expose (e.g. private) or ${revoke} Otherwise make it security invoker where possible.`,
     });
   }

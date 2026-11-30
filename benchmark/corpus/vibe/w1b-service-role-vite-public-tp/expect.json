@@ -1,0 +1,11 @@
+{
+  "description": "The service role key behind a VITE_ variable is inlined into the public bundle",
+  "expected": [
+    {
+      "rule": "supabase-service-role",
+      "present": true,
+      "file": "src/lib/supabase.ts",
+      "severity": "critical"
+    }
+  ]
+}

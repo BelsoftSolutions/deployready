@@ -1,0 +1,10 @@
+{
+  "description": "A public bearer-token JSON API with * and no cookies or credentials",
+  "expected": [
+    {
+      "rule": "cors-wildcard",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}
