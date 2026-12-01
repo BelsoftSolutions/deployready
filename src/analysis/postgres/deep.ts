@@ -321,7 +321,11 @@ function bodyChecksCaller(body: string): boolean {
   return (
     /\bauth\s*\.\s*(?:uid|jwt|role)\s*\(|\bcurrent_user\b|\bsession_user\b|\bcurrent_setting\s*\(\s*'request\.jwt/i.test(body) ||
     // A role / admin helper called in the body (`if not is_admin() then raise ...`, `has_role(auth.uid(), 'admin')`).
-    /\b(?:public\.)?(?:is_admin|is_super_?admin|is_org_admin|is_staff|has_role|has_permission|has_any_role|user_has_role|require_(?:admin|role)|is_service_role)\w*\s*\(|\bcheck_(?:admin|role|permission)s?\s*\(/i.test(body)
+    /\b(?:public\.)?(?:is_admin|is_super_?admin|is_org_admin|is_staff|has_role|has_permission|has_any_role|user_has_role|require_(?:admin|role)|is_service_role)\w*\s*\(|\bcheck_(?:admin|role|permission)s?\s*\(/i.test(body) ||
+    // An org / tenant membership helper that resolves the caller (`get_user_org_id()`, `is_org_member(org)`, `has_org_access(org)`, `current_org()`).
+    /\b(?:\w+\.)?(?:get_(?:user|my|current)_?\w*(?:org|tenant|workspace|team|company|account|business|branch)\w*|(?:current|my|user)_(?:org|tenant|workspace|team|company|client|user|staff|member|customer|profile|account|employee|business|branch)\w*|(?:is|has|can)_\w*(?:member|org|tenant|workspace|team)\w*|\w*(?:member_of|belongs_to|has_(?:org|tenant|team)_access)\w*)\s*\(/i.test(body) ||
+    // A `require_*` / `assert_*` / `ensure_*` helper (`staff_require_superadmin(...)`, `assert_caller_is_owner()`): it raises unless the caller qualifies.
+    /\b(?:\w+\.)?\w*(?:require|assert|ensure)_(?:\w*(?:admin|role|staff|owner|member|org|tenant|auth|user|caller|access|permission|manager|super)\w*)\s*\(/i.test(body)
   );
 }
 
@@ -397,13 +401,17 @@ const SECRET_ARG_RE = /(?:^|_)(?:token|secret|passcode|signature|api_?key|share_
  * are intentional patterns; reads that return private-looking columns or take a user id, and writes that
  * take caller input, keep their critical severity.
  */
+function credentialArg(f: FunctionState): string | undefined {
+  return argNames(f).find((n) => PASSWORD_ARG_RE.test(n) && new RegExp(`crypt\\s*\\(\\s*${n.replace(/[^\w]/g, '')}\\b|\\bcrypt\\s*\\([^;]{0,80}\\b${n.replace(/[^\w]/g, '')}\\b|\\b${n.replace(/[^\w]/g, '')}\\b[^;]{0,60}\\b(?:crypt|digest|check_password|verify_password)\\s*\\(`, 'i').test(f.body));
+}
+
 function softDefinerReason(f: FunctionState, hits: BodyRef[]): string | null {
   const names = argNames(f);
   const writes = hits.some((h) => h.write);
   const gate = names.find((n) => SECRET_ARG_RE.test(n) && new RegExp(`\\b${n.replace(/[^\w]/g, '')}\\b`, 'i').test(f.body));
   if (gate) return `it is gated by the secret argument "${gate}" (a capability token the caller must know)`;
   // A login / verification RPC: the caller must supply a password or PIN that the body checks with crypt() / a hash compare.
-  const cred = names.find((n) => PASSWORD_ARG_RE.test(n) && new RegExp(`crypt\\s*\\(\\s*${n.replace(/[^\w]/g, '')}\\b|\\bcrypt\\s*\\([^;]{0,80}\\b${n.replace(/[^\w]/g, '')}\\b|\\b${n.replace(/[^\w]/g, '')}\\b[^;]{0,60}\\b(?:crypt|digest|check_password|verify_password)\\s*\\(`, 'i').test(f.body));
+  const cred = credentialArg(f);
   if (cred) return `it is a login / verification function that checks the credential argument "${cred}" before returning anything`;
   if (!writes) {
     const cols = returnColumns(f);
@@ -460,10 +468,11 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
       // pattern Supabase recommends for policies: it leaks one value per call, not rows. Still worth fixing, not critical.
       const scalarOnly = SCALAR_RETURN_RE.test(f.returns);
       const soft = worst.level === 'sensitive' ? softDefinerReason(f, hits) : null;
+      const credCheck = !!credentialArg(f);
       out.push({
         rule: 'security-definer-rls-bypass',
         title: `RPC ${qn(f.schema, f.name)} ${worst.ref.write ? 'writes' : 'reads'} ${tname} as its owner, bypassing RLS`,
-        severity: isLeadCapture(f.body, hits) ? 'info' : worst.level === 'sensitive' && !soft && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
+        severity: isLeadCapture(f.body, hits) || credCheck ? 'info' : worst.level === 'sensitive' && !soft && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
         file: f.loc.file,
         line: f.loc.line,
         cwe: 'CWE-285',

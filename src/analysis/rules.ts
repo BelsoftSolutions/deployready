@@ -986,6 +986,54 @@ function refinePyExec(c: RuleContext): RuleRefinement | undefined {
   return sawOwn ? { severity: 'info', title: "exec() of the project's own source file (a loader; critical only if the code came from a request, an upload or a model)" } : undefined;
 }
 
+
+let pyTextCache: { source: string; ranges: Array<[number, number]> } | null = null;
+
+/** Offset ranges of Python comments and string literals (f-strings excluded: their braces hold code). */
+function pyTextRanges(source: string): Array<[number, number]> {
+  if (pyTextCache?.source === source) return pyTextCache.ranges;
+  const ranges: Array<[number, number]> = [];
+  const n = source.length;
+  let i = 0;
+  while (i < n) {
+    const ch = source[i]!;
+    if (ch === '#') {
+      let j = source.indexOf('\n', i);
+      if (j < 0) j = n;
+      ranges.push([i, j]);
+      i = j;
+    } else if (ch === '"' || ch === "'") {
+      let k = i - 1;
+      let prefix = '';
+      while (k >= 0 && /[a-zA-Z]/.test(source[k]!) && prefix.length < 3) prefix = source[k--]! + prefix;
+      const isF = /f/i.test(prefix);
+      const triple = source.startsWith(ch.repeat(3), i);
+      const raw = /r/i.test(prefix);
+      let j = i + (triple ? 3 : 1);
+      while (j < n) {
+        const c = source[j]!;
+        if (c === '\\' && !raw) {
+          j += 2;
+          continue;
+        }
+        if (triple ? source.startsWith(ch.repeat(3), j) : c === ch || c === '\n') break;
+        j++;
+      }
+      const end = Math.min(n, j + (triple ? 3 : 1));
+      if (!isF || triple) ranges.push([i, end]);
+      i = end;
+    } else i++;
+  }
+  pyTextCache = { source, ranges };
+  return ranges;
+}
+
+/** The offset sits in a Python comment or string literal (docstring, message text), not in code. */
+function inPyTextOrComment(source: string, offset: number): boolean {
+  return pyTextRanges(source).some(([a, b]) => offset > a && offset < b);
+}
+
+
 /** Python rules. */
 const PY_RULES: LineRule[] = [
   {
@@ -1000,6 +1048,7 @@ const PY_RULES: LineRule[] = [
     exts: PY,
     // exec() of the project's own source (a handler file it loads, a literal) is a loader, not an injection point; critical
     // stays for code that comes from a request, an uploaded file or an LLM answer.
+    skip: (c) => inPyTextOrComment(c.source, c.offset), // docstring / comment / message text that mentions exec( or eval(
     refine: refinePyExec,
     owasp: 'A05:2025',
     cwe: 'CWE-95',
@@ -1295,6 +1344,8 @@ function isServerEnvRead(relPath: string, source: string, line: string, index: n
   return /(?<![\w.])env\??\.$/.test(before) && /\bExecutionContext\b|\bPagesFunction\b|\bonRequest\w*\b|\bfetch\s*\([^)]*\benv\b|\bscheduled\s*\([^)]*\benv\b/.test(source);
 }
 
+const SQL_FILE_RE = /\.(?:sql|psql|pgsql)$/i;
+
 /** Language-agnostic rules (apply to every file). */
 const GENERIC_RULES: LineRule[] = [
   {
@@ -1308,6 +1359,7 @@ const GENERIC_RULES: LineRule[] = [
     // A value that is only ever one of the file's own literals (checked against an allowlist, picked from a literal map,
     // chosen by a ternary of literals, or a clause built from literal fragments) cannot carry input.
     skip: (c) =>
+      SQL_FILE_RE.test(c.relPath) || // SQL scripts / migrations: dollar-quoted template text and function bodies are not JS / Python string building
       PARAMETERIZED_CALL_RE.test(c.line) ||
       (c.cc !== null && !sqlStringIsBuilt(c)) ||
       (JS_FAMILY_RE.test(c.relPath) && allInterpolationsLiteralBacked(c.source, c.line)) ||

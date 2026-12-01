@@ -137,7 +137,7 @@ const CATALOGUE_WORDS = new Set([
 ]);
 /** Tables a public site writes to on every visit. */
 const TRACKING_WORDS = new Set(['analytic', 'pageview', 'visit', 'click', 'impression', 'tracking', 'event']);
-const PUBLIC_WORD_RE = /\b(?:public(?:ly)?|anyone|everyone|everybody|all users|guests?|catalog(?:ue)?|anonymous|world[- ]readable|visitors?)\b/i;
+const PUBLIC_WORD_RE = /\b(?:public(?:ly)?|anyone|everyone|everybody|all users|guests?|catalog(?:ue)?|anonymous|world[- ]readable|visitors?|intentional(?:ly)?|kiosk|no (?:\w+ )?pii|p[uú]blic[oa]s?)\b/i;
 
 /**
  * Public by design: no user / tenant column, never a payments-or-identity name, and either the policy name or a nearby

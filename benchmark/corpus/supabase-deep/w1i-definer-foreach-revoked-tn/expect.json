@@ -1,0 +1,14 @@
+{
+  "description": "A FOREACH loop revokes EXECUTE on a listed RPC signature",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": false
+    },
+    {
+      "rule": "security-definer-exposed",
+      "present": false
+    }
+  ]
+}

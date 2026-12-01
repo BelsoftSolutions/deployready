@@ -23,9 +23,9 @@ export function resolveImport(from: string, spec: string, sources: Map<string, s
 
 // ---- guard names ----
 
-const GUARD_WORDS = new Set(['auth', 'authn', 'authz', 'authenticate', 'authenticated', 'authentication', 'authorize', 'authorise', 'authorized', 'authorised', 'authorization', 'jwt', 'protect', 'protected', 'guard', 'guarded']);
-const NOUN_WORDS = new Set(['user', 'session', 'login', 'role', 'roles', 'admin', 'token', 'member', 'permission', 'permissions', 'owner', 'staff', 'principal']);
-const VERB_WORDS = new Set(['require', 'ensure', 'check', 'verify', 'validate', 'is', 'only', 'assert']);
+const GUARD_WORDS = new Set(['auth', 'authn', 'authz', 'authenticate', 'authenticated', 'authentication', 'authorize', 'authorise', 'authorized', 'authorised', 'authorization', 'jwt', 'protect', 'protected', 'guard', 'guarded', 'proteger', 'protegido', 'autenticar', 'autenticado', 'autenticacion', 'autorizar', 'autorizado']);
+const NOUN_WORDS = new Set(['user', 'session', 'login', 'role', 'roles', 'admin', 'token', 'member', 'permission', 'permissions', 'owner', 'staff', 'principal', 'moderator', 'usuario', 'sesion', 'rol', 'jwt']);
+const VERB_WORDS = new Set(['require', 'ensure', 'check', 'verify', 'validate', 'is', 'only', 'assert', 'verificar', 'validar', 'checar', 'exigir']);
 const NOT_WORDS = new Set(['router', 'routers', 'route', 'routes', 'routing', 'controller', 'controllers', 'callback', 'limiter', 'limit', 'throttle', 'ratelimit', 'schema', 'validator', 'service', 'services', 'handler', 'handlers', 'context', 'provider', 'config', 'store', 'client', 'model', 'repo', 'repository']);
 
 function words(name: string): string[] {
@@ -179,6 +179,13 @@ function earlierGuardUses(src: string, blanked: string, limit: number): { prefix
     out.push({ prefix: first ? first[2]! : '' });
   }
   return out;
+}
+
+/** A global `router.use(<guard>)` / `app.use(<guard>)` earlier in the same file than the 1-based `line`: every route below it is behind the guard. */
+export function hasEarlierGuardUse(src: string, line: number): boolean {
+  const lines = src.split('\n');
+  const limit = lines.slice(0, Math.max(0, line - 1)).join('\n').length;
+  return earlierGuardUses(src, blankStrings(src), limit).some((g) => !g.prefix);
 }
 
 /** The mount path (first string literal) of the `.use(` call opened at `open`, '' when none. */

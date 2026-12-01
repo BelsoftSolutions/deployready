@@ -14,7 +14,7 @@
  */
 import type { Route } from '../types';
 import { comparesSecretEnv } from './vuln/secretCompare';
-import { EARLY_EXIT_RE, IDENTITY_SOURCE_RE, hasBeforeRequestGuard, helperGuardKind, mountGuarded } from './guardResolve';
+import { EARLY_EXIT_RE, IDENTITY_SOURCE_RE, hasBeforeRequestGuard, hasEarlierGuardUse, helperGuardKind, mountGuarded } from './guardResolve';
 
 export interface UnauthRoute {
   route: Route;
@@ -103,7 +103,10 @@ const GUARD_RE = new RegExp(
     '\\bgetSession\\s*\\(',
     '\\bverifyToken\\s*\\(',
     '\\bjwt\\.verify\\s*\\(',
-    '\\b(?:require|ensure|check|with)(?:Auth|Admin|User|Login|Session|Role|Permission|Capability|Scope|Access)\\w*\\b',
+    '\\b(?:require|ensure|check|with|assert)(?:Auth|Admin|Moderator|Staff|User|Login|Session|Role|Permission|Capability|Scope|Access|Mobile|Service|Client|Org|Member|Owner|Caller)\\w*\\b',
+    '\\b(?:Admin|Auth|Role|Permission)Guard\\b',
+    '\\bverif(?:y|icar)\\w*(?:Token|Jwt|JWT|Auth)\\w*\\s*\\(',
+    '\\b(?:protect|authorize|authorise)\\w*\\s*\\(|\\bensureLoggedIn\\b|\\bcheckPermission\\w*\\s*\\(|\\bassertAdmin\\w*\\s*\\(',
     '\\bisAuthenticated\\b',
     '\\bauthenticate\\w*\\b',
     '\\bcurrent_user\\b',
@@ -256,7 +259,7 @@ export function nextMiddlewareGuards(sources: Map<string, string>): RegExp[] {
 
 /** A layout / middleware body that checks who the caller is and sends the rest away. */
 const LAYOUT_ENFORCES_RE = /\b(?:redirect|permanentRedirect|notFound|unauthorized|forbidden)\s*\(|NextResponse\.redirect\s*\(|status\s*:\s*40[13]/;
-const LAYOUT_WRAPPER_RE = /<\s*(?:Protected|Private|Auth|Require|Guard)\w*(?:Route|Auth|Guard|Gate|Wrapper)\b|\bwith(?:Page)?Auth\w*\s*\(|\b(?:Protected|Private)Route\b/;
+const LAYOUT_WRAPPER_RE = /<\s*(?:Protected|Private|Auth|Require|Guard)\w*(?:Route|Auth|Guard|Gate|Wrapper)\b|<\s*\w*(?:Admin|Auth|Role|Permission)\w*Guard\b|\bwith(?:Page)?Auth\w*\s*\(|\b(?:Protected|Private)Route\b/;
 const LAYOUT_IDENTITY_RE = /\bauth\s*\(|\bgetSession\b|\bgetServerSession\b|\bgetUser\b|\bcurrentUser\b|\bgetToken\b|\bsession\b|\bsupabase\.auth\b|\brequire(?:Auth|Admin|User|Session)\w*\s*\(|\bcookies\s*\(\s*\)|\bverify\w*\s*\(/;
 
 /**
@@ -371,6 +374,7 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
         if (mg) continue;
       }
       if (/\.py$/i.test(r.file) && hasBeforeRequestGuard(fileSrc)) continue;
+      if (/\.[cm]?[jt]sx?$/.test(r.file) && r.line && hasEarlierGuardUse(fileSrc, r.line)) continue;
     }
     const htext = fileSrc ? handlerText(r, fileSrc) : '';
     if (htext && IDENTITY_SOURCE_RE.test(htext) && EARLY_EXIT_RE.test(htext)) continue;

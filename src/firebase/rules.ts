@@ -36,6 +36,9 @@ const PUBLIC_CONTENT_RE = /^(?:threats?|posts?|articles?|catalog(?:ue)?s?|produc
 const USER_DATA_RE = /user|profile|message|order|payment|private|account|chat|invoice|customer|member|token|secret|billing|email|device|notification|subscription/i;
 
 /** True when the last collection in the path looks like public content (and no segment names user data). */
+/** Collections a public site writes to on every visit (events, analytics, contact forms, spins, waitlists). */
+const INTAKE_PATH_RE = /(?:^|\/)[\w-]*(?:analytic|event|pageview|page_view|click|telemetry|metric|contact|feedback|waitlist|newsletter|subscriber|lead|inquir|enquir|spin|visit|impression|tracking)[\w-]*(?:\/|$)/i;
+
 export function publicContentPath(fullPath: string): boolean {
   const segs = fullPath
     .replace(/^\/databases\/\{[^}]*\}\/documents/, '')
@@ -112,10 +115,12 @@ export function scanFirebaseRules(relPath: string, source: string): Finding[] {
     } else if (cls.kind === 'open') {
       const bare = cond === undefined ? 'has no condition' : 'is `if true`';
       if (writes || a.recursive) {
+        // Anonymous create-only on an events / analytics / contact-form style collection is how a public site collects data; nobody can read or change what is there.
+        const createOnly = !a.recursive && a.methods.length > 0 && a.methods.every((m) => m === 'create');
         add(
           a,
           'firebase-rules-open',
-          'critical',
+          createOnly && INTAKE_PATH_RE.test(at) ? 'warning' : 'critical',
           a.recursive ? `${where} rules open to everyone on a recursive wildcard` : `${where} rules let anyone ${methods}`,
           `\`allow ${methods}\` on ${at} ${bare}, so anyone with your public Firebase config (it ships in every client) can ${methods} ${a.recursive ? 'every document/file under this path' : 'here'} without signing in.`,
           `Require sign-in and ownership instead of an open rule:\n${fix}`,

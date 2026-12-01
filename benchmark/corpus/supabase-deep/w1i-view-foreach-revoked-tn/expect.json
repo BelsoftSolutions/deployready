@@ -1,0 +1,10 @@
+{
+  "description": "A view over a private table whose API roles are revoked by a FOREACH loop",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "view-rls-bypass",
+      "present": false
+    }
+  ]
+}

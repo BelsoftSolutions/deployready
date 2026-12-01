@@ -1,0 +1,14 @@
+{
+  "description": "A schema snapshot dump without RLS sits next to migrations that enable RLS: the dump is not a migration",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-not-enabled",
+      "present": false
+    },
+    {
+      "rule": "rls-permissive-policy",
+      "present": false
+    }
+  ]
+}

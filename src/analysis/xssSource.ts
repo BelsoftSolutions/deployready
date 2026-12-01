@@ -172,6 +172,9 @@ function kindOf(raw: N, cx: Ctx): Kind {
       // `event.target.value`: what the visitor typed
       if (ch && ch.length >= 3 && /^(?:target|currentTarget)$/.test(ch[ch.length - 2]!) && ch[ch.length - 1] === 'value') return 'state';
       if (!n.computed && n.property.type === 'Identifier' && NUMERIC_PROP_RE.test(n.property.name)) return 'static';
+      // Build-time configuration: `process.env.X`, `import.meta.env.X` are set by the deployer, not by a visitor.
+      if (ch && ch[0] === 'process' && ch[1] === 'env') return 'static';
+      if (isImportMetaEnv(n)) return 'static';
       const base = kindOf(n.object, cx);
       return n.computed ? union(base, kindOf(n.property, cx)) : base;
     }
@@ -193,6 +196,8 @@ function kindOf(raw: N, cx: Ctx): Kind {
       const args = kindsOf(plain, cx);
       const calleeChain = chainOf(callee)?.join('.') ?? '';
       if (NUMERIC_CALLS.has(name) && !FETCHY_RE.test(calleeChain)) return 'static';
+      // One character (`name.charAt(0)`, `name.slice(0, 1)`) cannot carry markup.
+      if (isSingleCharCall(name, plain) && !FETCHY_RE.test(calleeChain)) return 'static';
       if (FETCHY_RE.test(calleeChain)) return 'dynamic';
       // Callbacks (`.map(([t, p]) => ...)`): their parameters carry what the receiver carries.
       let cb: Kind = 'static';
@@ -219,6 +224,29 @@ function kindOf(raw: N, cx: Ctx): Kind {
     default:
       return 'dynamic';
   }
+}
+
+/** `import.meta.env` or `import.meta.env.X` (also `process.env` was handled by chain). */
+function isImportMetaEnv(n: N): boolean {
+  let cur: N = unwrap(n);
+  while (cur && (cur.type === 'MemberExpression' || cur.type === 'OptionalMemberExpression')) {
+    const obj: N = unwrap(cur.object);
+    if (obj.type === 'MetaProperty' && !cur.computed && cur.property.type === 'Identifier' && cur.property.name === 'env') return true;
+    cur = obj;
+  }
+  return false;
+}
+
+/** `charAt(i)`, `at(i)`, `slice(a, a+1)` with literal arguments: a single character. */
+function isSingleCharCall(name: string, args: N[]): boolean {
+  const num = (a: N | undefined): number | null => (a && unwrap(a).type === 'NumericLiteral' ? (unwrap(a).value as number) : null);
+  if (name === 'charAt' || name === 'at') return args.length <= 1 && (args.length === 0 || num(args[0]) !== null);
+  if (name === 'slice' || name === 'substring' || name === 'substr') {
+    const a = num(args[0]);
+    const b = num(args[1]);
+    return a !== null && b !== null && (name === 'substr' ? b === 1 : b - a === 1);
+  }
+  return false;
 }
 
 function collectNames(p: N, out: string[]): void {
