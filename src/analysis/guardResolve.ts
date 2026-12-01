@@ -243,7 +243,7 @@ export function mountGuarded(target: string, sources: Map<string, string>, depth
 const STRONG_CALL_RE =
   /\b((?:(?:guard(?!rail)|protect|authenticate|authorize|authorise)[A-Za-z0-9_]*)|(?:require|ensure|assert|verify|authenticate|authorize|authorise|guard|protect)[A-Za-z0-9_]*(?:Auth|User|Session|Customer|Admin|Role|Permission|Token|Principal|Member|Login|Access|Owner|Staff)[A-Za-z0-9_]*|get(?:Current|Session|Auth|Logged|Signed|Request|Caller|Active)[A-Za-z0-9_]*(?:User|Customer|Member|Principal|Session|Admin|Account)[A-Za-z0-9_]*|(?:require|ensure|assert|verify|authenticate|authorize|check)_[a-z0-9_]*(?:auth|user|session|admin|role|permission|token|member|login)[a-z0-9_]*|get_current_[a-z_]+)\s*\(/g;
 const WEAK_CALL_RE =
-  /\b((?:check|validate|get|with|is|has|can)[A-Za-z0-9_]*(?:Auth|User|Session|Customer|Admin|Role|Permission|Token|Principal|Member|Access|Owner|Tenant|Workspace)[A-Za-z0-9_]*)\s*\(/g;
+  /\b((?:check|validate|with|is|has|can)[A-Za-z0-9_]*(?:Auth|User|Session|Customer|Admin|Role|Permission|Token|Principal|Member|Access|Owner|Tenant|Workspace)[A-Za-z0-9_]*)\s*\(/g;
 const ENFORCE_RE = /\bthrow\b|status\s*[:(]\s*40[13]\b|\b40[13]\b|unauthori[sz]ed|forbidden|\bredirect\s*\(|raise\s+HTTPException|\babort\s*\(\s*40[13]/i;
 const IDENTITY_RE = /session|\buser\b|token|\bauth\b|auth\(|cookie|header|jwt|principal|getUser|currentUser|customer|bearer|authorization/i;
 

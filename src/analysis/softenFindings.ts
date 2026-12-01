@@ -48,9 +48,9 @@ function localDevCredentialLine(line: string): boolean {
 const LOCAL_DEV_FILE_RE = /(?:^|\/)(?:Dockerfile[\w.-]*|docker-compose[\w.-]*\.ya?ml|compose[\w.-]*\.ya?ml|package\.json|Makefile|[\w.-]*\.ya?ml|[\w.-]*\.sh)$/i;
 
 const INTERNAL_RE =
-  /\b(?:internal (?:tool|use|app|application|dashboard|crm|platform|team)|(?:team|staff|company)[- ](?:only|tool|dashboard)|for (?:our|the|my) (?:team|founders|staff|employees|company)|two[- ]founders?|sign-?ups? (?:are |is )?(?:disabled|closed|turned off)|(?:disable[sd]?|no) (?:public )?(?:sign-?ups?|registration)|invite[- ]only|private (?:tool|dashboard|app))\b/i;
-const POLICY_INTERNAL_RE = /\bteam_all\b|authenticated (?:users )?(?:can|may) (?:read|see|access|view) (?:all|everything)|all authenticated (?:users|team)|team members? (?:can|may) (?:see|read|access)|internal (?:tool|team|app)/i;
-const ANON_TITLE_RE = /\banon\b|anonymous|\bpublic\b|\beveryone\b|any ?one|any visitor/i;
+  /\b(?:sign-?ups? (?:are |is )?(?:disabled|closed|turned off)|(?:disable[sd]?|no|closed) (?:public )?(?:sign-?ups?|registration)|(?:registration|sign-?ups?) (?:is |are )?(?:closed|disabled|by invitation)|invite[- ]only|two[- ]founders?|(?:internal|team)[- ]only)\b/i;
+const POLICY_INTERNAL_RE = /\bteam_all\b|--[^\n]*\binternal (?:tool|team|app)\b/i;
+const ANON_TITLE_RE = /\banon\b|anonymous|\bto public\b(?!\.)|\bpublic role\b|\beveryone\b|any ?one|any visitor/i;
 const RLS_RULES = new Set(['rls-permissive-policy', 'realtime-table-exposed', 'storage-policy-permissive']);
 
 function readDocs(projectPath: string): string {
@@ -89,9 +89,10 @@ export function softenFindings(projectPath: string, sources: Map<string, string>
       note(f, 'info', 'these are local-development credentials (a localhost / compose-service database with a default or matching user and password), not a deployed secret. Use real secrets from the environment in production.');
       continue;
     }
-    if (RLS_RULES.has(f.rule) && f.severity === 'critical' && /authenticated/i.test(f.title) && !ANON_TITLE_RE.test(f.title.replace(/\bauthenticated\b/gi, ''))) {
+    if (RLS_RULES.has(f.rule) && f.severity === 'critical' && !/invit|token|secret|credential|passw|api[_-]?key|session|payment|card/i.test(f.title) && /authenticated/i.test(f.title) && !ANON_TITLE_RE.test(f.title.replace(/\bauthenticated\b/gi, ''))) {
       docs ??= readDocs(projectPath);
-      const policyText = sources.get(f.file) ?? '';
+      let policyText = '';
+      for (const [k, v] of sources) if (/\.sql$/i.test(k)) policyText += `\n${v.slice(0, 200000)}`;
       if (INTERNAL_RE.test(docs) || POLICY_INTERNAL_RE.test(policyText)) {
         note(f, 'warning', 'the project describes itself as an internal / team-only app and this policy is for signed-in users only (not anon), so it is a shared-workspace design choice rather than an open table. Scope it to the owner if accounts can ever be created by outsiders.');
         continue;
@@ -106,7 +107,7 @@ export function softenFindings(projectPath: string, sources: Map<string, string>
         const body = lines.slice(start, start + 40).join('\n');
         const end = body.search(/\$\$\s*;|\blanguage\s+\w+\s*;/i);
         const fn = end > 0 ? body.slice(0, end + 8) : body;
-        if (/function\s+[\w."]+\s*\(\s*\)/i.test(fn) && /\b(?:delete\s+from|update\s+[\w."]+\s+set)\b/i.test(fn) && /expire|expir|< *(?:now\(\)|current_timestamp)|older than|interval\s+'/i.test(fn) && !/\breturn\s+query\b|\bselect\b[\s\S]*\binto\b/i.test(fn)) {
+        if (/function\s+[\w."]+\s*\(\s*\)/i.test(fn) && /\bdelete\s+from\b/i.test(fn) && !/role|permission|admin|credit|balance|subscription|payment|grant/i.test(fn) && /expir(?:e|ed|es|y|ation)/i.test(fn) && !/\breturn\s+query\b|\bselect\b[\s\S]*\binto\b/i.test(fn)) {
           note(f, 'info', 'a no-argument function that only expires / cleans up rows takes no caller input and returns no data; restrict who may call it (revoke execute from anon) if it is exposed.');
         }
       }
