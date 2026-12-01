@@ -5,7 +5,7 @@
     {
       "rule": "missing-auth-route",
       "present": true,
-      "severity": "critical",
+      "severity": "warning",
       "file": "app/api/orders/[id]/route.ts"
     }
   ]

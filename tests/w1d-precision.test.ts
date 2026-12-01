@@ -187,6 +187,6 @@ describe('w1d: missing-auth-route', () => {
       'app/api/admin/jobs/route.ts': route("'jobs'"),
       'lib/session.ts': 'export async function sessionUser() { return getSession(); }\n',
     });
-    expect((await rule(open, 'missing-auth-route')).map((f) => f.severity)).toEqual(['critical']);
+    expect((await rule(open, 'missing-auth-route')).map((f) => f.severity)).toEqual(['warning']);
   });
 });

@@ -57,7 +57,7 @@ describe('Clerk protect-all-but-public middleware', () => {
     );
     expect(out.map((u) => [u.route.path, u.severity, u.signedInOnly ?? false])).toEqual([
       ['/api/admin/images', 'warning', true],
-      ['/api/blogs/:id', 'critical', false],
+      ['/api/blogs/:id', 'warning', false],
     ]);
   });
 });

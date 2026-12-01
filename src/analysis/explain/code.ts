@@ -321,7 +321,7 @@ export const CODE_RULES: Record<string, RuleTemplate> = {
     fix: { generic: 'Remove `verify=False`. If you use a private CA, pass `verify="/path/to/ca.pem"` instead.' },
   },
   'missing-auth-route': {
-    what: 'This route changes or returns data without checking who is calling, so anyone on the internet can use it.',
+    what: 'No sign-in check was found in this route\'s handler. If nothing else (a wrapper, decorator, middleware or layout) guards it, anyone who can reach the server can use it; if something does, ignore this.',
     fix: {
       generic: 'Check the session on the server before touching data and return 401 when there is none.',
       express: [

@@ -8,14 +8,14 @@ const sev = (f: Awaited<ReturnType<typeof scanFiles>>) => byRule(f, 'missing-aut
 const ROUTER = "const express = require('express');\nconst router = express.Router();\nrouter.delete('/:id', async (req, res) => {\n  await db.item.deleteOne({ id: req.params.id });\n  res.json({ ok: true });\n});\nmodule.exports = router;\n";
 
 describe('w1h: missing-auth-route guard recognition', () => {
-  it('still critical: DELETE with no guard anywhere', async () => {
+  it('now a warning: DELETE with no guard anywhere', async () => {
     const f = await scanFiles({
       ...PKG,
       ...AUTHLIB,
       'routes/items.js': ROUTER,
       'app.js': "const express = require('express');\nconst items = require('./routes/items');\nconst app = express();\napp.use('/api/items', items);\n",
     });
-    expect(sev(f)).toEqual(['critical']);
+    expect(sev(f)).toEqual(['warning']);
   });
 
   it('no finding: router mounted behind a guard alias that wraps a router factory in an object map', async () => {
@@ -40,17 +40,17 @@ describe('w1h: missing-auth-route guard recognition', () => {
     expect(byRule(f, 'missing-auth-route')).toHaveLength(0);
   });
 
-  it('critical: auth middleware is applied only AFTER the router is mounted', async () => {
+  it('warning: auth middleware is applied only AFTER the router is mounted', async () => {
     const f = await scanFiles({
       ...PKG,
       ...AUTHLIB,
       'routes/items.js': ROUTER,
       'server.js': "const express = require('express');\nconst { authMiddleware } = require('./mw');\nconst items = require('./routes/items');\nconst app = express();\napp.use('/api/items', items);\napp.use(authMiddleware);\n",
     });
-    expect(sev(f)).toEqual(['critical']);
+    expect(sev(f)).toEqual(['warning']);
   });
 
-  it('critical: a different router is the guarded one', async () => {
+  it('warning: a different router is the guarded one', async () => {
     const f = await scanFiles({
       ...PKG,
       ...AUTHLIB,
@@ -58,7 +58,7 @@ describe('w1h: missing-auth-route guard recognition', () => {
       'routes/other.js': "const express = require('express');\nconst r = express.Router();\nr.get('/', (req, res) => res.json([]));\nmodule.exports = r;\n",
       'server.js': "const express = require('express');\nconst items = require('./routes/items');\nconst other = require('./routes/other');\nconst app = express();\napp.use('/api/other', requireAuth, other);\napp.use('/api/items', items);\n",
     });
-    expect(sev(f)).toEqual(['critical']);
+    expect(sev(f)).toEqual(['warning']);
   });
 
   it('no finding: mounting file is itself mounted behind auth (one level up)', async () => {
@@ -115,14 +115,14 @@ describe('w1h: missing-auth-route guard recognition', () => {
     expect(byRule(f, 'missing-auth-route')).toHaveLength(0);
   });
 
-  it('critical: `if (!note) return` is not an identity check', async () => {
+  it('warning: `if (!note) return` is not an identity check', async () => {
     const f = await scanFiles({
       ...NEXT,
       ...AUTHLIB,
       'app/api/notes/[id]/route.ts':
         "export async function DELETE(req: Request, { params }: any) {\n  const note = await prisma.note.findUnique({ where: { id: params.id } });\n  if (!note) return new Response('nope', { status: 404 });\n  await prisma.note.delete({ where: { id: params.id } });\n  return Response.json({ ok: true });\n}\n",
     });
-    expect(sev(f)).toEqual(['critical']);
+    expect(sev(f)).toEqual(['warning']);
   });
 
   it('python: Flask before_request hook that aborts 401 guards the file', async () => {

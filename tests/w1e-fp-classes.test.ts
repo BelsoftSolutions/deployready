@@ -169,13 +169,13 @@ describe('w1e: missing-auth-route on a local tool with no auth model', () => {
     expect(hits[0]!.title).toMatch(/no authentication at all/);
   });
 
-  it('keeps critical when the app has an auth model but the route skips it', async () => {
+  it('is a warning when the app has an auth model but the route skips it', async () => {
     const f = await scanFiles({
       'backend/main.py': routes,
       'backend/auth.py': 'from fastapi.security import OAuth2PasswordBearer\noauth = OAuth2PasswordBearer(tokenUrl="login")\n',
       'desktop/run.py': 'print("x")\n',
     });
-    expect(sev(f, 'missing-auth-route')).toContain('critical');
+    expect(sev(f, 'missing-auth-route')).toContain('warning');
   });
 
   it('keeps critical for a plain web service with no auth and no local-tool signal when the handler deletes data', async () => {

@@ -4,12 +4,12 @@ const sev = (f: Awaited<ReturnType<typeof scanFiles>>, rule: string): string[] =
 const AUTH = { 'package.json': '{"dependencies":{"next":"14.0.0"}}', 'lib/auth.ts': "import NextAuth from 'next-auth';\nexport const getSessionUser = () => getServerSession();\n" };
 
 describe('w1g: missing-auth-route needs proof', () => {
-  it('critical: sensitive write, no guard, auth model elsewhere', async () => {
+  it('warning: sensitive write, no guard, auth model elsewhere', async () => {
     const f = await scanFiles({
       ...AUTH,
       'app/api/items/[id]/route.ts': 'export async function DELETE(req: Request, { params }: any) {\n  await prisma.item.delete({ where: { id: params.id } });\n  return Response.json({ ok: true });\n}\n',
     });
-    expect(sev(f, 'missing-auth-route')).toEqual(['critical']);
+    expect(sev(f, 'missing-auth-route')).toEqual(['warning']);
   });
 
   it('critical: no auth model anywhere but a public web service (no local-tool signal) with a sensitive delete', async () => {
