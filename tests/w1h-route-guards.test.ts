@@ -76,9 +76,9 @@ describe('w1h: missing-auth-route guard recognition', () => {
     const f = await scanFiles({
       ...NEXT,
       'lib/session.ts':
-        "export async function loadSignedInCustomer() {\n  const session = await readSession();\n  if (!session) throw new Error('Unauthorized');\n  return session.customer;\n}\n",
+        "export async function getSignedInCustomer() {\n  const session = await readSession();\n  if (!session) throw new Error('Unauthorized');\n  return session.customer;\n}\n",
       'app/api/cart/route.ts':
-        "import { loadSignedInCustomer } from '@/lib/session';\nexport async function DELETE(req: Request) {\n  const c = await loadSignedInCustomer();\n  await prisma.cart.deleteMany({ where: { customerId: c.id } });\n  return Response.json({ ok: true });\n}\n",
+        "import { getSignedInCustomer } from '@/lib/session';\nexport async function DELETE(req: Request) {\n  const c = await getSignedInCustomer();\n  await prisma.cart.deleteMany({ where: { customerId: c.id } });\n  return Response.json({ ok: true });\n}\n",
     });
     expect(byRule(f, 'missing-auth-route')).toHaveLength(0);
   });
@@ -137,7 +137,7 @@ describe('w1h: missing-auth-route guard recognition', () => {
 
 describe('w1h: open-redirect from an own base URL', () => {
   const REDIR = (base: string) =>
-    `import { NextResponse } from 'next/server';\nexport async function GET(req: Request) {\n  const { searchParams } = new URL(req.url);\n  const error = searchParams.get('error');\n  const baseUrl = ${base};\n  return NextResponse.redirect(\`\${baseUrl}/dashboard?status=error&error=\${error}\`);\n}\n`;
+    `import { NextResponse } from 'next/server';\nexport async function GET(req: Request) {\n  const searchParams = (req as any).nextUrl.searchParams;\n  const error = searchParams.get('error');\n  const baseUrl = ${base};\n  return NextResponse.redirect(\`\${baseUrl}/dashboard?status=error&error=\${error}\`);\n}\n`;
   it('no finding: env base or Host header, user input only in the query string', async () => {
     const f = await scanFiles({ ...NEXT, 'app/api/cb/route.ts': REDIR("process.env.APP_URL || `https://${req.headers.get('host')}`") });
     expect(byRule(f, 'open-redirect')).toHaveLength(0);

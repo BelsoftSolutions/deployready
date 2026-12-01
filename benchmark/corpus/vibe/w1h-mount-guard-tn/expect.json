@@ -1,0 +1,1 @@
+{"description":"Hard negative: the router file is mounted after app.use(authMiddleware) in the entry file","strict":false,"expected":[{"rule":"missing-auth-route","present":false}]}

@@ -420,6 +420,25 @@ const RANDOM_DEV_COMMENT_RE = /dev(?:elopment)?[-\s]+(?:only|fallback|mode)|ephe
 const PY_SERVER_FRAMEWORK_RE = /\b(?:flask|django|fastapi|starlette|aiohttp\.web|tornado|bottle|sanic)\b/i;
 const PY_CLIENT_SCRAPER_RE = /\b(?:requests|httpx|bs4|BeautifulSoup|scrapy|selenium|playwright|aiohttp)\b|scrap|crawl/i;
 
+/** Python block headers (walking up by indentation) that make an assignment development-only. */
+const DEV_BRANCH_RE = /\b(?:if|elif)\b[^\n]*(?:\bDEBUG\b|\bdebug\b|\bdev(?:elopment)?\b|\blocal\b|\btesting\b|not\s+(?:prod|production))/;
+function refineDevOnlySecretKey({ source, lineNo, relPath }: RuleContext): RuleRefinement | undefined {
+  const note = { severity: 'warning' as const, title: 'Hardcoded SECRET_KEY used only in a development / DEBUG branch (make sure production sets its own)' };
+  if (/(?:^|\/)(?:settings\/)?(?:dev|local|development|debug)[\w.]*\.py$/i.test(relPath)) return note;
+  const lines = source.split('\n');
+  const indent = (l: string): number => l.length - l.trimStart().length;
+  let want = indent(lines[lineNo - 1] ?? '');
+  for (let i = lineNo - 2; i >= 0 && want > 0 && lineNo - i < 40; i--) {
+    const l = lines[i]!;
+    if (!l.trim() || l.trim().startsWith('#')) continue;
+    if (indent(l) < want) {
+      want = indent(l);
+      if (DEV_BRANCH_RE.test(l)) return note;
+    }
+  }
+  return undefined;
+}
+
 function refineInsecureRandom(c: RuleContext): RuleRefinement | undefined {
   const name = (/([\w$]*)$/.exec(c.line.slice(0, c.index))?.[1] ?? '') + (/^([\w$]*)/.exec(c.match)?.[1] ?? '');
   const lines = c.source.split('\n');
@@ -1147,6 +1166,8 @@ const PY_RULES: LineRule[] = [
     re: /(?:\.secret_key|\[\s*["']SECRET_KEY["']\s*\]|\bSECRET_KEY)\s*=\s*(["'])(?!(?:change[-_ ]?me|your[-_]|<|x{3,}|placeholder)[^"'\n]*\1)[^"'\n]{3,}\1/,
     exts: PY,
     beforeSecrets: true,
+    // A key assigned only inside an `if DEBUG:` / `else` of a dev branch (or in a dev / local settings module) is a development default.
+    refine: refineDevOnlySecretKey,
     owasp: 'A02:2025',
     cwe: 'CWE-798',
     recommendation:

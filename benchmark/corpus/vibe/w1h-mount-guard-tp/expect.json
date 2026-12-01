@@ -1,0 +1,1 @@
+{"description":"The auth middleware is registered after the router mount, so the DELETE route is open","expected":[{"rule":"missing-auth-route","present":true,"file":"routes/items.js"}]}

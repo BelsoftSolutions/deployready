@@ -267,26 +267,27 @@ function definitionBody(name: string, file: string, sources: Map<string, string>
 export function helperGuardKind(handler: string, file: string, sources: Map<string, string>, depth = 0): 'guard' | 'weak' | null {
   const text = blankStrings(handler);
   let weak = false;
+  const resolvedNo = new Set<string>();
   const checkName = (name: string, strong: boolean): boolean => {
     const bodies = definitionBody(name, file, sources);
     if (bodies.length === 0) return strong;
+    resolvedNo.add(name);
     for (const b of bodies) {
       if (ENFORCE_RE.test(b) && IDENTITY_RE.test(b)) return true;
       if (depth < 1 && helperGuardKind(b.slice(b.indexOf('{') >= 0 ? b.indexOf('{') : 0), file, sources, depth + 1) === 'guard') return true;
     }
     return false;
   };
-  for (const re of [STRONG_CALL_RE]) {
-    re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) if (checkName(m[1]!, true)) return 'guard';
-  }
-  WEAK_CALL_RE.lastIndex = 0;
+  // Fresh regex objects: `checkName` recurses into this function, and a shared `lastIndex` would loop forever.
+  const strong = new RegExp(STRONG_CALL_RE.source, 'g');
   let m: RegExpExecArray | null;
-  while ((m = WEAK_CALL_RE.exec(text)) !== null) {
+  while ((m = strong.exec(text)) !== null) if (checkName(m[1]!, true)) return 'guard';
+  const weakRe = new RegExp(WEAK_CALL_RE.source, 'g');
+  while ((m = weakRe.exec(text)) !== null) {
     if (/^(?:getUsers|getAllUsers|isUser|hasUser)$/.test(m[1]!)) continue;
+    if (resolvedNo.has(m[1]!)) continue;
     if (checkName(m[1]!, false)) return 'guard';
-    weak = true;
+    if (!resolvedNo.has(m[1]!)) weak = true;
   }
   // an unresolved strong-looking call (helper defined elsewhere / in a package) is a hint, not proof
   return weak ? 'weak' : null;

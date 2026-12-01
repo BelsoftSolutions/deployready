@@ -1,0 +1,121 @@
+/**
+ * Post-pass over static findings: demote the ones whose own evidence says they are not what the rule assumes.
+ * Pure over (findings, sources); the only I/O is reading a README for the "internal tool" signal.
+ *  - a JWT whose decoded `exp` is in the past no longer authenticates anyone (committed DB dumps, old fixtures): info;
+ *  - local-development credentials in container / compose / package files (`postgres:postgres@localhost`, user == password): info;
+ *  - a team-only app (README / policy comments say so) whose broad policies are for `authenticated`, not `anon`: warning;
+ *  - a no-argument SECURITY DEFINER function that only expires / cleans up rows: info;
+ *  - an LLM-output sink in a file whose tools are read-only searches: info.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import type { Finding } from '../types';
+
+const JWT_RE = /\beyJ[\w-]{5,}\.(eyJ[\w-]{5,})\.[\w-]{10,}/g;
+
+/** Every JWT on the line is past its `exp`. At least one token, none without `exp` or still valid. Payloads are decoded, never printed. */
+export function allJwtsExpired(line: string, nowSec = Date.now() / 1000): boolean {
+  let n = 0;
+  for (const m of line.matchAll(JWT_RE)) {
+    try {
+      const exp = (JSON.parse(Buffer.from(m[1]!, 'base64url').toString('utf8')) as { exp?: unknown }).exp;
+      if (typeof exp !== 'number' || exp >= nowSec) return false;
+      n++;
+    } catch {
+      return false;
+    }
+  }
+  return n > 0;
+}
+
+const JWT_STRIP_RE = /\beyJ[\w-]{5,}\.eyJ[\w-]{5,}\.[\w-]*/g;
+const WEAK_PASSWORDS = new Set(['postgres', 'password', 'pass', 'passwd', 'root', 'admin', 'test', 'dev', 'secret', 'changeme', '123456', 'example', 'mysql', 'mongo', 'redis', 'guest', 'user']);
+const LOCAL_HOST_RE = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|host\.docker\.internal|db|database|postgres|postgresql|mysql|mariadb|mongo|mongodb|redis|[\w-]*-db|[\w-]*_db)$/i;
+
+/** A connection string whose credentials are the usual local-development ones (and nothing else secret-looking on the line). */
+function localDevCredentialLine(line: string): boolean {
+  const urls = [...line.matchAll(/[a-z][a-z0-9+.-]*:\/\/([^\s/:@'"]+):([^\s@'"]*)@([^\s/:?'"]+)/gi)];
+  if (urls.length === 0) return false;
+  const stripped = line.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s/:@'"]+:[^\s@'"]*@[^\s/:?'"]+/gi, 'url://x');
+  if (/(?:^|[^\w])(?:sk_live|sk-[A-Za-z0-9]{20}|AKIA[0-9A-Z]{12}|gh[pousr]_\w{20}|eyJ[\w-]{10,}\.eyJ)/.test(stripped)) return false;
+  return urls.every((u) => {
+    const user = u[1]!.toLowerCase();
+    const pass = u[2]!.toLowerCase();
+    return LOCAL_HOST_RE.test(u[3]!) && (pass === user || WEAK_PASSWORDS.has(pass) || /^\$\{?\w+/.test(pass));
+  });
+}
+
+const LOCAL_DEV_FILE_RE = /(?:^|\/)(?:Dockerfile[\w.-]*|docker-compose[\w.-]*\.ya?ml|compose[\w.-]*\.ya?ml|package\.json|Makefile|[\w.-]*\.ya?ml|[\w.-]*\.sh)$/i;
+
+const INTERNAL_RE =
+  /\b(?:internal (?:tool|use|app|application|dashboard|crm|platform|team)|(?:team|staff|company)[- ](?:only|tool|dashboard)|for (?:our|the|my) (?:team|founders|staff|employees|company)|two[- ]founders?|sign-?ups? (?:are |is )?(?:disabled|closed|turned off)|(?:disable[sd]?|no) (?:public )?(?:sign-?ups?|registration)|invite[- ]only|private (?:tool|dashboard|app))\b/i;
+const POLICY_INTERNAL_RE = /\bteam_all\b|authenticated (?:users )?(?:can|may) (?:read|see|access|view) (?:all|everything)|all authenticated (?:users|team)|team members? (?:can|may) (?:see|read|access)|internal (?:tool|team|app)/i;
+const ANON_TITLE_RE = /\banon\b|anonymous|\bpublic\b|\beveryone\b|any ?one|any visitor/i;
+const RLS_RULES = new Set(['rls-permissive-policy', 'realtime-table-exposed', 'storage-policy-permissive']);
+
+function readDocs(projectPath: string): string {
+  let out = '';
+  for (const f of ['README.md', 'readme.md', 'README.rst', 'README', 'CLAUDE.md', 'AGENTS.md']) {
+    try {
+      out += `\n${fs.readFileSync(path.join(projectPath, f), 'utf8').slice(0, 60000)}`;
+    } catch {
+      /* missing */
+    }
+  }
+  return out;
+}
+
+const WRITE_VERB_RE = /\.(?:insert|update|delete|upsert|create|remove|destroy|save|drop)\w*\s*\(|\b(?:exec|execSync|spawn|writeFile\w*|unlink|rmSync|sendMail|sendEmail|child_process)\b|method\s*:\s*['"](?:POST|PUT|PATCH|DELETE)/i;
+const SEARCH_TOOL_RE = /\b(?:search|algolia|meilisearch|typesense|elasticsearch|similarity|retriev|lookup)\w*/i;
+
+function note(f: Finding, severity: Finding['severity'], text: string): void {
+  f.severity = severity;
+  f.description = `${f.description} Note: ${text}`;
+}
+
+export function softenFindings(projectPath: string, sources: Map<string, string>, findings: Finding[]): void {
+  let docs: string | undefined;
+  const lineOf = (f: Finding): string => sources.get(f.file ?? '')?.split('\n')[(f.line ?? 1) - 1] ?? '';
+  for (const f of findings) {
+    if (!f.file || f.severity === 'info') continue;
+    if (f.rule === 'hardcoded-secret' && f.severity === 'critical') {
+      const line = lineOf(f);
+      if (allJwtsExpired(line) && !(line.replace(JWT_STRIP_RE, ' ').match(/\b(?:sk_live|AKIA[0-9A-Z]{12}|gh[pousr]_\w{20})/))) {
+        note(f, 'info', 'the token\'s expiry (exp) is in the past, so it no longer authenticates anyone (typical of a committed database dump or an old fixture). Delete the file if it is not needed.');
+        continue;
+      }
+    }
+    if ((f.rule === 'hardcoded-secret' || f.rule === 'docker-secret-in-env') && f.severity === 'critical' && LOCAL_DEV_FILE_RE.test(f.file) && localDevCredentialLine(lineOf(f))) {
+      note(f, 'info', 'these are local-development credentials (a localhost / compose-service database with a default or matching user and password), not a deployed secret. Use real secrets from the environment in production.');
+      continue;
+    }
+    if (RLS_RULES.has(f.rule) && f.severity === 'critical' && /authenticated/i.test(f.title) && !ANON_TITLE_RE.test(f.title.replace(/\bauthenticated\b/gi, ''))) {
+      docs ??= readDocs(projectPath);
+      const policyText = sources.get(f.file) ?? '';
+      if (INTERNAL_RE.test(docs) || POLICY_INTERNAL_RE.test(policyText)) {
+        note(f, 'warning', 'the project describes itself as an internal / team-only app and this policy is for signed-in users only (not anon), so it is a shared-workspace design choice rather than an open table. Scope it to the owner if accounts can ever be created by outsiders.');
+        continue;
+      }
+    }
+    if (f.rule === 'security-definer-rls-bypass' && /\.sql$/i.test(f.file)) {
+      const lines = (sources.get(f.file) ?? '').split('\n');
+      const at = (f.line ?? 1) - 1;
+      let start = -1;
+      for (let i = at; i >= Math.max(0, at - 4); i--) if (/\bcreate\s+(?:or\s+replace\s+)?function\b/i.test(lines[i]!)) { start = i; break; }
+      if (start >= 0) {
+        const body = lines.slice(start, start + 40).join('\n');
+        const end = body.search(/\$\$\s*;|\blanguage\s+\w+\s*;/i);
+        const fn = end > 0 ? body.slice(0, end + 8) : body;
+        if (/function\s+[\w."]+\s*\(\s*\)/i.test(fn) && /\b(?:delete\s+from|update\s+[\w."]+\s+set)\b/i.test(fn) && /expire|expir|< *(?:now\(\)|current_timestamp)|older than|interval\s+'/i.test(fn) && !/\breturn\s+query\b|\bselect\b[\s\S]*\binto\b/i.test(fn)) {
+          note(f, 'info', 'a no-argument function that only expires / cleans up rows takes no caller input and returns no data; restrict who may call it (revoke execute from anon) if it is exposed.');
+        }
+      }
+    }
+    if (f.rule === 'llm-output-to-sink') {
+      const src = sources.get(f.file) ?? '';
+      if (src && SEARCH_TOOL_RE.test(src) && !WRITE_VERB_RE.test(src)) {
+        note(f, 'info', 'the tools this file lets the model call are read-only searches (no write, delete, command or outbound-mutation call in the file).');
+      }
+    }
+  }
+}
