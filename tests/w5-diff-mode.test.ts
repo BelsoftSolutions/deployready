@@ -66,7 +66,11 @@ describe('w5 diff mode', () => {
     write(root, 'src/other.js', 'exports.bad = (s) => eval(s);\n');
     write(root, 'src/unstaged.js', 'exports.z = (s) => eval(s);\n');
     git(root, 'add', 'src/other.js');
-    expect((await changedFiles(root, 'HEAD', true)).files).toEqual(['src/other.js']);
+    const staged = (await changedFiles(root, 'HEAD', true)).files;
+    if (staged.length !== 1) {
+      throw new Error(`staged diag: files=${JSON.stringify(staged)} root=${root} cached=${JSON.stringify(git(root, 'diff', '--cached', '--name-status'))} status=${JSON.stringify(git(root, 'status', '--porcelain'))} top=${JSON.stringify(git(root, 'rev-parse', '--show-toplevel'))}`);
+    }
+    expect(staged).toEqual(['src/other.js']);
     const r = await runDiff(root, { base: 'HEAD', staged: true, analyze: OFFLINE }, true);
     expect(r.findings.map((f) => f.file)).toEqual(['src/other.js']);
   });
