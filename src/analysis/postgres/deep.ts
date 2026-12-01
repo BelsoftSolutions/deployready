@@ -341,6 +341,27 @@ function fnSignature(f: FunctionState): string {
   return `${qn(f.schema, f.name)}(${f.args.replace(/\s+default\s+[^,]+/gi, '')})`;
 }
 
+/**
+ * A tiny read helper: returns only ids, booleans or roles (`get_user_roles(uid)`, `is_admin()`, `get_employer_merchant_ids(uid)`) and writes
+ * nothing. It is the helper pattern RLS policies call; it leaks which ids / roles exist, not private rows.
+ */
+function tinyReadHelper(f: FunctionState, hits: BodyRef[]): boolean {
+  if (hits.some((h) => h.write)) return false;
+  const ret = f.returns.trim().toLowerCase();
+  const setOf = /^setof\s+([\w."]+)$/.exec(ret);
+  const scalarRet = SCALAR_RETURN_RE.test(ret) || (!!setOf && !/^(?:record|json|jsonb|text\[\])$/.test(setOf[1]!) && !/\./.test(setOf[1]!.replace(/^public\./, '')));
+  if (!scalarRet) return false;
+  // A one-value probe that takes an argument (has_role(_user_id, _role)) stays a warning: one bit per call about anyone; a set of ids / roles is an enumeration helper.
+  if (!setOf && f.args.trim() !== '') return false;
+  if (/\b(?:insert\s+into|update\s+[\w."]+\s+set|delete\s+from|truncate|execute)\b/i.test(f.body)) return false;
+  const m = /\bselect\s+(?:distinct\s+)?([\s\S]+?)\s+from\b/i.exec(f.body);
+  if (!m) return false;
+  const items = m[1]!.split(',').map((x) => x.trim().replace(/\s+as\s+\w+$/i, '').replace(/^[\w"]+\./, '').replace(/"/g, ''));
+  if (items.length !== 1) return false;
+  const it = items[0]!;
+  return /^(?:id|role|roles|app_role|\w+_id|\w+_ids|\w+_role|true|1|exists\s*\(.*|count\s*\(.*)$/is.test(it);
+}
+
 const SCALAR_RETURN_RE = /^(?:boolean|bool|smallint|integer|int|int2|int4|int8|bigint|numeric|decimal|real|double precision|float\d?|uuid|void)\b/i;
 
 /**
@@ -472,7 +493,7 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
       out.push({
         rule: 'security-definer-rls-bypass',
         title: `RPC ${qn(f.schema, f.name)} ${worst.ref.write ? 'writes' : 'reads'} ${tname} as its owner, bypassing RLS`,
-        severity: isLeadCapture(f.body, hits) || credCheck ? 'info' : worst.level === 'sensitive' && !soft && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
+        severity: isLeadCapture(f.body, hits) || credCheck || tinyReadHelper(f, hits) ? 'info' : worst.level === 'sensitive' && !soft && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
         file: f.loc.file,
         line: f.loc.line,
         cwe: 'CWE-285',

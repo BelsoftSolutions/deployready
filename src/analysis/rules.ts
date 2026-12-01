@@ -330,6 +330,16 @@ function xssRefinement(c: RuleContext): RuleRefinement | undefined {
   if (SAFE_RENDERER_RE.test(x)) return { skip: true };
   // A constant declared in this file as a plain template / string with no interpolation (a static inline theme script).
   if (/^[A-Za-z_$][\w$]*$/.test(x) && declaredStaticText(c.source, x)) return { skip: true };
+  // Markup assembled from literals and `el.dataset.x` / `data-*` attributes in a plain static script: the attributes were written by the
+  // server template, which escapes them (Django / Jinja autoescape), so reading them back is not a new source of markup.
+  if (/(?:^|\/)(?:static|staticfiles|assets|public|js)\/(?:.*\/)?[^/]+\.js$/i.test(c.relPath) && /\.dataset\.\w+|getAttribute\(\s*['"]data-/.test(x)) {
+    const rest = x
+      .replace(/(["'])(?:\\.|(?!\1)[^\\\n])*\1/g, ' ')
+      .replace(/[\w$.]+\.dataset\.\w+/g, ' ')
+      .replace(/[\w$.]+\.getAttribute\(\s*['"]data-[\w-]+['"]\s*\)/g, ' ')
+      .replace(/[\s+()]/g, '');
+    if (rest === '') return { skip: true };
+  }
   const bySrc = bySource(c, valueFrom, x.length, REQUESTISH_RE.test(dynamicCode(x) ?? x));
   if (bySrc) return bySrc;
   if (/^JSON\.stringify\s*\(/.test(x)) {
@@ -646,6 +656,9 @@ const PY_CONST_EXPR_RE = /^[A-Z][A-Z0-9_]*(?:\[[^\[\]]+\])*(?:\.\w+)?$/;
 const PY_CLAUSE_EXPR_RE =
   /^(?:(?:['"][^'"]*['"])\.join\(\s*[\w.]+\s*\)|\w*(?:where|clause|condition|filter|placeholder|column|cols|field|set_sql|sets|updates|order_by|orderby|sort|table|tbl|schema)\w*)$/i;
 
+/** `{qn(column)}`, `{schema_editor.quote_name(table)}`, `{connection.ops.quote_name(t)}`: the identifier is quoted by the database layer, so it cannot break out. */
+const PY_QUOTED_IDENT_EXPR_RE = /^(?:[\w.]+\.)?(?:qn|quote_name|quote_ident|quote_identifier|quote_table|quote_column|quote_table_name|quote_column_name)\(\s*(?:[\w.]+(?:\[[^\[\]]+\])?|'[^']*'|"[^"]*")\s*\)$/;
+
 /** The `{...}` expressions of the f-string a py-sql-fstring match starts in (single-line f-strings only). */
 function pyFstringExprs(line: string, index: number): string[] | null {
   const m = /^(?:rb|br|fr|rf|f)(['"])/i.exec(line.slice(index));
@@ -896,12 +909,12 @@ function refinePySqlFstring(c: RuleContext): RuleRefinement | undefined {
   const exprs = pyFstringExprs(c.line, c.index);
   if (!exprs || exprs.length === 0) return undefined;
   // `{table}` / `{', '.join(cols)}` where every name is fixed by the code (a constant mapping, a literal loop): nothing to inject.
-  const names = exprs.flatMap((e) => (PY_CONST_EXPR_RE.test(e) || PY_PLACEHOLDERS_EXPR_RE.test(e) ? [] : e.replace(/(['"]).*?\1/g, ' ').match(/\b[A-Za-z_]\w*\b/g) ?? []));
+  const names = exprs.flatMap((e) => (PY_CONST_EXPR_RE.test(e) || PY_PLACEHOLDERS_EXPR_RE.test(e) || PY_QUOTED_IDENT_EXPR_RE.test(e) ? [] : e.replace(/(['"]).*?\1/g, ' ').match(/\b[A-Za-z_]\w*\b/g) ?? []));
   const idents = names.filter((n) => !/^(?:join|len|str|int|map|list|sorted|for|in|if|else|f|self|not|and|or)$/.test(n));
-  if (idents.length > 0 && exprs.every((e) => PY_CONST_EXPR_RE.test(e) || PY_PLACEHOLDERS_EXPR_RE.test(e) || PY_CLAUSE_EXPR_RE.test(e) || PY_ASSIGN_LIST_EXPR_RE.test(e)) && idents.every((n) => /placeholder|clause/i.test(n) || pyFixedName(c.source, n, 0, new Set<string>(), c.lineNo))) {
+  if (idents.length > 0 && exprs.every((e) => PY_CONST_EXPR_RE.test(e) || PY_PLACEHOLDERS_EXPR_RE.test(e) || PY_QUOTED_IDENT_EXPR_RE.test(e) || PY_CLAUSE_EXPR_RE.test(e) || PY_ASSIGN_LIST_EXPR_RE.test(e)) && idents.every((n) => /placeholder|clause/i.test(n) || pyFixedName(c.source, n, 0, new Set<string>(), c.lineNo))) {
     return { skip: true };
   }
-  const constLike = (e: string): boolean => PY_CONST_EXPR_RE.test(e) || PY_PLACEHOLDERS_EXPR_RE.test(e);
+  const constLike = (e: string): boolean => PY_CONST_EXPR_RE.test(e) || PY_PLACEHOLDERS_EXPR_RE.test(e) || PY_QUOTED_IDENT_EXPR_RE.test(e);
   if (exprs.every(constLike)) return { skip: true };
   if (exprs.every((e) => constLike(e) || PY_CLAUSE_EXPR_RE.test(e) || PY_ASSIGN_LIST_EXPR_RE.test(e))) {
     return {
@@ -1382,6 +1395,8 @@ const GENERIC_RULES: LineRule[] = [
     severity: 'warning',
     category: 'config',
     re: /\b(?:app\.debug\s*=\s*True|DEBUG\s*=\s*True|debug\s*:\s*true)\b/,
+    // A vulture "whitelist" lists names so dead-code detection ignores them (`DEBUG = True  # unused variable`): not a setting.
+    skip: ({ relPath }) => /(?:^|\/)\.?(?:vulture|deadcode)[\w.-]*(?:whitelist|ignore)[\w.-]*\.py$|(?:^|\/)\.?(?:whitelist|vulture)[\w.-]*\.py$/i.test(relPath),
     owasp: 'A02:2025',
     cwe: 'CWE-489',
     recommendation:

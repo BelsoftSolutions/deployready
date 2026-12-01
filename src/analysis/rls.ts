@@ -163,13 +163,38 @@ const PRIVATE_DATA_WORDS = new Set([
   'message', 'chat', 'health', 'medical', 'ssn', 'dob', 'session', 'invite', 'invitation', 'role', 'wallet', 'audit', 'apikey',
 ]);
 
+/** A column about ordering rows ("sort_order", "display_order", "threshold_order_value"), not about customer orders. */
+const ORDERING_COLUMN_WORDS = new Set(['sort', 'display', 'position', 'index', 'by', 'threshold', 'min', 'max', 'priority', 'rank', 'sequence', 'seq', 'list', 'menu', 'idx', 'num']);
+
 function looksPrivateByNameOrColumns(t: TableState): boolean {
-  const names = [t.name, ...(t.columns ?? [])];
-  return names.some((n) => {
+  const tableHit = ((): boolean => {
+    const compact = t.name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    return /(^|_)api_?key(_|$)/.test(compact) || words(t.name).some((w) => PRIVATE_DATA_WORDS.has(w));
+  })();
+  if (tableHit) return true;
+  return [...(t.columns ?? [])].some((n) => {
     const compact = n.toLowerCase().replace(/[^a-z0-9]+/g, '_');
     if (/(^|_)api_?key(_|$)/.test(compact)) return true;
-    return words(n).some((w) => PRIVATE_DATA_WORDS.has(w));
+    const ws = words(n);
+    const ordering = ws.some((w) => ORDERING_COLUMN_WORDS.has(w));
+    return ws.some((w) => PRIVATE_DATA_WORDS.has(w) && !(w === 'order' && ordering));
   });
+}
+
+/** Words in a table name that mean "reference / lookup data" (types, statuses, countries, plans, settings, specialties, ...). */
+const LOOKUP_TABLE_WORDS = new Set([
+  'category', 'type', 'status', 'country', 'plan', 'setting', 'lookup', 'list', 'specialty', 'template', 'method', 'shortcut', 'currency',
+  'language', 'unit', 'level', 'tag', 'option', 'reference', 'ref', 'catalog', 'catalogue', 'taxonomy', 'enum', 'state', 'region', 'timezone', 'locale',
+]);
+/** Column words that make even a lookup-named table private (people, health, credentials, money owed). */
+const STRONG_PRIVATE_COLUMN_WORDS = new Set([
+  'email', 'phone', 'medical', 'prescription', 'ssn', 'salary', 'token', 'secret', 'password', 'credential', 'dob', 'apikey', 'diagnosis',
+]);
+function isLookupTable(t: TableState): boolean {
+  const ws = words(t.name);
+  if (!ws.some((w) => LOOKUP_TABLE_WORDS.has(w))) return false;
+  if (!t.columns) return true;
+  return ![...t.columns].some((c) => /^(?:user_id|patient_id|patient_name|owner_id)$/i.test(c) || words(c).some((w) => STRONG_PRIVATE_COLUMN_WORDS.has(w)));
 }
 
 export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue[] {
@@ -230,8 +255,8 @@ export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue
       const readOnlyList = list.every((o) => o.cmd === 'select');
       if (readOnlyList && !verdict.reason.startsWith('listed in') && !list.some((o) => o.why.includes('compares'))) {
         const private_ = looksPrivateByNameOrColumns(t);
-        if (severity === 'critical' && (!private_ || CATALOG_LIKE_TABLE_RE.test(t.name))) severity = 'warning';
-        else if (severity === 'warning' && verdict.level === 'unknown' && private_ && !CATALOG_LIKE_TABLE_RE.test(t.name) && !verdict.reason.startsWith('config / settings')) severity = 'critical';
+        if (severity === 'critical' && (!private_ || CATALOG_LIKE_TABLE_RE.test(t.name) || isLookupTable(t))) severity = 'warning';
+        else if (severity === 'warning' && verdict.level === 'unknown' && private_ && !CATALOG_LIKE_TABLE_RE.test(t.name) && !isLookupTable(t) && !verdict.reason.startsWith('config / settings')) severity = 'critical';
       }
       // The public-by-design signal lowers it one more level.
       if (pbd) severity = severity === 'critical' ? 'warning' : 'info';

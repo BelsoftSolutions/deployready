@@ -347,6 +347,18 @@ const SENSITIVE_OP_RE = new RegExp(
   'i',
 );
 
+/** A call that writes, sends, charges or records something (including helpers imported from elsewhere). */
+const WRITEISH_CALL_RE = /(?<![\w.])(?:[\w.]+\.)?(?:create|add|insert|update|upsert|delete|remove|destroy|save|store|set|send|submit|register|upload|write|post|book|order|pay|charge|publish|enqueue|queue|log|track|record|import|sync|invite|notify|email|subscribe|signup|login|auth)\w*\s*\(/i;
+
+/** A POST that only computes an answer from its body (no write, no database, no outbound call, no user data) and returns it. */
+function handlerIsReadOnlyCompute(r: Route, source: string | undefined): boolean {
+  if (!source) return false;
+  if (!/(?:^|\/)route\.[jt]sx?$/.test(r.file) && !/(?:^|\/)pages\/api\//.test(r.file)) return false;
+  if (handlerIsSensitive(r, source)) return false;
+  const text = source.replace(/\b(?:NextResponse|Response)\.json\s*\(/g, 'respond(').replace(/\b(?:req|request)\.json\s*\(/g, 'body(').replace(/\bfunction\s+\w+/g, 'function h').replace(/\b(?:const|let|var)\s+\w+\s*=\s*(?:async\s*)?\(/g, 'const h = (');
+  return !WRITEISH_CALL_RE.test(text) && !/\bfetch\s*\(|\baxios\b|\bprocess\.env\b|\bcookies\s*\(|\bheaders\s*\(/.test(text);
+}
+
 function handlerIsSensitive(r: Route, source: string | undefined): boolean {
   if (!source) return false;
   const text = !r.line || /(?:^|\/)route\.[jt]sx?$/.test(r.file) || /(?:^|\/)pages\/api\//.test(r.file) ? source : handlerSource(r, source);
@@ -422,7 +434,7 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
       // that does have an authentication model elsewhere. "No guard found" alone is a warning.
       // No auth model anywhere still counts for a public web service; the local / desktop tool case was capped above.
       const proven = reason !== 'mutating' && (projectUsesAuth || !opts.noAuthLocalApp) && handlerIsSensitive(r, sources.get(r.file));
-      out.push({ route: r, severity: unresolvedGuard ? 'info' : proven ? 'critical' : 'warning', reason, ...(unresolvedGuard ? { unresolvedGuard: true } : {}) });
+      out.push({ route: r, severity: unresolvedGuard || (reason === 'mutating' && handlerIsReadOnlyCompute(r, sources.get(r.file))) ? 'info' : proven ? 'critical' : 'warning', reason, ...(unresolvedGuard ? { unresolvedGuard: true } : {}) });
     }
   }
   return out;

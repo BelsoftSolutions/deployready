@@ -1,0 +1,8 @@
+{
+  "description": "Open read and update on a table of personal and medical data stays critical",
+  "strict": true,
+  "expected": [
+    { "rule": "rls-permissive-policy", "present": true, "severity": "critical", "file": "supabase/migrations/20240101000000_patients.sql" },
+    { "rule": "rls-not-enabled", "present": false }
+  ]
+}

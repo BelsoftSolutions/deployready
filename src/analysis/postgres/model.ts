@@ -177,6 +177,9 @@ export interface DbModel {
 
 export const tableKey = (schema: string, name: string): string => `${schema}\u0000${name}`;
 
+/** A `pg_dump` / `supabase db dump` header: the file is a full copy of the schema state. */
+const PG_DUMP_MARKER_RE = /^\s*SET\s+statement_timeout\s*=|PostgreSQL database dump|pg_catalog\.set_config\(\s*'search_path'/im;
+
 const MIGRATION_DIR_RE = /(^|\/)migrations?\//i;
 
 /**
@@ -307,6 +310,8 @@ class Replayer {
   private src = '';
   /** `table\0policy` dropped by a migration before any file created it: a setup script outside migrations/ that creates it again ran first. */
   private droppedEarly = new Set<string>();
+  /** `table\0policy` created or dropped by a file under migrations/ (the migrations own the policy; a setup script outside migrations/ sorts after them but ran first). */
+  private migrationPolicies = new Set<string>();
 
   run(files: SqlSource[]): DbModel {
     for (const f of orderSqlFiles(files)) {
@@ -496,8 +501,10 @@ class Replayer {
     const { schema, name } = this.resolve(parts);
     const existing = this.tables.get(tableKey(schema, name));
     if (existing && !existing.stub) {
-      // IF NOT EXISTS is a no-op; a plain CREATE of an existing table fails in Postgres.
-      void ifNotExists;
+      // IF NOT EXISTS is a no-op; a plain CREATE of an existing table fails in Postgres. When a LATER migration file creates it
+      // again without IF NOT EXISTS it is a squashed baseline / schema dump: the policies of the older history are superseded
+      // by the ones this file declares. Only a pg_dump-style file counts: a hand-written duplicate CREATE TABLE just fails and changes nothing.
+      if (!ifNotExists && MIGRATION_DIR_RE.test(this.file) && existing.loc.file !== this.file && PG_DUMP_MARKER_RE.test(this.src)) existing.policies.clear();
       return;
     }
     const loc = this.loc(st);
@@ -552,7 +559,12 @@ class Replayer {
     const t = this.lookupOrStub(parts, st);
     // A schema script outside migrations/ sorts after the migrations, but it ran first: a migration that already dropped
     // this policy replaced it, so the script's copy is not live.
-    if (!MIGRATION_DIR_RE.test(this.file) && this.droppedEarly.has(`${tableKey(t.schema, t.name)}\u0000${name}`)) return;
+    const polKey = `${tableKey(t.schema, t.name)}\u0000${name}`;
+    if (!MIGRATION_DIR_RE.test(this.file)) {
+      if (this.droppedEarly.has(polKey) || this.migrationPolicies.has(polKey)) return;
+    } else {
+      this.migrationPolicies.add(polKey);
+    }
     const p: PolicyState = {
       name,
       permissive: true,
@@ -866,6 +878,10 @@ class Replayer {
       if (!name || !c.eat('on')) return;
       const parts = c.name();
       const t = parts ? this.lookup(parts) : undefined;
+      if (parts && MIGRATION_DIR_RE.test(this.file)) {
+        const tk = tableKey(t?.schema ?? (parts.length > 1 ? parts[parts.length - 2]! : 'public'), t?.name ?? parts[parts.length - 1]!);
+        this.migrationPolicies.add(`${tk}\u0000${name}`);
+      }
       if (parts && MIGRATION_DIR_RE.test(this.file) && !t?.policies.has(name)) {
         const tn = parts[parts.length - 1]!;
         this.droppedEarly.add(`${tableKey(t?.schema ?? (parts.length > 1 ? parts[parts.length - 2]! : 'public'), t?.name ?? tn)}\u0000${name}`);
