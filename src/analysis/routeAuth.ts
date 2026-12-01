@@ -103,10 +103,7 @@ const GUARD_RE = new RegExp(
     '\\bgetSession\\s*\\(',
     '\\bverifyToken\\s*\\(',
     '\\bjwt\\.verify\\s*\\(',
-    '\\b(?:require|ensure|check|with|assert)(?:Auth|Admin|Moderator|Staff|User|Login|Session|Role|Permission|Capability|Scope|Access|Mobile|Service|Client|Org|Member|Owner|Caller)\\w*\\b',
-    '\\b(?:Admin|Auth|Role|Permission)Guard\\b',
-    '\\bverif(?:y|icar)\\w*(?:Token|Jwt|JWT|Auth)\\w*\\s*\\(',
-    '\\b(?:protect|authorize|authorise)\\w*\\s*\\(|\\bensureLoggedIn\\b|\\bcheckPermission\\w*\\s*\\(|\\bassertAdmin\\w*\\s*\\(',
+    '\\b(?:require|ensure|check|with)(?:Auth|Admin|User|Login|Session|Role|Permission|Capability|Scope|Access)\\w*\\b',
     '\\bisAuthenticated\\b',
     '\\bauthenticate\\w*\\b',
     '\\bcurrent_user\\b',
@@ -126,6 +123,19 @@ const GUARD_RE = new RegExp(
     '\\bwithPageAuthRequired\\b',
     '\\b(?:Protected|Private)Route\\b',
     '\\b(?:Require|Auth)(?:Auth|Guard)\\b',
+  ].join('|'),
+);
+
+/**
+ * More guard spellings, trusted only INSIDE a handler or a layout (they are too loose to prove the project has auth at all):
+ * `requireModerator(...)`, `requireMobileClient(...)`, `<AdminAuthGuard>`, `verifyAuthToken(...)`, `protect(...)`, `ensureLoggedIn`.
+ */
+const EXTRA_GUARD_RE = new RegExp(
+  [
+    '\\b(?:require|assert)(?:Admin|Moderator|Staff|Auth|User|Role|Mobile|Service|Session|Client|Caller|Org|Member|Owner)\\w*\\s*\\(',
+    '\\b(?:Admin|Auth|Role|Permission)Guard\\b',
+    '\\bverif(?:y|icar)\\w*(?:Token|Jwt|JWT|Auth)\\w*\\s*\\(',
+    '\\b(?:protect|authorize|authorise)\\w*\\s*\\(|\\bensureLoggedIn\\b|\\bcheckPermission\\w*\\s*\\(|\\bassertAdmin\\w*\\s*\\(',
   ].join('|'),
 );
 
@@ -188,10 +198,10 @@ function handlerHasGuard(route: Route, source: string | undefined, aliases: Set<
   }
   // Next.js route handlers / API pages, or no line info: the whole file is the handler module.
   if (!route.line || /(?:^|\/)route\.[jt]sx?$/.test(route.file) || /(?:^|\/)pages\/api\//.test(route.file)) {
-    return GUARD_RE.test(source) || comparesSecretEnv(source);
+    return GUARD_RE.test(source) || EXTRA_GUARD_RE.test(source) || comparesSecretEnv(source);
   }
   const text = handlerSource(route, source);
-  return GUARD_RE.test(text) || comparesSecretEnv(text);
+  return GUARD_RE.test(text) || EXTRA_GUARD_RE.test(text) || comparesSecretEnv(text);
 }
 
 const MIDDLEWARE_FILE_RE = /^(?:src\/)?(?:middleware|proxy)\.[cm]?[jt]s$/;
@@ -275,7 +285,7 @@ function coveredByAuthLayout(file: string, sources: Map<string, string>): boolea
     const dir = parts.slice(0, i).join('/');
     for (const ext of ['tsx', 'jsx', 'ts', 'js']) {
       const src = sources.get(`${dir}/layout.${ext}`);
-      if (src && LAYOUT_ENFORCES_RE.test(src) && (LAYOUT_IDENTITY_RE.test(src) || GUARD_RE.test(src))) return true;
+      if (src && LAYOUT_ENFORCES_RE.test(src) && (LAYOUT_IDENTITY_RE.test(src) || GUARD_RE.test(src) || EXTRA_GUARD_RE.test(src))) return true;
       // A layout that wraps its children in an auth component (<ProtectedRoute>, <AuthGuard>, withAuth).
       if (src && LAYOUT_WRAPPER_RE.test(src)) return true;
     }
