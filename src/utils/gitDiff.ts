@@ -34,12 +34,17 @@ export async function repoTop(dir: string): Promise<string | undefined> {
   }
 }
 
+/** Resolve Windows 8.3 short names (RUNNER~1) and symlinks so git's long paths compare equal to ours. */
+function canon(p: string): string {
+  try { return fs.realpathSync.native(p); } catch { return path.resolve(p); }
+}
+
 const splitZ = (s: string): string[] => s.split('\0').filter(Boolean);
 
 /** Repo-relative POSIX path -> project-relative POSIX path, or undefined when outside the project. */
 export function toProjectRel(top: string, projectRoot: string, repoRel: string): string | undefined {
-  const abs = path.resolve(top, ...repoRel.split('/'));
-  const rel = path.relative(projectRoot, abs);
+  const abs = path.resolve(canon(top), ...repoRel.split('/'));
+  const rel = path.relative(canon(projectRoot), abs);
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return undefined;
   return rel.split(path.sep).join('/');
 }
