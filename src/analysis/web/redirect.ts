@@ -82,6 +82,52 @@ export function declaredNames(ast: N): Set<string> {
 }
 
 /**
+ * A base URL the app itself decides: a string literal, an environment variable, this request's own origin / Host header, or
+ * an `a || b` / `cond ? a : b` / template of those (`process.env.APP_URL || `https://${req.headers.get('host')}``).
+ */
+function isOwnBase(expr: N, chain: Scope[], depth = 0): boolean {
+  const x = unwrap(expr);
+  if (!x || depth > 5) return false;
+  switch (x.type) {
+    case 'StringLiteral':
+      return true;
+    case 'LogicalExpression':
+      return isOwnBase(x.left, chain, depth + 1) && isOwnBase(x.right, chain, depth + 1);
+    case 'ConditionalExpression':
+      return isOwnBase(x.consequent, chain, depth + 1) && isOwnBase(x.alternate, chain, depth + 1);
+    case 'TemplateLiteral':
+      return x.expressions.length > 0 && x.expressions.every((e: N) => isOwnBase(e, chain, depth + 1) || isHostHeaderRead(e, chain));
+    case 'MemberExpression':
+    case 'OptionalMemberExpression': {
+      const c = chainOf(x);
+      if (!c) return false;
+      if ((c[0] === 'process' && c[1] === 'env') || (c[0] === 'import' && c[1] === 'meta')) return true;
+      const last = c[c.length - 1];
+      // req.nextUrl.origin: this site's own origin
+      if (c.includes('nextUrl') && last === 'origin') return true;
+      // new URL(req.url).origin
+      const obj = unwrap(x.object);
+      return obj.type === 'NewExpression' && unwrap(obj.callee).name === 'URL' && /^(?:origin|host|hostname|protocol)$/.test(last ?? '') && obj.arguments.length === 1 && isRequestUrlArg(unwrap(obj.arguments[0]));
+    }
+    case 'Identifier':
+      for (const scope of chain) {
+        const inits = scope.bindings.get(x.name);
+        if (inits) return inits.length > 0 && inits.every((i) => isOwnBase(i, chain, depth + 1));
+        if (scope.params.has(x.name)) return false;
+      }
+      return false;
+    default:
+      return isHostHeaderRead(x, chain);
+  }
+}
+
+/** `req.url` / `request.url` (the request's own URL). */
+function isRequestUrlArg(n: N): boolean {
+  const c = chainOf(n);
+  return !!c && c.length === 2 && /^(?:req|request)$/.test(c[0]!) && c[1] === 'url';
+}
+
+/**
  * Is `n` a redirect call whose target is user-controlled under `chain`? Returns 'critical' / 'warning' (weak guard) or
  * null. Reusable sink matcher: the cross-file flow check calls it with a scope chain where one parameter is tainted.
  */
@@ -104,8 +150,10 @@ function originIsOwnHost(value: N, chain: Scope[]): boolean {
     if (first?.type === 'StringLiteral') lead = { text: first.value, expr: flat[1] ?? null };
     else lead = { text: '', expr: first ?? null };
   }
-  if (!lead || !lead.expr || !/^(?:https?:)?\/\/$/i.test(lead.text)) return false;
-  return isHostHeaderRead(lead.expr, chain);
+  if (!lead || !lead.expr) return false;
+  if (/^(?:https?:)?\/\/$/i.test(lead.text) && isHostHeaderRead(lead.expr, chain)) return true;
+  // `${baseUrl}/path?next=${user}`: the origin is the app's own base URL, user input only follows it.
+  return lead.text === '' && isOwnBase(lead.expr, chain);
 }
 
 export function redirectSinkAt(n: N, ancestors: N[], ast: N, chain: Scope[], imports: ReturnType<typeof collectImports>, declared: Set<string>): Severity | null {
