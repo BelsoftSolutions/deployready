@@ -152,6 +152,46 @@ const URL_ENCODER_CALL_RE = /\b(?:urlencode|urllib\.parse\.urlencode|quote_plus|
 /** The whole value is the app's own route from a named-route lookup (`reverse('name', kwargs={...})`, `url_for('view', id=x)`): a path on this site whatever the arguments. */
 const ROUTE_RESOLVER_PY_RE = /^\s*(?:(?:django\.urls\.|flask\.)?(?:reverse|reverse_lazy|url_for|resolve_url))\s*\((?:[^()]|\([^()]*\))*\)\s*$/;
 
+/**
+ * `url = self._next_url(request, x)`: a helper in this file whose every `return` is the app's own named route
+ * (`reverse(...)`, or a name first assigned from one and only appended to afterwards) is not user-controlled, whatever its arguments.
+ */
+function helperReturnsOwnRoute(lines: string[], helper: string): boolean {
+  const fns = findPyFunctions(lines).filter((f) => f.name === helper);
+  if (fns.length === 0) return false;
+  for (const f of fns) {
+    let returns = 0;
+    for (let i = f.defLine + 1; i <= f.endLine && i < lines.length; i++) {
+      const m = /^\s*return\s+(.+)$/.exec(pyCode(lines[i]!));
+      if (!m) continue;
+      returns++;
+      const expr = m[1]!.trim();
+      if (ROUTE_RESOLVER_PY_RE.test(expr)) continue;
+      if (!/^\w+$/.test(expr)) return false;
+      const firstAssign = (() => {
+        for (let k = f.defLine + 1; k <= f.endLine && k < lines.length; k++) {
+          const a = new RegExp(`^\\s*${expr}\\s*(?::[^=]+)?=(?!=)\\s*(.*)$`).exec(pyCode(lines[k]!));
+          if (a) return a[1]!;
+        }
+        return null;
+      })();
+      if (firstAssign === null || !ROUTE_RESOLVER_PY_RE.test(firstAssign)) return false;
+      // every other plain assignment must also be a route; `+=` only appends (a fragment / query string)
+      for (let k = f.defLine + 1; k <= f.endLine && k < lines.length; k++) {
+        const a = new RegExp(`^\\s*${expr}\\s*(?::[^=]+)?=(?!=)\\s*(.*)$`).exec(pyCode(lines[k]!));
+        if (a && !ROUTE_RESOLVER_PY_RE.test(a[1]!)) return false;
+      }
+    }
+    if (returns === 0) return false;
+  }
+  return true;
+}
+
+function ownRouteHelperCall(rhs: string, lines: string[]): boolean {
+  const m = /^\s*(?:self\.|cls\.)?(\w+)\s*\((?:[^()]|\([^()]*\))*\)\s*$/.exec(rhs);
+  return !!m && helperReturnsOwnRoute(lines, m[1]!);
+}
+
 export function pyTaintedNames(fn: PyFunction, lines: string[]): Set<string> {
   const names = new Set<string>();
   if (isRouteFunction(fn)) for (const p of routeParams(fn)) names.add(p);
@@ -162,7 +202,7 @@ export function pyTaintedNames(fn: PyFunction, lines: string[]): Set<string> {
       const rhs = a.rhs.replace(URL_ENCODER_CALL_RE, '0');
       if (SOURCE_RE.test(rhs) || mentionsName(rhs, names)) {
         // `int(x)`, and the app's own cleaners: `next_url = _safe_next_url(request.args.get("next"))`
-        if (!/^\s*(?:int|float|bool|len|Decimal|uuid\.UUID|UUID)\s*\(/.test(a.rhs) && !SANITIZER_CALL_PY_RE.test(a.rhs) && !ROUTE_RESOLVER_PY_RE.test(a.rhs)) names.add(a.name);
+        if (!/^\s*(?:int|float|bool|len|Decimal|uuid\.UUID|UUID)\s*\(/.test(a.rhs) && !SANITIZER_CALL_PY_RE.test(a.rhs) && !ROUTE_RESOLVER_PY_RE.test(a.rhs) && !ownRouteHelperCall(a.rhs, lines)) names.add(a.name);
       }
     }
   }
