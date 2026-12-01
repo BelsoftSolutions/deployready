@@ -1,0 +1,1 @@
+{"description":"Hard negative: redirect base is env / own host, user input only in the query string","expected":[{"rule":"open-redirect","present":false}]}

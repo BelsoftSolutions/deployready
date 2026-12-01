@@ -14,10 +14,11 @@
  */
 import type { Route } from '../types';
 import { comparesSecretEnv } from './vuln/secretCompare';
+import { EARLY_EXIT_RE, IDENTITY_SOURCE_RE, hasBeforeRequestGuard, helperGuardKind, mountGuarded } from './guardResolve';
 
 export interface UnauthRoute {
   route: Route;
-  severity: 'critical' | 'warning';
+  severity: 'critical' | 'warning' | 'info';
   reason: 'admin' | 'delete' | 'mutating';
   /** Middleware requires a signed-in user for this path, but no admin / role check was seen. */
   signedInOnly?: boolean;
@@ -25,6 +26,8 @@ export interface UnauthRoute {
   rlsBacked?: string[];
   /** The project has no authentication model at all and looks like a local / desktop tool: capped at a warning. */
   noAuthApp?: boolean;
+  /** A guard-looking helper or mount is involved but could not be resolved: the route is probably guarded, so it is only info. */
+  unresolvedGuard?: boolean;
 }
 
 export interface RouteAuthOptions {
@@ -90,6 +93,8 @@ const GUARD_RE = new RegExp(
     '\\bSecurity\\s*\\(',
     '@\\w*(?:login|auth|jwt|token|permission|admin)_required\\b',
     '@(?:requires_auth|authenticated|permission_classes)\\b',
+    '\\bpermission_classes\\s*=\\s*[\\[(][^\\])]*(?:IsAuthenticated|IsAdminUser|DjangoModelPermissions)',
+    '\\bLoginRequiredMixin\\b|\\bPermissionRequiredMixin\\b|\\bUserPassesTestMixin\\b',
     '\\bgetServerSession\\s*\\(',
     '\\bgetServerAuthSession\\s*\\(',
     '\\bauth\\s*\\(\\s*\\)',
@@ -165,6 +170,11 @@ export function authAliases(sources: Map<string, string>): Set<string> {
     }
   }
   return out;
+}
+
+/** The route's handler text (whole file for file-based routes). */
+function handlerText(route: Route, source: string): string {
+  return !route.line || /(?:^|\/)route\.[jt]sx?$/.test(route.file) || /(?:^|\/)pages\/api\//.test(route.file) ? source : handlerSource(route, source);
 }
 
 function handlerHasGuard(route: Route, source: string | undefined, aliases: Set<string> = new Set()): boolean {
@@ -339,6 +349,7 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
   const honoAuth = honoAppUsesAuth(sources);
   const out: UnauthRoute[] = [];
   const seen = new Set<string>();
+  const mountMemo = new Map<string, boolean>();
 
   for (const r of code) {
     if (r.guarded) continue;
@@ -349,6 +360,23 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     if (!admin && !mutating) continue;
     if (!admin && method !== 'DELETE' && (!projectUsesAuth || PUBLIC_POST_RE.test(r.path))) continue;
     if (handlerHasGuard(r, sources.get(r.file), aliases)) continue;
+    // Guards the route graph cannot see: a mount behind an auth middleware in another file, a `before_request` hook,
+    // an early `if (!session) return`, or a helper that throws / redirects when nobody is signed in.
+    const fileSrc = sources.get(r.file);
+    if (fileSrc) {
+      const fileBased = /(?:^|\/)(?:route|page)\.[jt]sx?$/.test(r.file) || /(?:^|\/)pages\/api\//.test(r.file);
+      if (!fileBased && /\.[cm]?[jt]sx?$/.test(r.file)) {
+        let mg = mountMemo.get(r.file);
+        if (mg === undefined) mountMemo.set(r.file, (mg = mountGuarded(r.file, sources)));
+        if (mg) continue;
+      }
+      if (/\.py$/i.test(r.file) && hasBeforeRequestGuard(fileSrc)) continue;
+    }
+    const htext = fileSrc ? handlerText(r, fileSrc) : '';
+    if (htext && IDENTITY_SOURCE_RE.test(htext) && EARLY_EXIT_RE.test(htext)) continue;
+    const helper = htext ? helperGuardKind(htext, r.file, sources) : null;
+    if (helper === 'guard') continue;
+    const unresolvedGuard = helper === 'weak';
     // Sign-in / error / not-allowed screens under /admin are public on purpose.
     if (admin && method === 'GET' && PUBLIC_ADMIN_PAGE_RE.test(r.path)) continue;
     if (middleware.some((re) => re.test(r.path))) continue;
@@ -380,7 +408,7 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
       // that does have an authentication model elsewhere. "No guard found" alone is a warning.
       // No auth model anywhere still counts for a public web service; the local / desktop tool case was capped above.
       const proven = reason !== 'mutating' && (projectUsesAuth || !opts.noAuthLocalApp) && handlerIsSensitive(r, sources.get(r.file));
-      out.push({ route: r, severity: proven ? 'critical' : 'warning', reason });
+      out.push({ route: r, severity: unresolvedGuard ? 'info' : proven ? 'critical' : 'warning', reason, ...(unresolvedGuard ? { unresolvedGuard: true } : {}) });
     }
   }
   return out;

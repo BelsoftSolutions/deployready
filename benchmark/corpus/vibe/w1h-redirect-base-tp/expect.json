@@ -1,0 +1,1 @@
+{"description":"Redirect base comes from the query string","expected":[{"rule":"open-redirect","present":true,"file":"callback.js"}]}
