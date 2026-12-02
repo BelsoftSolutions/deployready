@@ -1,0 +1,9 @@
+{
+  "description": "A local CLI migration script reading the service-role key from the environment is not a warning (not shipped to a browser)",
+  "expected": [
+    {
+      "rule": "supabase-service-role",
+      "present": false
+    }
+  ]
+}
