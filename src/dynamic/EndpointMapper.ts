@@ -17,6 +17,8 @@ export interface ProbeTarget {
   sensitive: boolean;
   /** Human-readable evidence for requesting this route. */
   why: string[];
+  /** Source file the route was found in (code routes), used by the reflected-XSS probe. */
+  file?: string;
 }
 
 export interface ProbePlan {
@@ -57,6 +59,7 @@ export class EndpointMapper {
         path: r.path,
         guarded: r.guarded,
         sensitive: evidence.length > 0,
+        ...(r.source !== 'openapi' ? { file: r.file } : {}),
         why: [
           r.source === 'openapi'
             ? `declared in OpenAPI/Swagger file ${r.file}`

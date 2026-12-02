@@ -13,6 +13,7 @@
  */
 import { createClient } from './httpClient';
 import { EndpointMapper } from './EndpointMapper';
+import { probeReflection } from './reflection';
 import { SecurityTester } from './SecurityTester';
 import { PerformanceTester } from './PerformanceTester';
 import { APIAnalyzer } from './APIAnalyzer';
@@ -125,7 +126,8 @@ export class DynamicTester {
     });
     const [perf, api] = await Promise.all([PerformanceTester.run(client, all), APIAnalyzer.run(client, all)]);
 
-    const findings = [...sec.findings, ...perf, ...api];
+    const reflected = await probeReflection(client, all, opts.projectPath).catch(() => []);
+    const findings = [...sec.findings, ...reflected, ...perf, ...api];
     if (skipped.length > 0) findings.push(skippedRoutesNote(skipped, targets.length));
 
     return {
