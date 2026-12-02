@@ -24,6 +24,18 @@ export const CODE_RULES: Record<string, RuleTemplate> = {
       generic: 'Add `.env` and `.env.*` to `.gitignore` (keep a `.env.example` with fake values). If a real `.env` was already committed, rotate every key in it and remove it from history.',
     },
   },
+  'secret-in-git-history': {
+    what: 'A real credential was committed once and later deleted, but it is still readable in the repository history by anyone who has cloned it.',
+    fix: { generic: 'Rotate the credential now, then purge it from history with `git filter-repo` or BFG and force-push. Deleting the file in a new commit does not remove it.' },
+  },
+  'secret-history-partial': {
+    what: 'Only part of the git history could be scanned (a shallow clone or a size cap), so older commits were not checked.',
+    fix: { generic: 'Fetch the full history (in CI use `fetch-depth: 0`) and run the scan again.' },
+  },
+  'secret-prefix-leak': {
+    what: 'An endpoint returns the first characters of a secret, which identifies the credential and helps an attacker guess or match it.',
+    fix: { generic: 'Return only a boolean such as `configured: true`, never any part of the secret, and rotate it if it was exposed.' },
+  },
   'env-committed': {
     what: 'A real .env file is committed, so every key in it is visible to anyone with access to the repo.',
     fix: { generic: 'Rotate every key in the file, run `git rm --cached .env`, add it to `.gitignore`, and purge it from history (`git filter-repo`).' },

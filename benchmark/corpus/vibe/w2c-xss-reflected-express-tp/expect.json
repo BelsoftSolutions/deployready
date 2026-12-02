@@ -1,0 +1,1 @@
+{"description":"Request data concatenated into an HTML response","expected":[{"rule":"xss-sink","present":true,"file":"server.js"}]}

@@ -1,0 +1,1 @@
+{"description":"Escaped, text/plain and JSON responses","expected":[{"rule":"xss-sink","present":false}]}
