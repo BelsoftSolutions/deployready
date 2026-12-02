@@ -1,0 +1,4 @@
+{
+  "description": "Table name comes from a caller-supplied parameter",
+  "expected": [{ "rule": "sql-injection", "present": true, "file": "src/repo.ts" }]
+}

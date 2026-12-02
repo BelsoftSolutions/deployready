@@ -1,0 +1,4 @@
+{
+  "description": "Obvious dummy bearer token in a test script",
+  "expected": [{ "rule": "hardcoded-secret", "present": false, "severity": "critical" }]
+}

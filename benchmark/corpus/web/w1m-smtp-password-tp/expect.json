@@ -1,0 +1,4 @@
+{
+  "description": "Gmail-style 16-letter app password written into the transport config",
+  "expected": [{ "rule": "hardcoded-secret", "present": true, "file": "src/mail.ts" }]
+}

@@ -578,6 +578,11 @@ const JS_RULES: LineRule[] = [
     exts: JS,
     context: 'any', // process.env['NODE_TLS_REJECT_UNAUTHORIZED'] = '0' starts inside a string
     skip: ({ source, offset, line, index }) => isCommentedAt(line, index) || underDevGuard(source, offset),
+    // Inside a multi-line template literal the text is code that a generator writes into another project, not code that runs here.
+    refine: (c) =>
+      c.span && c.span.kind === 'template' && c.span.lastLine > c.span.firstLine
+        ? { severity: 'info', title: 'TLS verification switched off in generated code (a template literal; check the project it generates)' }
+        : undefined,
     owasp: 'A04:2025',
     cwe: 'CWE-295',
     recommendation:
@@ -1408,6 +1413,43 @@ function insideLogCall(source: string, offset: number): boolean {
 }
 const FILE_WRITE_RE = /\b(?:writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream)\s*\(/;
 
+const IDENT_LIST_NAMES = 'keys|columns?|cols|fields|selectColumns|columnNames|setClauses?|assignments|conditions|clauses|whereClauses?|updates|sets';
+const CODE_HOLE_RES: RegExp[] = [
+  /^this\.(?:get)?(?:table|primaryKey|idColumn|pk|schema|columns?)\w*(?:\(\s*\))?$/i, // this.getTable(), this.tableName, this.getPrimaryKey()
+  new RegExp(`^(?:${IDENT_LIST_NAMES})\\.join\\([^)]*\\)$`), // keys.join(', '), conditions.join(' AND ')
+  /^\w*(?:placeholders?|whereClause|setClause)\w*$/i, // a clause the code built from `$n` markers
+];
+/**
+ * Every `${}` hole on the line is an identifier the code itself supplies (a class's table / primary-key accessor, a list of column
+ * names, a `$n` marker number or a clause built from those), and the file passes its values as `$n` parameters. That is the
+ * identifier-interpolation + bound-values pattern of a query builder, not input reaching the SQL text.
+ */
+function onlyCodeIdentifierHoles(c: RuleContext): boolean {
+  if (!/\$\d|\$\$\{/.test(c.source)) return false;
+  let any = false;
+  for (const m of c.line.matchAll(/\$\{([^{}]*)\}/g)) {
+    any = true;
+    const expr = m[1]!.trim();
+    const marker = c.line[m.index! - 1] === '$'; // `$${i + 1}`: the number of a `$n` parameter marker
+    if (marker && /^[\w$\s+\-.()]+$/.test(expr)) continue;
+    if (!CODE_HOLE_RES.some((re) => re.test(expr))) return false;
+  }
+  return any && !/\+\s*["'`]|["'`]\s*\+/.test(c.line);
+}
+
+/** `ALTER TABLE x DISABLE ROW LEVEL SECURITY` on this line, and `ALTER TABLE x ENABLE ROW LEVEL SECURITY` for the same table later in the file. */
+function rlsReEnabledLater(c: RuleContext): boolean {
+  const m = /alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?((?:["`]?[\w$]+["`]?\.)*["`]?[\w$]+["`]?)\s+disable\s+row\s+level\s+security/i.exec(c.line);
+  if (!m) return false;
+  const bare = (t: string): string => t.replace(/["`]/g, '').split('.').pop()!.toLowerCase();
+  const table = bare(m[1]!);
+  const after = c.source.slice(c.offset + c.match.length);
+  for (const e of after.matchAll(/alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?((?:["`]?[\w$]+["`]?\.)*["`]?[\w$]+["`]?)\s+enable\s+row\s+level\s+security/gi)) {
+    if (bare(e[1]!) === table) return true;
+  }
+  return false;
+}
+
 /** Language-agnostic rules (apply to every file). */
 const GENERIC_RULES: LineRule[] = [
   {
@@ -1426,6 +1468,7 @@ const GENERIC_RULES: LineRule[] = [
       (JS_FAMILY_RE.test(c.relPath) && insideLogCall(c.source, c.offset)) ||
       (c.cc !== null && !sqlStringIsBuilt(c)) ||
       (JS_FAMILY_RE.test(c.relPath) && allInterpolationsLiteralBacked(c.source, c.line)) ||
+      (JS_FAMILY_RE.test(c.relPath) && onlyCodeIdentifierHoles(c)) ||
       (/\.py$/i.test(c.relPath) && pyConcatAllFixed(c)),
     // Critical only when a value from outside reaches the string (a request read, or a function parameter that a caller can fill);
     // a string built from the program's own constants and state is the same bad habit but nobody visible controls it.
@@ -1466,6 +1509,12 @@ const GENERIC_RULES: LineRule[] = [
     // templates that talk about the statement are not code.
     context: 'any',
     skip: (c) => /\.sql$/i.test(c.relPath) || (c.cc !== null && !isSqlCallText(c)),
+    // A cleanup / maintenance script that turns RLS off for a table and later turns it back on for the same table is a temporary
+    // switch, not a table left open.
+    refine: (c) =>
+      rlsReEnabledLater(c)
+        ? { severity: 'info', title: 'Row-Level Security switched off temporarily in a script that turns it back on' }
+        : undefined,
     owasp: 'A01:2025',
     cwe: 'CWE-285',
     recommendation:

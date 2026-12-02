@@ -1,0 +1,4 @@
+{
+  "description": "Maintenance script switches RLS off for a table and back on again: info at most",
+  "expected": [{ "rule": "rls-disabled", "present": true, "severity": "info", "file": "scripts/reset-data.ts" }]
+}

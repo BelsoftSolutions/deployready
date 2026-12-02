@@ -1,0 +1,4 @@
+{
+  "description": "Script switches RLS off and never turns it back on",
+  "expected": [{ "rule": "rls-disabled", "present": true, "severity": "critical", "file": "scripts/reset-data.ts" }]
+}

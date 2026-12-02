@@ -178,10 +178,13 @@ function isNonRouterReceiver(obj: Node): boolean {
 }
 
 const HTTP_CLIENT_RECEIVERS = new Set(['axios', 'ky', 'got', 'superagent', '$http', 'httpclient', 'apiclient', 'fetcher']);
+/** `client`, `shopifyClient`, `api`-style wrappers: names that hold an HTTP client (a service calling out), not a router. */
+const HTTP_CLIENT_SUFFIX_RE = /(?:^|[a-z0-9])client$/i;
 
 function isHttpClientReceiver(obj: Node): boolean {
   const key = objectKey(unwrap(obj));
-  return key !== null && HTTP_CLIENT_RECEIVERS.has(key.split('.').pop()!.toLowerCase());
+  const last = key?.split('.').pop();
+  return last !== undefined && (HTTP_CLIENT_RECEIVERS.has(last.toLowerCase()) || HTTP_CLIENT_SUFFIX_RE.test(last));
 }
 
 /** Could this be a route handler (function, identifier, `ctrl.method`, `wrap(fn)`, array of handlers)? */
