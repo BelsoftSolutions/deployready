@@ -4,6 +4,11 @@
     {
       "rule": "security-definer-rls-bypass",
       "present": false
+    },
+    {
+      "rule": "security-definer-exposed",
+      "present": true,
+      "severity": "info"
     }
   ]
 }

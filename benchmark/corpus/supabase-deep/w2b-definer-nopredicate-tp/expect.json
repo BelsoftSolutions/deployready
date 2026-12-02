@@ -1,6 +1,13 @@
 {
   "description": "A SECURITY DEFINER function that writes admin_users with no caller predicate is a privilege escalation",
   "expected": [
-    { "rule": "security-definer-rls-bypass", "present": true }
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": true
+    },
+    {
+      "rule": "rls-no-policy",
+      "present": true
+    }
   ]
 }
