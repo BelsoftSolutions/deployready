@@ -16,6 +16,10 @@ import {
   compareToBaseline,
   describeComparison,
   EXIT,
+  gatedFindings,
+  resolveFailOn,
+  shouldFail,
+  summarize,
 } from '../core/CiGate';
 import { parseReleasePolicy, withRelease } from '../core/releaseState';
 import { toSarif } from '../ui/Sarif';
@@ -35,6 +39,8 @@ export interface ModeOptions {
   baseline?: string;
   sarif?: string;
   exclude?: string[];
+  /** --fail-on: the severity gate. --ci defaults it to `critical`; `none` opts out. */
+  failOn?: string;
 }
 
 /** How many findings the quick summary lists. */
@@ -142,16 +148,19 @@ export function modeExitCode(report: Pick<ScanReport, 'release'>): number {
   return s === 'not-ready' || s === 'insufficient-evidence' ? EXIT.GATE : EXIT.OK;
 }
 
-function applyBaseline(report: ScanReport, file: string | undefined, notes: string[]): ScanReport {
-  if (!file || !fs.existsSync(file)) return report;
+function applyBaseline(report: ScanReport, file: string | undefined, notes: string[]): { report: ScanReport; gated: ScanReport['summary'] } {
+  if (!file || !fs.existsSync(file)) return { report, gated: report.summary };
   const baseline = parseBaseline(fs.readFileSync(file, 'utf8'));
   const cmp = compareToBaseline(report.findings, baseline, { root: report.target });
   notes.push(...cmp.warnings, ...describeComparison(cmp).slice(0, 1));
-  return withRelease(report, {
-    policy: report.release?.policy ?? parseReleasePolicy(undefined).policy,
-    policyWarnings: report.release?.policyWarnings,
-    accepted: cmp.known,
-  });
+  return {
+    report: withRelease(report, {
+      policy: report.release?.policy ?? parseReleasePolicy(undefined).policy,
+      policyWarnings: report.release?.policyWarnings,
+      accepted: cmp.known,
+    }),
+    gated: summarize(gatedFindings(cmp)),
+  };
 }
 
 export async function runMode(target: string, o: ModeOptions): Promise<void> {
@@ -167,7 +176,8 @@ export async function runMode(target: string, o: ModeOptions): Promise<void> {
     const notes: string[] = [];
 
     const baselineFile = o.baseline ?? (mode === 'ci' ? path.join(report.target, '.deployready-baseline.json') : undefined);
-    report = applyBaseline(report, baselineFile, mode === 'deep' ? [] : notes);
+    const based = applyBaseline(report, baselineFile, mode === 'deep' ? [] : notes);
+    report = based.report;
 
     const sarifFile = o.sarif ?? (mode === 'ci' ? 'deployready.sarif' : undefined);
     if (sarifFile) {
@@ -187,7 +197,12 @@ export async function runMode(target: string, o: ModeOptions): Promise<void> {
       });
       console.log(lines.join('\n'));
     }
-    const code = modeExitCode(report);
+    // --ci gates on confirmed criticals (new ones, when a baseline is in play) unless `--fail-on none` opts out.
+    // quick/deep keep their release-state exit code; an explicit --fail-on adds the severity gate.
+    const { failOn, explicit } = resolveFailOn(o.failOn, { ci: mode === 'ci' });
+    let code: number = EXIT.OK;
+    if (shouldFail(based.gated, failOn)) code = EXIT.GATE;
+    else if (!(explicit && failOn === 'none' && mode === 'ci')) code = modeExitCode(report);
     if (code !== EXIT.OK) process.exitCode = code;
   } finally {
     chalk.level = colorLevel;

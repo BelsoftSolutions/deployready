@@ -90,11 +90,13 @@ describe('installed tarball', () => {
 describe('analyze', () => {
   it('--json on a fixture prints a machine-readable report with a confirmed finding', () => {
     const r = run(['analyze', '--json', ...SCAN_FLAGS, vuln]);
-    expect(r.status).toBe(0);
+    expect(r.status).toBe(2); // --json defaults to --fail-on critical
     const j = JSON.parse(r.stdout) as { tool: string; version: string; findings: Array<{ rule: string; severity: string }>; release: { state: string } };
     expect(j.tool).toBe('deployready');
     expect(j.findings.some((f) => f.rule === 'tls-verification-disabled' && f.severity === 'critical')).toBe(true);
     expect(j.release.state).toBe('not-ready');
+    expect((j as unknown as { failOn: string; passed: boolean }).failOn).toBe('critical');
+    expect((j as unknown as { passed: boolean }).passed).toBe(false);
   });
 
   it('--json on a clean fixture reports a ready release with no findings', () => {
@@ -104,7 +106,7 @@ describe('analyze', () => {
   });
 
   it('--offline works even when every outbound connection is black-holed', () => {
-    const r = run(['analyze', '--json', ...SCAN_FLAGS, vuln], {
+    const r = run(['analyze', '--json', '--fail-on', 'none', ...SCAN_FLAGS, vuln], {
       env: { HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9', http_proxy: 'http://127.0.0.1:9', https_proxy: 'http://127.0.0.1:9' },
     });
     expect(r.status).toBe(0);
@@ -114,7 +116,7 @@ describe('analyze', () => {
   it('--sarif writes a SARIF 2.1.0 file with results', () => {
     const out = path.join(work, 'out.sarif');
     const r = run(['analyze', ...SCAN_FLAGS, '--sarif', out, vuln]);
-    expect(r.status).toBe(0);
+    expect(r.status).toBe(2); // --sarif defaults to --fail-on critical
     const sarif = JSON.parse(fs.readFileSync(out, 'utf8')) as { version: string; runs: Array<{ tool: { driver: { name: string } }; results: unknown[] }> };
     expect(sarif.version).toBe('2.1.0');
     expect(sarif.runs[0]!.tool.driver.name).toBe('DeployReady');
@@ -125,7 +127,18 @@ describe('analyze', () => {
 describe('exit codes', () => {
   it('0: findings below the gate (or no gate) do not fail', () => {
     expect(run(['analyze', '--json', ...SCAN_FLAGS, '--fail-on', 'critical', clean]).status).toBe(0);
-    expect(run(['analyze', '--json', ...SCAN_FLAGS, vuln]).status).toBe(0);
+    expect(run(['analyze', '--json', '--fail-on', 'none', ...SCAN_FLAGS, vuln]).status).toBe(0);
+    // plain interactive run: exit 0 but a clear gate line
+    const human = run(['analyze', ...SCAN_FLAGS, vuln]);
+    expect(human.status).toBe(0);
+    expect(human.stdout).toMatch(/Gate: FAIL \(1 critical\)/);
+  });
+
+  it('2: the documented CI command fails on a critical, 0 on a clean app, and --fail-on none opts out', () => {
+    expect(run(['--ci', '--offline', vuln]).status).toBe(2);
+    expect(run(['--ci', '--offline', clean]).status).toBe(0);
+    expect(run(['--ci', '--offline', '--fail-on', 'none', vuln]).status).toBe(0);
+    expect(run(['analyze', '--ci', ...SCAN_FLAGS, vuln]).status).toBe(2);
   });
 
   it('2: findings at/above --fail-on severity', () => {

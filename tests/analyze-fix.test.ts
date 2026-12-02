@@ -33,7 +33,7 @@ afterEach(() => {
 describe('analyze --fix', () => {
   it('--json --fix applies fixes, re-scans, reports before/after and keeps stdout pure JSON', async () => {
     const root = project();
-    const json = await run(root, '--json', '--fix');
+    const json = await run(root, '--json', '--fix', '--fix-source');
     expect(json).toBeDefined();
     expect(json.fix.applied.length).toBeGreaterThanOrEqual(2);
     expect(json.fix.applied[0]).toHaveProperty('backup');
@@ -46,7 +46,7 @@ describe('analyze --fix', () => {
 
   it('--yes --fix applies without a prompt', async () => {
     const root = project();
-    await run(root, '--yes', '--fix');
+    await run(root, '--yes', '--fix', '--fix-source');
     expect(fs.readFileSync(path.join(root, 'app.js'), 'utf8')).toContain('sha256');
   });
 

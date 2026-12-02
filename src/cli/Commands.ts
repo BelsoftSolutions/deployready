@@ -11,7 +11,8 @@ import { runMode } from './modes';
 import { ConfigManager } from '../config/ConfigManager';
 import { ExportManager } from '../ui/ExportManager';
 import {
-  parseFailOn,
+  resolveFailOn,
+  gateLine,
   shouldFail,
   toCiJson,
   EXIT,
@@ -68,7 +69,8 @@ export function buildProgram(): Command {
     .argument('[path]', 'path to the project', '.')
     .option('--all', 'list every finding (the quick summary hides info and lower-confidence warnings)', false)
     .option('--deep', 'the full scan: live checks when a local server is found, dependency audits; asks before anything contacts the network', false)
-    .option('--ci', 'pipeline preset: no prompts, no colour, SARIF to deployready.sarif, baseline honoured, exit 2 on not-ready or insufficient-evidence', false)
+    .option('--ci', 'pipeline preset: no prompts, no colour, SARIF to deployready.sarif, baseline honoured; exits 2 on a confirmed critical, not-ready or insufficient-evidence (--fail-on none opts out of the severity gate)', false)
+    .option('--fail-on <severity>', 'with --ci: exit 2 if findings at/above this severity exist: critical (default) | warning | info | none')
     .option('-y, --yes', 'with --deep: answer the network prompt yes; never approves an external AI provider or write probes', false)
     .option('--offline', 'with --ci: skip engines that contact a network service', false)
     .option('--baseline <file>', 'gate only on findings NOT in this baseline file (--ci also reads .deployready-baseline.json)')
@@ -78,7 +80,7 @@ export function buildProgram(): Command {
       await guard(async () => {
         await runMode(path, {
           all: opts.all, deep: opts.deep, ci: opts.ci, yes: opts.yes, offline: opts.offline,
-          baseline: opts.baseline, sarif: opts.sarif, exclude: opts.exclude,
+          baseline: opts.baseline, sarif: opts.sarif, exclude: opts.exclude, failOn: opts.failOn,
         });
       });
     });
@@ -101,7 +103,8 @@ export function buildProgram(): Command {
     .description('Run a single non-interactive scan and print results')
     .argument('[path]', 'path to the project', '.')
     .option('-y, --yes', 'auto-approve prompts (non-interactive); never approves sending data to an external AI provider, see --allow-external-ai', false)
-    .option('--fix', 'apply safe deterministic fixes (with backups), then re-scan and report the new score', false)
+    .option('--fix', 'apply safe fixes (untrack and gitignore .env files, with backups), re-scan, and say "Fixed" only for findings the re-scan no longer reports', false)
+    .option('--fix-source', 'with --fix: also let the deterministic line fixers rewrite application source (weak hash, TLS off, ...); off by default', false)
     .option('--no-dynamic', 'skip live localhost testing')
     .option('--no-ai', 'skip AI analysis (local results only)')
     .option('--allow-external-ai', 'allow sending the redacted report to an external AI provider (API or claude/codex CLI) without a prompt; needed for AI in --yes/--json/CI runs', false)
@@ -111,10 +114,10 @@ export function buildProgram(): Command {
     .option('--open', 'open the HTML dashboard in your browser after the scan (implies --html)', false)
     .option('--json', 'print a machine-readable JSON report to stdout (implies --yes)', false)
     .option('--sarif <file>', 'write a SARIF 2.1.0 report (for GitHub code scanning) to this file')
+    .option('--ci', 'pipeline preset: non-interactive, fail on critical (same as --fail-on critical unless you pass --fail-on)', false)
     .option(
       '--fail-on <severity>',
-      'exit non-zero (code 2) if findings at/above this severity exist: critical | warning | info | none',
-      'none',
+      'exit non-zero (code 2) if findings at/above this severity exist: critical | warning | info | none. Default: critical with --json, --sarif or --ci; none for plain interactive runs (which print a Gate line). --fail-on none opts out',
     )
     .option(
       '--fail-on-release-state <state>',
@@ -162,7 +165,9 @@ export function buildProgram(): Command {
     )
     .action(async (path: string, opts) => {
       await guard(async () => {
-        const failOn = parseFailOn(opts.failOn);
+        const { failOn, explicit: failOnExplicit } = resolveFailOn(opts.failOn, {
+          json: opts.json, sarif: Boolean(opts.sarif), ci: opts.ci,
+        });
         const releaseThreshold = opts.failOnReleaseState ? parseReleaseStateThreshold(opts.failOnReleaseState) : undefined;
         if (opts.json) setQuiet(true); // keep stdout clean for JSON consumers
 
@@ -199,7 +204,7 @@ export function buildProgram(): Command {
         }
 
         const analyzeOpts = {
-          yes: opts.yes || opts.json, // JSON mode is non-interactive
+          yes: opts.yes || opts.json || opts.ci, // JSON and CI modes are non-interactive
           noDynamic: !opts.dynamic, // commander sets .dynamic=false for --no-dynamic
           noAi: !opts.ai,
           allowExternalAi: opts.allowExternalAi === true,
@@ -232,7 +237,7 @@ export function buildProgram(): Command {
           dryRun: Boolean(opts.dryRun),
         };
         let report = await Orchestrator.analyze(path, analyzeOpts);
-        const fixOutcome = opts.fix ? await runAnalyzeFix(path, report, analyzeOpts, opts) : undefined;
+        const fixOutcome = opts.fix ? await runAnalyzeFix(path, report, analyzeOpts, { yes: opts.yes || opts.ci, json: opts.json, fixSource: Boolean(opts.fixSource) }) : undefined;
         if (fixOutcome) report = fixOutcome.report;
         const releaseCtx = {
           policy: report.release?.policy ?? parseReleasePolicy(undefined).policy,
@@ -282,6 +287,8 @@ export function buildProgram(): Command {
           if (fixOutcome) body.fix = fixOutcome.fix;
           process.stdout.write(renderJson(body));
         }
+
+        if (!opts.json && !failOnExplicit && !opts.ci) console.log(gateLine(gateSummary));
 
         if (shouldFail(gateSummary, failOn)) {
           const scope = opts.baseline ? 'new findings' : 'findings';

@@ -43,6 +43,26 @@ export function parseFailOn(value: string): FailOn {
   throw new Error(`Invalid --fail-on "${value}". Use one of: ${FAIL_ON_VALUES.join(', ')}.`);
 }
 
+/**
+ * The effective --fail-on. An explicit value always wins (including `none`, the opt-out). Without one,
+ * machine output (--json, --sarif) and --ci default to `critical`: a pipeline that reads `passed` or the
+ * exit code must not ship an app with a confirmed critical. Plain interactive runs stay at `none`.
+ */
+export function resolveFailOn(
+  explicit: string | undefined,
+  ctx: { json?: boolean; sarif?: boolean; ci?: boolean },
+): { failOn: FailOn; explicit: boolean } {
+  if (explicit !== undefined) return { failOn: parseFailOn(explicit), explicit: true };
+  return { failOn: ctx.json || ctx.sarif || ctx.ci ? 'critical' : 'none', explicit: false };
+}
+
+/** One clear gate line for human (interactive) runs, where the exit code stays 0. */
+export function gateLine(summary: ScanReport['summary']): string {
+  return summary.critical > 0
+    ? `Gate: FAIL (${summary.critical} critical). This interactive run exits 0; in CI use \`deployready --ci\` or \`--fail-on critical\` to exit non-zero.`
+    : 'Gate: PASS (no critical findings).';
+}
+
 /** True if the report should fail the build under the given threshold. */
 export function shouldFail(summary: ScanReport['summary'], failOn: FailOn): boolean {
   switch (failOn) {

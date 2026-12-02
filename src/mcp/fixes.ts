@@ -29,13 +29,15 @@ export interface SafeFixResult {
 }
 
 /** Findings a deterministic fix may be attempted for (scored, with a concrete safe fixer). */
-export function fixableFindings(findings: Finding[]): Finding[] {
-  return findings.filter((f) => !isNonScored(f) && FixManager.autoFixable(f));
+export function fixableFindings(findings: Finding[], opts: { source?: boolean } = {}): Finding[] {
+  const source = opts.source ?? true;
+  return findings.filter((f) => !isNonScored(f) && FixManager.autoFixable(f) && (source || f.rule === 'env-not-ignored'));
 }
 
-export async function applySafeFixes(target: string, findings: Finding[]): Promise<SafeFixResult> {
+/** `source: false` limits the fixes to project hygiene (.gitignore, git index); application source is never edited. */
+export async function applySafeFixes(target: string, findings: Finding[], opts: { source?: boolean } = {}): Promise<SafeFixResult> {
   const root = path.resolve(target);
-  const results = await FixManager.autoFixAll(fixableFindings(findings), new FileEditor(root));
+  const results = await FixManager.autoFixAll(fixableFindings(findings, opts), new FileEditor(root));
   const out: SafeFixResult = { applied: [], skipped: [] };
   for (const r of results) {
     const f = r.finding;

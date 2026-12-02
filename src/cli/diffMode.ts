@@ -9,7 +9,7 @@ import type { Command } from 'commander';
 import { Orchestrator, type AnalyzeOptions } from '../core/Orchestrator';
 import { CodeParser } from '../parser/CodeParser';
 import { clearFingerprintCache, fingerprintAll } from '../core/baselineFingerprint';
-import { EXIT, parseFailOn, shouldFail, summarize, toCiJson } from '../core/CiGate';
+import { EXIT, resolveFailOn, shouldFail, summarize, toCiJson } from '../core/CiGate';
 import { changedFiles, checkoutBase, repoTop } from '../utils/gitDiff';
 import { FileWalker } from '../utils/FileWalker';
 import { logger, setQuiet } from '../utils/logger';
@@ -149,7 +149,7 @@ export async function diffCommand(target: string, opts: Record<string, unknown>)
   const json = Boolean(opts.json);
   if (opts.hook) return runHookCheck(target);
   if (json) setQuiet(true);
-  const failOn = parseFailOn(String(opts.failOn ?? 'none'));
+  const failOn = resolveFailOn(opts.failOn as string | undefined, { json, sarif: Boolean(opts.sarif), ci: Boolean(opts.ci) }).failOn;
   const analyze: AnalyzeOptions = {
     engines: { noDeps: opts.deps === false, offline: Boolean(opts.offline), engines: opts.engines as string | undefined },
     exclude: (opts.exclude as string[] | undefined) ?? [],
