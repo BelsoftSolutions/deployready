@@ -48,6 +48,8 @@ export function looksLikeRealSecret(s: SecretSpan): boolean {
   if (PLACEHOLDER_WORD_RE.test(v) || IDENTIFIER_VALUE_RE.test(v)) return false;
   if (/\)\s*\[|\]\s*\?\.|\?\.|=>|&&|\|\|/.test(v)) return false; // a code fragment caught between two quotes, not a literal
   if (PREFIX_ONLY_RE.test(v)) return false;
+  // A sentence next to a secret-named key (`'API_SECRET': 'Required if SYNC=true'`): a description or hint, not a value.
+  if (/^(?:[A-Za-z][\w'.,=-]*\s+){2,}\S+$/.test(v) && /\b(?:if|the|to|for|is|are|when|set|use|required|optional|your|must|see|only|not|will|can|enter|add)\b/i.test(v)) return false;
   if (isWordIdentifier(v) && !/^(?:password|passwd|pwd|pass|secret|token|api_?key|auth_?token)$/i.test(key)) return false; // a rename map, unless the key is the plain credential name
   if (v.length < 8) return false;
   if (/^[a-z][a-z _-]*$/.test(v)) return false; // lowercase words (`my-session-cookie`) are names, not keys

@@ -76,7 +76,8 @@ describe('w1j security-definer-rls-bypass: tiny read helpers', () => {
   it('a role / id helper is info', () => {
     expect(sev('create function public.get_user_roles(_uid uuid) returns setof text language sql security definer set search_path = public as $$ select role from public.user_roles where user_id = _uid $$;')).toEqual(['info']);
     expect(sev('create function public.my_merchant_ids(_uid uuid) returns setof uuid language sql security definer set search_path = public as $$ select user_id from public.user_roles where user_id = _uid $$;')).toEqual(['info']);
-    expect(sev('create function public.is_admin(_uid uuid) returns boolean language sql security definer set search_path = public as $$ select exists (select 1 from public.user_roles where user_id = _uid and role = \'admin\') $$;')).toEqual(['warning']);
+    // w1n: a boolean is_*/has_* policy helper with a fixed search_path was reviewed as a false positive on real apps: info.
+    expect(sev('create function public.is_admin(_uid uuid) returns boolean language sql security definer set search_path = public as $$ select exists (select 1 from public.user_roles where user_id = _uid and role = \'admin\') $$;')).toEqual(['info']);
   });
   it('a function that returns private rows or writes stays critical', () => {
     expect(sev('create function public.get_roles_full(_uid uuid) returns setof public.user_roles language sql security definer set search_path = public as $$ select * from public.user_roles where user_id = _uid $$;')).toEqual(['critical']);

@@ -321,6 +321,8 @@ function bodyChecksCaller(body: string): boolean {
   return (
     /\bauth\s*\.\s*(?:uid|jwt|role)\s*\(|\bcurrent_user\b|\bsession_user\b|\bcurrent_setting\s*\(\s*'request\.jwt/i.test(body) ||
     // A role / admin helper called in the body (`if not is_admin() then raise ...`, `has_role(auth.uid(), 'admin')`).
+    // A credential check that raises before anything else runs (`if not public.verify_admin_pin(_pin) then raise ...`).
+    /\bif\s+(?:not\s+)?\(?\s*[\w.]*(?:verify|validate|check|authenticate)_\w*(?:pin|password|passcode|token|secret|admin|key|code|access)\w*\s*\([^;]{0,120}\bthen\s+(?:raise|return\s+(?:false|null))/i.test(body) ||
     /\b(?:public\.)?(?:is_admin|is_super_?admin|is_org_admin|is_staff|has_role|has_permission|has_any_role|user_has_role|require_(?:admin|role)|is_service_role)\w*\s*\(|\bcheck_(?:admin|role|permission)s?\s*\(/i.test(body) ||
     // An org / tenant membership helper that resolves the caller (`get_user_org_id()`, `is_org_member(org)`, `has_org_access(org)`, `current_org()`).
     /\b(?:\w+\.)?(?:get_(?:user|my|current)_?\w*(?:org|tenant|workspace|team|company|account|business|branch)\w*|(?:current|my|user)_(?:org|tenant|workspace|team|company|client|user|staff|member|customer|profile|account|employee|business|branch)\w*|(?:is|has|can)_\w*(?:member|org|tenant|workspace|team)\w*|\w*(?:member_of|belongs_to|has_(?:org|tenant|team)_access)\w*)\s*\(/i.test(body) ||
@@ -345,8 +347,22 @@ function fnSignature(f: FunctionState): string {
  * A tiny read helper: returns only ids, booleans or roles (`get_user_roles(uid)`, `is_admin()`, `get_employer_merchant_ids(uid)`) and writes
  * nothing. It is the helper pattern RLS policies call; it leaks which ids / roles exist, not private rows.
  */
+/**
+ * The role / membership helper Supabase's own docs recommend for policies: `is_*` / `has_*` / `can_*`, fixed search_path, returns one boolean,
+ * body is a single `select exists (...)` with no writes. It leaks one bit per call, which RLS policies need it to compute.
+ */
+function booleanPolicyHelper(f: FunctionState, hits: BodyRef[]): boolean {
+  if (hits.some((h) => h.write) || f.searchPath === null) return false;
+  // Only over authorization tables (roles, membership, enrolment, ownership links): a boolean about invoices or messages is still a data probe.
+  if (hits.length === 0 || !hits.every((h) => /role|member|enrol|permission|relation|assign|staff|admin|team|org|tenant|workspace|course|class|student|teacher|parent|access|grant|owner/i.test(h.table.name))) return false;
+  if (!/^(?:boolean|bool)$/i.test(f.returns.trim()) || !/^(?:is|has|can|user_is|user_has|user_can)_\w+$/i.test(f.name)) return false;
+  if (/\b(?:insert\s+into|update\s+[\w."]+\s+set|delete\s+from|truncate|execute|perform)\b/i.test(f.body)) return false;
+  return /^\s*(?:begin\s+return\s+)?select\s+exists\s*\(/i.test(f.body.trim()) || /^\s*select\s+(?:count\(\*\)\s*>\s*0|\w+\s*=\s*\w+)\b/i.test(f.body.trim());
+}
+
 function tinyReadHelper(f: FunctionState, hits: BodyRef[]): boolean {
   if (hits.some((h) => h.write)) return false;
+  if (booleanPolicyHelper(f, hits)) return true;
   const ret = f.returns.trim().toLowerCase();
   const setOf = /^setof\s+([\w."]+)$/.exec(ret);
   const scalarRet = SCALAR_RETURN_RE.test(ret) || (!!setOf && !/^(?:record|json|jsonb|text\[\])$/.test(setOf[1]!) && !/\./.test(setOf[1]!.replace(/^public\./, '')));
@@ -423,7 +439,7 @@ const SECRET_ARG_RE = /(?:^|_)(?:token|secret|passcode|signature|api_?key|share_
  * take caller input, keep their critical severity.
  */
 function credentialArg(f: FunctionState): string | undefined {
-  return argNames(f).find((n) => PASSWORD_ARG_RE.test(n) && new RegExp(`crypt\\s*\\(\\s*${n.replace(/[^\w]/g, '')}\\b|\\bcrypt\\s*\\([^;]{0,80}\\b${n.replace(/[^\w]/g, '')}\\b|\\b${n.replace(/[^\w]/g, '')}\\b[^;]{0,60}\\b(?:crypt|digest|check_password|verify_password)\\s*\\(`, 'i').test(f.body));
+  return argNames(f).find((n) => PASSWORD_ARG_RE.test(n) && new RegExp(`(?:crypt|digest)\\s*\\(\\s*${n.replace(/[^\w]/g, '')}\\b|\\bcrypt\\s*\\([^;]{0,80}\\b${n.replace(/[^\w]/g, '')}\\b|\\b${n.replace(/[^\w]/g, '')}\\b[^;]{0,60}\\b(?:crypt|digest|check_password|verify_password)\\s*\\(`, 'i').test(f.body));
 }
 
 function softDefinerReason(f: FunctionState, hits: BodyRef[]): string | null {

@@ -86,7 +86,7 @@ function tablesOf(text: string, sources: Map<string, string>): string[] | null {
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 export const ADMIN_PATH_RE = /(?:^|\/)admin(?:$|[/_-])/i;
 const PUBLIC_POST_RE =
-  /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth|token|refresh|session|webhooks?|callback|contacts?|feedback|(?:un)?subscribe|newsletter|waitlist|track(?:ing)?|beacon|analytics|collect|unsubscribe|signup|forgot[-_]?password|reset[-_]?password|verify|health|graphql|(?:re)?captcha|\[\.\.\.nextauth\])(?:$|[/_.-])/i;
+  /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth|token|refresh|session|webhooks?|callback|contacts?|feedback|(?:un)?subscribe|newsletter|waitlist|track(?:ing)?|beacon|analytics|collect|unsubscribe|signup|forgot[-_]?password|reset[-_]?password|verify|calculate|quote|estimate|simulate|preview|health|graphql|(?:re)?captcha|\[\.\.\.nextauth\])(?:$|[/_.-])/i;
 
 /** In-handler guard calls and decorators the route graph does not model. */
 const GUARD_RE = new RegExp(
@@ -367,6 +367,15 @@ function handlerIsSensitive(r: Route, source: string | undefined): boolean {
   return SENSITIVE_OP_RE.test(text);
 }
 
+const SERVER_FRAMEWORK_RE = /\b(?:require\(\s*['"]|from\s+['"])(?:express|fastify|koa|@koa\/router|koa-router|hono|@hono\/[\w-]+|@nestjs\/\w+|restify|hapi|@hapi\/hapi|polka|h3|elysia|next\/server|http)['"]|\bRouter\s*\(|\bcreateServer\s*\(|\bnew\s+(?:Hono|Elysia)\b/;
+const HTTP_CLIENT_RE = /\b(?:require\(\s*['"]|from\s+['"])(?:axios|ky|got|node-fetch|ofetch|superagent|undici)['"]|\baxios\.create\s*\(|\bfetch\s*\(/;
+
+/** A JS/TS file that calls other servers (axios / fetch wrapper, service client) and defines no server of its own: its `api.post('/x')` calls are not route definitions. */
+function isHttpClientFile(file: string, src: string | undefined): boolean {
+  if (!src || !/\.[cm]?[jt]sx?$/.test(file) || /(?:^|\/)(?:route|page)\.[jt]sx?$/.test(file) || /(?:^|\/)pages\/api\//.test(file)) return false;
+  return HTTP_CLIENT_RE.test(src) && !SERVER_FRAMEWORK_RE.test(src);
+}
+
 export function unauthenticatedRoutes(routes: Route[], sources: Map<string, string>, opts: RouteAuthOptions = {}): UnauthRoute[] {
   const code = routes.filter((r) => r.source !== 'openapi');
   const projectUsesAuth = code.some((r) => r.guarded) || [...sources.values()].some((s) => GUARD_RE.test(s) || AUTH_MODEL_RE.test(s));
@@ -380,6 +389,7 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
 
   for (const r of code) {
     if (r.guarded) continue;
+    if (isHttpClientFile(r.file, sources.get(r.file))) continue;
     const method = r.method.toUpperCase();
     const admin = ADMIN_PATH_RE.test(r.path);
     // Flask's bare @app.route is GET-only, but the parser reports it as ALL; Express app.all is real.

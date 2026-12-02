@@ -360,6 +360,11 @@ function xssRefinementInner(c: RuleContext): RuleRefinement | undefined {
   }
   const bySrc = bySource(c, valueFrom, x.length, requestish(x));
   if (bySrc) return bySrc;
+  // A variable holding markup that this file builds itself with its own HTML-escape helper (`const esc = s => s.replace(/[&<>"']/g, ...)`, used on the interpolated values).
+  if (/^[A-Za-z_$][\w$]*$/.test(x)) {
+    const helper = localEscapeHelper(c.source);
+    if (helper) return { severity: 'info', title: `HTML sink fed by markup built with this file's escape helper (${helper})`, recommendation: 'Every interpolated value must go through the helper; keep it that way when you add fields.' };
+  }
   if (/^JSON\.stringify\s*\(/.test(x)) {
     if (ESCAPED_LT_RE.test(x)) return { skip: true };
     return {
@@ -373,6 +378,20 @@ function xssRefinementInner(c: RuleContext): RuleRefinement | undefined {
   if (code !== null && !/[a-z_$]/.test(code)) return { skip: true }; // only literals, constants, sanitized values, dates
   if (requestish(x)) return { severity: 'critical' };
   return xssWarning();
+}
+
+/** Name of an HTML-escape helper defined in this file (its body maps `&` and `<` to entities) and called at least twice, or undefined. */
+function localEscapeHelper(source: string): string | undefined {
+  const re = /\b(?:const|let|function)\s+([A-Za-z_$][\w$]*)\s*(?:=|\()[^\n]{0,200}/g;
+  for (const m of source.matchAll(re)) {
+    const name = m[1]!;
+    if (!/esc|sanit|encode|safe/i.test(name)) continue;
+    const body = source.slice(m.index!, m.index! + 400);
+    if (!/&amp;|&lt;|&#x?\d+;/.test(body) || !/replace/.test(body)) continue;
+    const calls = source.match(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}\\s*\\(`, 'g')) ?? [];
+    if (calls.length >= 3) return name;
+  }
+  return undefined;
 }
 
 const SANITIZER_ANY_RE = /(?:[\w$]+\.)*_*(?:sanitize\w*|escapeHtml|escapeHTML|escapeXml|escapeText|escape|esc|escHtml|escHTML|htmlEscape|xss|filterXSS|encodeURIComponent)\s*\(/g;
