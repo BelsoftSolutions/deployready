@@ -110,6 +110,14 @@ export const SUPABASE_RULES: Record<string, RuleTemplate> = {
       ].join('\n'),
     },
   },
+  'edge-function-token-vending': {
+    what: 'This edge function returns an access token created with your app\'s own client secret to anyone who calls it, so every visitor gets credentials you meant to keep on the server.',
+    fix: { generic: 'Require a signed-in user (`supabase.auth.getUser()`, return 401 otherwise), mint only a narrowly scoped, short-lived token for that user, rate limit the function, and never return an app-level token to the browser.' },
+  },
+  'edge-function-token-gated': {
+    what: 'This edge function is public on purpose but checks a looked-up token with expiry or revocation, which is a valid capability check. Review it for rate limiting and token strength.',
+    fix: { generic: 'Use long random tokens (128+ bits), rate limit by IP and token, return the same error for unknown, expired and revoked tokens, and keep tokens out of logs.' },
+  },
   'supabase-service-role': {
     what: 'The service role key bypasses all row level security; in browser code it hands every visitor full control of your database.',
     fix: {

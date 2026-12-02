@@ -1,0 +1,22 @@
+{
+  "description": "Public share endpoint gated by a looked-up, unexpired, non-revoked high-entropy token: not a critical no-auth function",
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": false,
+      "file": "supabase/functions/get-shared/index.ts"
+    },
+    {
+      "rule": "edge-function-token-gated",
+      "present": true,
+      "severity": "info",
+      "file": "supabase/functions/get-shared/index.ts"
+    },
+    {
+      "rule": "edge-function-token-gated",
+      "present": true,
+      "severity": "info",
+      "file": "supabase/functions/get-shared/index.ts"
+    }
+  ]
+}

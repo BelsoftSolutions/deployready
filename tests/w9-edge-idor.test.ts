@@ -74,8 +74,8 @@ describe('edge-function-no-auth: custom header checks', () => {
     const src = `${head}Deno.serve(async (req) => { const h = req.headers.get('authorization'); if (h !== 'Bearer ' + Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')) return new Response('no', { status: 401 }); const a = createClient(u, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!); await a.from('t').insert({}); return new Response('ok'); });`;
     expect(edgeFunctionNoAuth(F, src)).toEqual([]);
   });
-  it('background-job names without a request body stay at warning', () => {
+  it('background-job names without a caller check are critical when they write (cron must carry a secret header)', () => {
     const src = `${head}Deno.serve(async () => { const a = createClient(u, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!); await a.from('t').update({ x: 1 }).eq('y', 1); return new Response('ok'); });`;
-    expect(edgeFunctionNoAuth('supabase/functions/process-queue/index.ts', src).map((f) => f.severity)).toEqual(['warning']);
+    expect(edgeFunctionNoAuth('supabase/functions/process-queue/index.ts', src).map((f) => f.severity)).toEqual(['critical']);
   });
 });

@@ -1,0 +1,6 @@
+{
+  "description": "Cron-style function with verify_jwt = false, service role and no shared-secret header stays flagged",
+  "expected": [
+    { "rule": "edge-function-no-auth", "present": true, "file": "supabase/functions/nightly-rollup/index.ts" }
+  ]
+}

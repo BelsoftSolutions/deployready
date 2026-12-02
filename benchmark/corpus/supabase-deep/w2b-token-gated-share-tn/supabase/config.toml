@@ -1,0 +1,4 @@
+project_id = "demo"
+
+[functions.get-shared]
+verify_jwt = false

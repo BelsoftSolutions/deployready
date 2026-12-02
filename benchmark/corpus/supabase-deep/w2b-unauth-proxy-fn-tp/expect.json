@@ -1,0 +1,21 @@
+{
+  "description": "Default verify_jwt, no user check: the anon key (public) is enough to POST through to a third-party API with env secrets",
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": true,
+      "severity": "critical",
+      "file": "supabase/functions/proxy-records/index.ts"
+    },
+    {
+      "rule": "cors-wildcard",
+      "present": true,
+      "file": "supabase/functions/proxy-records/index.ts"
+    },
+    {
+      "rule": "cors-wildcard",
+      "present": true,
+      "file": "supabase/functions/proxy-records/index.ts"
+    }
+  ]
+}
