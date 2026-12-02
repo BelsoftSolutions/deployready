@@ -80,6 +80,7 @@ describe('w1m test fixtures and scanner configs', () => {
   const bearer = (n: string): string => `const h = { Authorization: 'Bearer ${n}' }\n`;
   it.each([
     ['test-auth.js', bearer('invalid.token.here')],
+    ['test-auth.js', "const h = {\n  'Authorization': 'Bearer invalid.token.here'\n}\n"],
     ['src/auth.ts', bearer('invalid.token.here')],
     ['api-tests.json', '{"value": "Bearer invalid.token.here"}\n'],
     ['tests/api.json', '{"value": "Bearer abc.def.ghi"}\n'],
