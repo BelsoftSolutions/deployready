@@ -1,0 +1,4 @@
+{
+  "description": "Vulnerable twin: a public read is fine, but UPDATE using (true) lets anyone edit every profile",
+  "expected": [{ "rule": "rls-permissive-policy", "present": true, "file": "supabase/migrations/20240101000000_init.sql" }]
+}

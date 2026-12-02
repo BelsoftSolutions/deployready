@@ -1,0 +1,5 @@
+{
+  "description": "Safe twin: every dynamic part is escaped, an id or a coordinate",
+  "strict": true,
+  "expected": [{ "rule": "xss-sink", "present": false }]
+}

@@ -137,7 +137,7 @@ const CATALOGUE_WORDS = new Set([
 ]);
 /** Tables a public site writes to on every visit. */
 const TRACKING_WORDS = new Set(['analytic', 'pageview', 'visit', 'click', 'impression', 'tracking', 'event']);
-const PUBLIC_WORD_RE = /\b(?:public(?:ly)?|anyone|everyone|everybody|all users|guests?|catalog(?:ue)?|anonymous|world[- ]readable|visitors?|intentional(?:ly)?|kiosk|no (?:\w+ )?pii|p[uú]blic[oa]s?)\b/i;
+const PUBLIC_WORD_RE = /\b(?:public(?:ly)?|anyone|everyone|everybody|all users|guests?|catalog(?:ue)?|anonymous|world[- ]readable|visitors?|intentional(?:ly)?|kiosk|no (?:\w+ )?pii|p[uú]blic[oa]s?|herkes|cualquiera|todos pueden|qualquer um)\b/i;
 
 /**
  * Public by design: no user / tenant column, never a payments-or-identity name, and either the policy name or a nearby
@@ -145,13 +145,16 @@ const PUBLIC_WORD_RE = /\b(?:public(?:ly)?|anyone|everyone|everybody|all users|g
  * analytics_*). Returns the reason, or null.
  */
 function publicByDesignReason(t: TableState, policyName: string, comment: string, cfg: RlsProjectConfig, readOnly: boolean, insertOnly: boolean): string | null {
-  if (tenantColumnsOf(t, cfg).length > 0) return null;
+  // A profile-like table has an owner column, but a read-only policy that the author calls public in so many words is a stated intent.
+  const statedPublic = readOnly && PUBLIC_WORD_RE.test(comment) && ![...(t.columns ?? [])].some((c) => words(c).some((w) => STRONG_PRIVATE_COLUMN_WORDS.has(w)));
+  if (tenantColumnsOf(t, cfg).length > 0 && !statedPublic) return null;
   const ws = words(t.name).flatMap((w, i, all) => (w === 'page' && all[i + 1] === 'view' ? ['pageview'] : [w]));
   if (ws.some((w) => NEVER_PUBLIC_WORDS.has(w))) return null;
   // Only reading, or (for tracking tables) adding a row, is public by design; open UPDATE / DELETE or inserts into a catalogue are not.
   if (!readOnly && !(insertOnly && ws.some((w) => TRACKING_WORDS.has(w)))) return null;
+  const owned = tenantColumnsOf(t, cfg).length > 0;
   if (PUBLIC_WORD_RE.test(policyName)) return `the policy is named "${policyName}" and the table has no user or tenant column`;
-  if (PUBLIC_WORD_RE.test(comment)) return 'a comment next to the policy says it is public and the table has no user or tenant column';
+  if (PUBLIC_WORD_RE.test(comment)) return owned ? 'a comment next to the policy says the read is public' : 'a comment next to the policy says it is public and the table has no user or tenant column';
   const hit = ws.find((w) => CATALOGUE_WORDS.has(w));
   if (hit) return `"${t.name}" looks like catalogue / content data ("${hit}") with no user or tenant column`;
   return null;
@@ -258,8 +261,13 @@ export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue
         if (severity === 'critical' && (!private_ || CATALOG_LIKE_TABLE_RE.test(t.name) || isLookupTable(t))) severity = 'warning';
         else if (severity === 'warning' && verdict.level === 'unknown' && private_ && !CATALOG_LIKE_TABLE_RE.test(t.name) && !isLookupTable(t) && !verdict.reason.startsWith('config / settings')) severity = 'critical';
       }
-      // The public-by-design signal lowers it one more level.
-      if (pbd) severity = severity === 'critical' ? 'warning' : 'info';
+      // The public-by-design signal lowers it one more level; a read the author calls public, or a read-only lookup table, is a note.
+      const roles0 = [...new Set(list.map((o) => o.role))];
+      const strongPrivateColumn = [...(t.columns ?? [])].some((c) => words(c).some((w) => STRONG_PRIVATE_COLUMN_WORDS.has(w)));
+      if (pbd && readOnlyList && !strongPrivateColumn && PUBLIC_WORD_RE.test(opts.commentsNear?.(p.loc.file, p.loc.line) ?? '')) severity = 'info';
+      else if (pbd) severity = severity === 'critical' ? 'warning' : 'info';
+      // An open INSERT by signed-in users into a table with no owner / parent column (a "create a household" sign-up step) cannot forge or touch anyone's rows.
+      if (insertOnly && severity === 'warning' && roles0.every((r) => r === 'authenticated') && verdict.level !== 'sensitive' && !GRANTS_ACCESS_RE.test(t.name) && t.columns && t.columns.size > 0 && ![...t.columns].some((c) => /(?:^|_)(?:id|by|user|owner|uid)$/i.test(c) && c.toLowerCase() !== 'id')) severity = 'info';
       const relevant = verdict.level === 'public' ? writes : list;
       const roles = [...new Set(relevant.map((o) => o.role))];
       const commands = [...new Set(relevant.map((o) => o.cmd))];

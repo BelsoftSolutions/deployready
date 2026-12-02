@@ -1,0 +1,4 @@
+{
+  "description": "Vulnerable twin: a stored name goes into innerHTML unescaped",
+  "expected": [{ "rule": "xss-sink", "present": true, "file": "public/list.js" }]
+}

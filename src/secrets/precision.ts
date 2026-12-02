@@ -24,6 +24,15 @@ const PREFIX_ONLY_RE = /^(?:[A-Za-z]{1,8}[_-]){1,3}$|^(?:Bearer|Basic|Token)\s*$
 /** `test-anchor-secret-…` in test code is a fixture (outside test code a test- prefix proves nothing). */
 const TEST_WORD_RE = /(?:^|[-_ .])test(?:[-_ .]|$)/i;
 
+/** `IResetPasswordData`, `AuthSession`, `LoginCredentials`: a CamelCase identifier made of whole words (an import / rename map value), not a random token. */
+export function isWordIdentifier(v: string): boolean {
+  if (!/^[A-Za-z]+$/.test(v) || !/[a-z]/.test(v)) return false;
+  const tokens = v.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])/g) ?? [];
+  if (tokens.join('') !== v || tokens.length < 2) return false;
+  if (tokens.filter((t) => t.length === 1).length > 1) return false;
+  return v.length / tokens.length >= 3.3;
+}
+
 export function isNonProdPath(relPath: string): boolean {
   const p = relPath.replace(/\\/g, '/');
   return isTestPath(p) || isExamplePath(p) || NON_PROD_PATH_RE.test(p);
@@ -39,6 +48,7 @@ export function looksLikeRealSecret(s: SecretSpan): boolean {
   if (PLACEHOLDER_WORD_RE.test(v) || IDENTIFIER_VALUE_RE.test(v)) return false;
   if (/\)\s*\[|\]\s*\?\.|\?\.|=>|&&|\|\|/.test(v)) return false; // a code fragment caught between two quotes, not a literal
   if (PREFIX_ONLY_RE.test(v)) return false;
+  if (isWordIdentifier(v) && !/^(?:password|passwd|pwd|pass|secret|token|api_?key|auth_?token)$/i.test(key)) return false; // a rename map, unless the key is the plain credential name
   if (v.length < 8) return false;
   if (/^[a-z][a-z _-]*$/.test(v)) return false; // lowercase words (`my-session-cookie`) are names, not keys
   // Human-chosen passwords are less random than generated tokens: a lower bar for password-type names.

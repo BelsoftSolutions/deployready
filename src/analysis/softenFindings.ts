@@ -68,6 +68,35 @@ function readDocs(projectPath: string): string {
 const WRITE_VERB_RE = /\.(?:insert|update|delete|upsert|create|remove|destroy|save|drop)\w*\s*\(|\b(?:exec|execSync|spawn|writeFile\w*|unlink|rmSync|sendMail|sendEmail|child_process)\b|method\s*:\s*['"](?:POST|PUT|PATCH|DELETE)/i;
 const SEARCH_TOOL_RE = /\b(?:search|algolia|meilisearch|typesense|elasticsearch|similarity|retriev|lookup)\w*/i;
 
+/**
+ * A server action whose database write goes through a Supabase client built from the request's cookies (the helper the action imports calls
+ * createServerClient(... cookies ...), no service-role key in it or in the action), on a table that the project's SQL puts behind RLS:
+ * the database, not the action, decides what the caller may change.
+ */
+function writesThroughRlsSessionClient(file: string, line: number, sources: Map<string, string>): boolean {
+  const src = sources.get(file) ?? '';
+  if (!src || /service[_-]?role|supabaseAdmin|createAdminClient|adminClient/i.test(src)) return false;
+  const lines = src.split('\n');
+  const near = lines.slice(Math.max(0, line - 4), line + 2).join('\n');
+  const table = /\.from\(\s*['"`]([\w.]+)['"`]/.exec(near)?.[1]?.split('.').pop();
+  if (!table || !/\bsupabase\b/i.test(src)) return false;
+  const imp = /import\s*\{[^}]*\bcreate\w*Client\b[^}]*\}\s*from\s*['"]([^'"]+)['"]/.exec(src)?.[1];
+  const fromSsr = imp === '@supabase/ssr' || (imp && /@supabase\/auth-helpers/.test(imp));
+  let cookieBound = Boolean(fromSsr);
+  if (!cookieBound && imp && /supabase\/(?:server|ssr)/i.test(imp)) {
+    const tail = imp.replace(/^(?:@|~)\//, '').replace(/^(?:\.{1,2}\/)+/, '');
+    for (const [k, v] of sources) {
+      if (!/\.[cm]?[jt]sx?$/.test(k)) continue;
+      const noExt = k.replace(/\.[cm]?[jt]sx?$/, '').replace(/\/index$/, '');
+      if ((noExt === tail || noExt.endsWith(`/${tail}`)) && /createServerClient|createRouteHandlerClient|createServerActionClient|createServerComponentClient/.test(v) && /\bcookies\b/.test(v) && !/service[_-]?role|SERVICE_ROLE/i.test(v)) cookieBound = true;
+    }
+  }
+  if (!cookieBound) return false;
+  const tableRe = new RegExp(`alter\\s+table\\s+(?:only\\s+)?(?:if\\s+exists\\s+)?(?:["']?public["']?\\.)?["']?${table.replace(/[^\w]/g, '')}["']?\\s+enable\\s+row\\s+level\\s+security`, 'i');
+  for (const [k, v] of sources) if (/\.sql$/i.test(k) && tableRe.test(v)) return true;
+  return false;
+}
+
 function note(f: Finding, severity: Finding['severity'], text: string): void {
   f.severity = severity;
   f.description = `${f.description} Note: ${text}`;
@@ -111,6 +140,10 @@ export function softenFindings(projectPath: string, sources: Map<string, string>
           note(f, 'info', 'a no-argument function that only expires / cleans up rows takes no caller input and returns no data; restrict who may call it (revoke execute from anon) if it is exposed.');
         }
       }
+    }
+    if (f.rule === 'server-action-no-auth' && writesThroughRlsSessionClient(f.file, f.line ?? 1, sources)) {
+      note(f, 'info', "the write goes through a Supabase client built from the caller's cookies, on a table whose Row Level Security is enabled in this project's SQL, so the database applies the caller's policies. Still check the policy is scoped to the user or tenant, and resolve the user when the action needs one.");
+      continue;
     }
     if (f.rule === 'llm-output-to-sink') {
       const src = sources.get(f.file) ?? '';

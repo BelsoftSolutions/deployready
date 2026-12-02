@@ -1,0 +1,4 @@
+{
+  "description": "Vulnerable twin: request value concatenated into a query that runs",
+  "expected": [{ "rule": "sql-injection", "present": true, "file": "src/repo.ts" }]
+}

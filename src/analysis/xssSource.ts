@@ -6,7 +6,7 @@
  *   'other'   request data, fetched / stored / model output, props, anything not proven static or self
  * Also reports the JSX element the sink sits on (`<style>`, `<script type="application/ld+json">`).
  */
-import { calleeName, chainOf, isFunctionNode, parseCached, scopeChain, unwrap, walk, type N, type Scope } from './web/taint';
+import { calleeName, chainOf, isFunctionNode, parseCached, scopeChain, scopeOf, unwrap, walk, type N, type Scope } from './web/taint';
 
 export type SinkSource = 'static' | 'self' | 'other';
 export interface SinkInfo {
@@ -26,7 +26,7 @@ const PURE_GLOBALS = new Set(['JSON', 'Math', 'Object', 'Array', 'Number', 'Stri
 /** Calls whose result is a number, a boolean or a date string: it cannot carry markup. */
 const NUMERIC_CALLS = new Set(['Number', 'parseInt', 'parseFloat', 'toFixed', 'toISOString', 'toLocaleDateString', 'toLocaleTimeString', 'toLocaleString', 'toDateString', 'getTime', 'getFullYear', 'Boolean', 'round', 'floor', 'ceil', 'abs', 'min', 'max', 'now']);
 /** Property names that hold a number or a server-generated id. */
-const NUMERIC_PROP_RE = /^(?:id|ids|index|idx|length|size|count|total|price|amount|quantity|qty|[a-z]+_id|[a-z]+Id)$/;
+const NUMERIC_PROP_RE = /^(?:id|ids|index|idx|length|size|count|total|price|amount|quantity|qty|[a-z]+_id|[a-z]+Id|(?:lat|lng|lon|latitude|longitude)(?:_[a-z]+|[A-Z]\w*)?|[a-z]+_(?:lat|lng|lon))$/;
 const NEUTRAL_CALLS = new Set(['stringify', 'String', 'Number', 'parseInt', 'parseFloat', 'toString', 'toFixed', 'toLocaleString', 'toLocaleDateString', 'toISOString', 'join', 'map', 'filter', 'slice', 'concat', 'replace', 'replaceAll', 'trim', 'toUpperCase', 'toLowerCase', 'entries', 'keys', 'values', 'flat', 'flatMap', 'reduce', 'padStart', 'padEnd', 'repeat', 'split', 'sort', 'reverse', 'Boolean', 'Math', 'Date', 'floor', 'round', 'ceil', 'min', 'max', 'abs']);
 
 interface Ctx {
@@ -186,7 +186,7 @@ function kindOf(raw: N, cx: Ctx): Kind {
     case 'CallExpression':
     case 'OptionalCallExpression': {
       const callee = unwrap(n.callee);
-      const name = calleeName(n) ?? '';
+      const name = (calleeName(n) ?? '').replace(/^_+(?=[a-z])/i, ''); // `this._escapeHTML(x)`
       const root = chainOf(callee)?.[0] ?? '';
       if (SANITIZER_NAME_RE.test(name) && (name !== 'encode' && name !== 'escape' ? true : SANITIZER_ROOT_RE.test(root) || root === name)) return 'static';
       if (/^sanitize|^purify$/i.test(name) && SANITIZER_ROOT_RE.test(root)) return 'static';
@@ -209,7 +209,7 @@ function kindOf(raw: N, cx: Ctx): Kind {
         for (const nm of names) o.set(nm, pk);
         const body = unwrap(f).body;
         const exprs = body.type === 'BlockStatement' ? returnsOf(body) : [body];
-        cb = union(cb, kindsOf(exprs, { ...cx, override: o, depth: cx.depth + 1 }));
+        cb = union(cb, kindsOf(exprs, { ...cx, chain: [scopeOf(unwrap(f)), ...cx.chain], override: o, depth: cx.depth + 1 }));
       }
       if (recv !== null) {
         // `list.map((x) => '<li>' + escapeHtml(x) + '</li>')`: the result is made of what the callback returns, which already reflects its parameters

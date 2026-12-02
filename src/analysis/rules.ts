@@ -213,7 +213,9 @@ function isSqlCallText(c: RuleContext): boolean {
   return SQL_CALL_BEFORE_RE.test(c.source.slice(Math.max(0, span.literalStart - 80), span.literalStart));
 }
 
-const SANITIZER_CALL_RE = /^(?:[\w$]+\.)*(?:sanitize\w*|escapeHtml|escapeHTML|xss|filterXSS)\s*\(/;
+const SANITIZER_CALL_RE = /^(?:[\w$]+\.)*_*(?:sanitize\w*|escapeHtml|escapeHTML|xss|filterXSS)\s*\(/;
+/** Request-like source names only (used when the value's code part could not be separated from its markup text). */
+const STRICT_REQUESTISH_RE = /\b(?:req|request)\.|\blocation\b|document\.url/i;
 const REQUESTISH_RE = /\b(?:req|request)\.|params|query|\blocation\b|document\.url|body|message|input/i;
 
 /** Index just past the `)` that closes the `(` at `open`, or -1. Strings are skipped. */
@@ -235,7 +237,7 @@ function closeParen(s: string, open: number): number {
 /** Read the expression that starts at `from`: up to a depth-0 `,` `;` `)` `}` `]` or a line end that is not mid-expression. */
 function readExpression(source: string, from: number): string {
   // A template literal can be a whole page of static HTML (a privacy policy): read it to its end.
-  const end = Math.min(source.length, from + (source[from] === '`' ? 1_000_000 : 1200));
+  const end = Math.min(source.length, from + (source[from] === '`' ? 1_000_000 : 8000));
   let depth = 0;
   let quote = '';
   let i = from;
@@ -299,8 +301,24 @@ function declaredStaticText(source: string, name: string): boolean {
 
 const ESCAPED_LT_RE = /\.replace\s*\(\s*\/<|u003c/i;
 
-/** Severity of an HTML sink by what is assigned to it. */
+/** Backup / scratch copies of a file (`x.backup.js`, `x-test.js`, `backup/x.js`): not what ships, the live file is reported instead. */
+const COPY_PATH_RE = /(?:^|\/)(?:backups?|bak|old|_old)\/|[.\-_](?:backup|bak|orig|old)(?:\.[\w-]+)?\.[cm]?[jt]sx?$|[-_]test\.[cm]?[jt]sx?$/i;
+
+function requestish(x: string): boolean {
+  const code = dynamicCode(x);
+  return code === null ? STRICT_REQUESTISH_RE.test(x) : REQUESTISH_RE.test(code);
+}
+
+/** Severity of an HTML sink by what is assigned to it; a backup / test copy of a file is at most info. */
 function xssRefinement(c: RuleContext): RuleRefinement | undefined {
+  const r = xssRefinementInner(c);
+  if (r && !r.skip && COPY_PATH_RE.test(c.relPath.replace(/\\/g, '/')) && r.severity !== 'info') {
+    return { ...r, severity: 'info', title: 'HTML sink in a backup / test copy of a file (not shipped; the live file is checked separately)' };
+  }
+  return r;
+}
+
+function xssRefinementInner(c: RuleContext): RuleRefinement | undefined {
   const after = c.offset + c.match.length;
   const rest = c.source.slice(after, after + 80);
   let valueFrom: number;
@@ -340,7 +358,7 @@ function xssRefinement(c: RuleContext): RuleRefinement | undefined {
       .replace(/[\s+()]/g, '');
     if (rest === '') return { skip: true };
   }
-  const bySrc = bySource(c, valueFrom, x.length, REQUESTISH_RE.test(dynamicCode(x) ?? x));
+  const bySrc = bySource(c, valueFrom, x.length, requestish(x));
   if (bySrc) return bySrc;
   if (/^JSON\.stringify\s*\(/.test(x)) {
     if (ESCAPED_LT_RE.test(x)) return { skip: true };
@@ -353,11 +371,11 @@ function xssRefinement(c: RuleContext): RuleRefinement | undefined {
   }
   const code = dynamicCode(x);
   if (code !== null && !/[a-z_$]/.test(code)) return { skip: true }; // only literals, constants, sanitized values, dates
-  if (REQUESTISH_RE.test(code ?? x)) return { severity: 'critical' };
+  if (requestish(x)) return { severity: 'critical' };
   return xssWarning();
 }
 
-const SANITIZER_ANY_RE = /(?:[\w$]+\.)*(?:sanitize\w*|escapeHtml|escapeHTML|escapeXml|escapeText|escape|esc|escHtml|escHTML|htmlEscape|xss|filterXSS|encodeURIComponent)\s*\(/g;
+const SANITIZER_ANY_RE = /(?:[\w$]+\.)*_*(?:sanitize\w*|escapeHtml|escapeHTML|escapeXml|escapeText|escape|esc|escHtml|escHTML|htmlEscape|xss|filterXSS|encodeURIComponent)\s*\(/g;
 const HARMLESS_CODE_RE = /new\s+Date\s*\([^()]*\)(?:\.\w+\(\))*|(?<![.\w$])[A-Z][A-Z0-9_]*\b|\b\d+(?:\.\d+)?\b|\btrue\b|\bfalse\b|\bnull\b/g;
 
 /**
@@ -1359,6 +1377,37 @@ function isServerEnvRead(relPath: string, source: string, line: string, index: n
 
 const SQL_FILE_RE = /\.(?:sql|psql|pgsql)$/i;
 
+const LOG_CALLEE_RE = /(?:^|[^\w$])(?:console\s*\.\s*\w+|(?:logger|log|logging|winston|pino|debug)\s*\.\s*\w+|print|println|printf)\s*$/;
+/** The offset sits inside the argument list of a logging call (`console.log('query:', 'SELECT ' + id)`): text that is printed, not run. */
+function insideLogCall(source: string, offset: number): boolean {
+  let depth = 0;
+  let quote = '';
+  const stop = Math.max(0, offset - 2500);
+  // Walk back to an unbalanced `(`; quotes are tracked from the line start so a `(` inside a string earlier on the line is ignored.
+  for (let i = offset - 1; i >= stop; i--) {
+    const ch = source[i]!;
+    if (ch === '\n') quote = '';
+    if (quote) {
+      if (ch === quote && source[i - 1] !== '\\') quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      // Only treat as a quote when it closes on this line (cheap balance check), otherwise skip it.
+      const lineStart = source.lastIndexOf('\n', i) + 1;
+      const count = [...source.slice(lineStart, i + 1)].filter((x) => x === ch).length;
+      if (count % 2 === 0) quote = ch;
+      continue;
+    }
+    if (ch === ')') depth++;
+    else if (ch === '(') {
+      if (depth === 0) return LOG_CALLEE_RE.test(source.slice(Math.max(0, i - 40), i));
+      depth--;
+    }
+  }
+  return false;
+}
+const FILE_WRITE_RE = /\b(?:writeFileSync|writeFile|appendFileSync|appendFile|createWriteStream)\s*\(/;
+
 /** Language-agnostic rules (apply to every file). */
 const GENERIC_RULES: LineRule[] = [
   {
@@ -1374,13 +1423,16 @@ const GENERIC_RULES: LineRule[] = [
     skip: (c) =>
       SQL_FILE_RE.test(c.relPath) || // SQL scripts / migrations: dollar-quoted template text and function bodies are not JS / Python string building
       PARAMETERIZED_CALL_RE.test(c.line) ||
+      (JS_FAMILY_RE.test(c.relPath) && insideLogCall(c.source, c.offset)) ||
       (c.cc !== null && !sqlStringIsBuilt(c)) ||
       (JS_FAMILY_RE.test(c.relPath) && allInterpolationsLiteralBacked(c.source, c.line)) ||
       (/\.py$/i.test(c.relPath) && pyConcatAllFixed(c)),
     // Critical only when a value from outside reaches the string (a request read, or a function parameter that a caller can fill);
     // a string built from the program's own constants and state is the same bad habit but nobody visible controls it.
     refine: (c) =>
-      JS_FAMILY_RE.test(c.relPath) && !sqlHasVisibleInput(c)
+      JS_FAMILY_RE.test(c.relPath) && FILE_WRITE_RE.test(c.source) && !isSqlCallText(c) && !PARAMETERIZED_CALL_RE.test(c.line)
+        ? { severity: 'info', title: 'SQL text generated into a file by a script (nothing is run here; check the generated code)' }
+        : JS_FAMILY_RE.test(c.relPath) && !sqlHasVisibleInput(c)
         ? { severity: 'warning', title: 'SQL query built by string interpolation (no request-derived value visible: use bound parameters)' }
         : undefined,
     owasp: 'A05:2025',
