@@ -1,0 +1,4 @@
+project_id = "demo"
+
+[functions.send-report]
+verify_jwt = true

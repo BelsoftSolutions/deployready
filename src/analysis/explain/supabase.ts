@@ -110,6 +110,10 @@ export const SUPABASE_RULES: Record<string, RuleTemplate> = {
       ].join('\n'),
     },
   },
+  'supabase-jwt-drift': {
+    what: 'The hosted Edge Function accepts requests with no JWT at all, while your repo says JWT verification is on, so a review of the code looks safer than the live app.',
+    fix: { generic: 'Redeploy with `supabase functions deploy <name>` (it reads verify_jwt from supabase/config.toml, and do not pass --no-verify-jwt), or set verify_jwt = false in config.toml if the function must be public and authenticate the caller in code.' },
+  },
   'edge-function-token-vending': {
     what: 'This edge function returns an access token created with your app\'s own client secret to anyone who calls it, so every visitor gets credentials you meant to keep on the server.',
     fix: { generic: 'Require a signed-in user (`supabase.auth.getUser()`, return 401 otherwise), mint only a narrowly scoped, short-lived token for that user, rate limit the function, and never return an app-level token to the browser.' },

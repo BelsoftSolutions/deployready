@@ -1,0 +1,11 @@
+{
+  "request": { "method": "GET", "path": "/v1/projects/abcdefghijklmnopqrst/functions" },
+  "response": {
+    "status": 200,
+    "body": [
+      { "id": "00000000-0000-0000-0000-000000000001", "slug": "send-report", "name": "send-report", "status": "ACTIVE", "version": 3, "verify_jwt": false },
+      { "id": "00000000-0000-0000-0000-000000000002", "slug": "list-items", "name": "list-items", "status": "ACTIVE", "version": 1, "verify_jwt": false },
+      { "id": "00000000-0000-0000-0000-000000000003", "slug": "stays-on", "name": "stays-on", "status": "ACTIVE", "version": 2, "verify_jwt": true }
+    ]
+  }
+}
