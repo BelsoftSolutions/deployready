@@ -1,0 +1,9 @@
+{
+  "description": "SECURITY DEFINER admin RPC whose first statement checks an admin predicate and raises: not a finding",
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": false
+    }
+  ]
+}
