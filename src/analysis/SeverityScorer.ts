@@ -5,6 +5,7 @@
  */
 import type { Finding, Severity } from '../types';
 import { isNote, isUnverified } from './ScoreCalculator';
+import { tierFinding } from './criticalTier';
 
 // sql-injection / command-injection are critical by default in their rules; they are NOT forced here, because the
 // detectors lower them on purpose (test code is not deployed, a build script is not a request handler).
@@ -21,7 +22,7 @@ export class SeverityScorer {
       }
       // A detector that rated a hardcoded-secret match info on purpose (a dummy value in test code) keeps that.
       const severity: Severity = ALWAYS_CRITICAL.has(f.rule) && f.severity !== 'info' ? 'critical' : f.severity;
-      return severity === f.severity ? f : { ...f, severity };
+      return tierFinding(severity === f.severity ? f : { ...f, severity });
     });
   }
 

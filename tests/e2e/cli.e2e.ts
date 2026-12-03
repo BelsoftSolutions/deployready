@@ -62,6 +62,8 @@ beforeAll(() => {
   vuln = path.join(work, 'vuln');
   write(path.join(vuln, 'package.json'), JSON.stringify({ name: 'vuln', version: '1.0.0' }));
   write(path.join(vuln, 'server.js'), "const https = require('https')\nmodule.exports = new https.Agent({ rejectUnauthorized: false })\n");
+  // A provider-shaped credential is one of the rules allowed to be critical (proven-only critical tier); built at runtime so no key literal is committed.
+  write(path.join(vuln, 'config.js'), `module.exports = { key: "${'sk_' + 'live_' + 'a1B2c3D4e5F6g7H8i9J0k1L2'}" }\n`);
   clean = path.join(work, 'clean');
   write(path.join(clean, 'package.json'), JSON.stringify({ name: 'clean', version: '1.0.0' }));
   write(path.join(clean, 'index.js'), "console.log('hello')\n");
@@ -93,7 +95,9 @@ describe('analyze', () => {
     expect(r.status).toBe(2); // --json defaults to --fail-on critical
     const j = JSON.parse(r.stdout) as { tool: string; version: string; findings: Array<{ rule: string; severity: string }>; release: { state: string } };
     expect(j.tool).toBe('deployready');
-    expect(j.findings.some((f) => f.rule === 'tls-verification-disabled' && f.severity === 'critical')).toBe(true);
+    expect(j.findings.some((f) => f.rule === 'hardcoded-secret' && f.severity === 'critical')).toBe(true);
+    // the heuristic TLS finding is capped at warning, with the original severity kept
+    expect((j.findings as Array<{ rule: string; severity: string; wouldBe?: string }>).some((f) => f.rule === 'tls-verification-disabled' && f.severity === 'warning' && f.wouldBe === 'critical')).toBe(true);
     expect(j.release.state).toBe('not-ready');
     expect((j as unknown as { failOn: string; passed: boolean }).failOn).toBe('critical');
     expect((j as unknown as { passed: boolean }).passed).toBe(false);

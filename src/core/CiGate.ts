@@ -373,5 +373,6 @@ function ciFinding(f: Finding, ctx: ExplainContext): Record<string, unknown> {
     ...(f.proof ? { proof: f.proof } : {}),
     // One level of cross-file data flow (0.7.1): the call site is file/line, the sink is in `related`.
     ...(f.crossFile ? { crossFile: true, related: f.related } : {}),
+    ...(f.wouldBe ? { wouldBe: f.wouldBe } : {}),
   };
 }

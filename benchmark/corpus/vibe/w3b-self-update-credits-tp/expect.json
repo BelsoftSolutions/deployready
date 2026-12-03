@@ -5,7 +5,7 @@
     {
       "rule": "rls-self-update-privileged-column",
       "present": true,
-      "severity": "critical"
+      "severity": "warning"
     }
   ]
 }

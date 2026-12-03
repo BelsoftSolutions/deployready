@@ -5,7 +5,7 @@
       "rule": "supabase-service-role",
       "present": true,
       "file": "src/lib/supabase.ts",
-      "severity": "critical"
+      "severity": "warning"
     }
   ]
 }

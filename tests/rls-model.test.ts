@@ -8,6 +8,7 @@ import { classifyTable } from '../src/analysis/postgres/sensitivity';
 import { exposedSchemasFromToml, loadRlsConfig, parseRlsConfig } from '../src/analysis/postgres/config';
 import { analyzeRls } from '../src/analysis/rls';
 import { VulnerabilityDetector } from '../src/analysis/VulnerabilityDetector';
+import { setCriticalTierEnabled } from '../src/analysis/criticalTier';
 
 const expr = (s: string) => parseExpr(tokenize(s));
 const openFor = (s: string, role: 'anon' | 'authenticated') => alwaysTrueFor(expr(s), { role });
@@ -234,6 +235,9 @@ describe('analyzeRls — final-state evaluation', () => {
 
 // Every RLS benchmark case (16 audit reconstructions + variations) must pass in `npm test` too.
 describe('benchmark/corpus/rls expectations', () => {
+  // The corpus expectations are written against the shipped behaviour, including the proven-only critical tier.
+  beforeAll(() => setCriticalTierEnabled(true));
+  afterAll(() => setCriticalTierEnabled(false));
   const root = path.join(__dirname, '..', 'benchmark', 'corpus', 'rls');
   const ids = fs.readdirSync(root).filter((d) => fs.statSync(path.join(root, d)).isDirectory()).sort();
   it('has the 16 audit cases and at least 10 variations', () => {

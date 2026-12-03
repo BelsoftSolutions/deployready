@@ -4,7 +4,7 @@
     {
       "rule": "tls-verification-disabled",
       "present": true,
-      "severity": "critical"
+      "severity": "warning"
     }
   ]
 }

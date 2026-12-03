@@ -5,7 +5,7 @@
     {
       "rule": "gha-script-injection",
       "present": true,
-      "severity": "critical"
+      "severity": "warning"
     }
   ]
 }

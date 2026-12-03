@@ -4,7 +4,7 @@
     {
       "rule": "py-requests-noverify",
       "present": true,
-      "severity": "critical"
+      "severity": "warning"
     }
   ]
 }

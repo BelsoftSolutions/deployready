@@ -6,7 +6,7 @@
       "rule": "realtime-table-exposed",
       "present": true,
       "file": "supabase/migrations/20240101000000_init.sql",
-      "severity": "critical"
+      "severity": "warning"
     },
     {
       "rule": "rls-not-enabled",

@@ -6,7 +6,7 @@
       "rule": "security-definer-rls-bypass",
       "present": true,
       "file": "supabase/migrations/20240101000000_init.sql",
-      "severity": "critical"
+      "severity": "warning"
     },
     {
       "rule": "security-definer-search-path",

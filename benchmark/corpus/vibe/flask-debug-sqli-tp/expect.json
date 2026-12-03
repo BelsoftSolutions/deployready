@@ -20,7 +20,7 @@
       "rule": "flask-hardcoded-secret-key",
       "present": true,
       "file": "app.py",
-      "severity": "critical"
+      "severity": "warning"
     }
   ]
 }

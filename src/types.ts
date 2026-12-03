@@ -44,6 +44,8 @@ export interface Finding {
   proof?: Proof;
   /** Severity the source suggested before it was demoted (unverified/AI findings are scored as info). */
   suggestedSeverity?: Severity;
+  /** Set to 'critical' when a heuristic finding was capped at warning by the proven-only critical tier (src/analysis/criticalTier.ts). */
+  wouldBe?: Severity;
   /**
    * Stable identity for findings that share rule + file and have no line (e.g. one advisory per package in a
    * lockfile). Engine adapters set it; the aggregator keeps findings with different keys apart.

@@ -7,6 +7,7 @@ import { classifyBucket, columnSensitivity } from '../src/analysis/postgres/sens
 import { parseRlsConfig } from '../src/analysis/postgres/config';
 import { analyzeSql } from '../src/analysis/rls';
 import { VulnerabilityDetector } from '../src/analysis/VulnerabilityDetector';
+import { setCriticalTierEnabled } from '../src/analysis/criticalTier';
 import { analyzeEdgeFunctions, parseFunctionsToml } from '../src/supabase/edgeFunctions';
 import { scanSupabaseFiles, scanSupabaseStatic } from '../src/supabase/static';
 import { compareDrift, isDbUrl, maskDbUrl, readCatalog, withReadOnlyDb, type LiveCatalog } from '../src/supabase/drift';
@@ -343,6 +344,9 @@ describe('supabase/edgeFunctions', () => {
 
 // Every supabase-deep benchmark case must pass in `npm test` too.
 describe('benchmark/corpus/supabase-deep expectations', () => {
+  // The corpus expectations are written against the shipped behaviour, including the proven-only critical tier.
+  beforeAll(() => setCriticalTierEnabled(true));
+  afterAll(() => setCriticalTierEnabled(false));
   const root = path.join(__dirname, '..', 'benchmark', 'corpus', 'supabase-deep');
   const ids = fs.readdirSync(root).filter((d) => fs.statSync(path.join(root, d)).isDirectory()).sort();
   it('has vulnerable and safe twins for every area', () => {
