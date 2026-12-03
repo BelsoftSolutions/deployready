@@ -323,17 +323,19 @@ function bodyChecksCaller(body: string): boolean {
     // A role / admin helper called in the body (`if not is_admin() then raise ...`, `has_role(auth.uid(), 'admin')`).
     // A credential check that raises before anything else runs (`if not public.verify_admin_pin(_pin) then raise ...`).
     /\bif\s+(?:not\s+)?\(?\s*[\w.]*(?:verify|validate|check|authenticate)_\w*(?:pin|password|passcode|token|secret|admin|key|code|access)\w*\s*\([^;]{0,120}\bthen\s+(?:raise|return\s+(?:false|null))/i.test(body) ||
-    /\b(?:public\.)?(?:is_admin|is_super_?admin|is_org_admin|is_staff|has_role|has_permission|has_any_role|user_has_role|require_(?:admin|role)|is_service_role)\w*\s*\(|\bcheck_(?:admin|role|permission)s?\s*\(/i.test(body) ||
+    /(?<![A-Za-z0-9])(?:public\.)?_*(?:is_admin|is_super_?admin|is_org_admin|is_staff|has_role|has_permission|has_any_role|user_has_role|require_(?:admin|role)|is_service_role)\w*\s*\(|\bcheck_(?:admin|role|permission)s?\s*\(/i.test(body) ||
     // An admin predicate in any naming (`if not public.is_current_user_admin() then raise exception ...`, `has_admin_access()`).
     /\bif\s+(?:not\s+)?\(?\s*[\w.]*(?:is|has|check)_(?!\w*exist)\w*(?:admin|staff|moderator|superuser|super_user)\w*\s*\([^;]{0,120}\bthen\s+(?:raise|return)/i.test(body) ||
     // An org / tenant membership helper that resolves the caller (`get_user_org_id()`, `is_org_member(org)`, `has_org_access(org)`, `current_org()`).
-    /\b(?:\w+\.)?(?:get_(?:user|my|current)_?\w*(?:org|tenant|workspace|team|company|account|business|branch)\w*|(?:current|my|user)_(?:org|tenant|workspace|team|company|client|user|staff|member|customer|profile|account|employee|business|branch)\w*|(?:is|has|can)_\w*(?:member|org|tenant|workspace|team)\w*|\w*(?:member_of|belongs_to|has_(?:org|tenant|team)_access)\w*)\s*\(/i.test(body) ||
+    /(?<![A-Za-z0-9])(?:\w+\.)?_*(?:get_(?:user|my|current)_?\w*(?:org|tenant|workspace|team|company|account|business|branch)\w*|(?:current|my|user)_(?:org|tenant|workspace|team|company|client|user|staff|member|customer|profile|account|employee|business|branch)\w*|(?:is|has|can)_\w*(?:member|org|tenant|workspace|team)\w*|\w*(?:member_of|belongs_to|has_(?:org|tenant|team)_access)\w*)\s*\(/i.test(body) ||
     // A `require_*` / `assert_*` helper (`staff_require_superadmin(...)`, `assert_caller_is_owner()`): it raises unless the caller qualifies.
-    /\b(?:\w+\.)?\w*(?:require|assert)_(?!\w*(?:exist|creat|default|seed|init|bootstrap))(?:\w*(?:admin|role|staff|owner|member|org|tenant|auth|user|caller|access|permission|manager|super)\w*)\s*\(/i.test(body) ||
+    /(?<![A-Za-z0-9])(?:\w+\.)?\w*(?:require|assert)_(?!\w*(?:exist|creat|default|seed|init|bootstrap))(?:\w*(?:admin|role|staff|owner|member|org|tenant|auth|user|caller|access|permission|manager|super)\w*)\s*\(/i.test(body) ||
     // An ownership / role predicate on the resource (`is_article_owner(id)`, `is_project_editor(id)`, `can_manage_team(id)`) used as a gate.
-    /\b(?:\w+\.)?(?:is|has|can|user_is|user_can)_\w*(?:owner|author|editor|collaborator|participant|manager|moderator|superadmin|super_admin)\w*\s*\(/i.test(body) ||
+    /(?<![A-Za-z0-9])(?:\w+\.)?_*(?:is|has|can|user_is|user_can)_\w*(?:owner|author|editor|collaborator|participant|manager|moderator|superadmin|super_admin)\w*\s*\(/i.test(body) ||
     // An explicit role comparison used as a gate (`if v_role not in ('admin','owner') then raise ...`).
     /\bif\b[^;]{0,160}?\b\w*role\w*\s*(?:=|<>|!=|(?:not\s+)?in\b)\s*\(?\s*'(?:admin|super_?admin|owner|staff|moderator|manager|service_role)'/i.test(body) ||
+    // A named predicate used as a gate (`if not creative_lineage_owner_allowed(p_user_id) then raise ...`): the body refuses callers it does not approve.
+    /\bif\s+(?:not\s+)?\(?\s*[\w.]*(?:owner|allow|permit|authori[sz]|access|member|staff|admin|role|entitle|ownership)(?!\w*exist)\w*\s*\([^;]{0,160}\)\s*\)?\s*(?:is\s+not\s+true\s*)?then\s+(?:raise|return)/i.test(body) ||
     // The body rejects unauthorised callers explicitly.
     /\braise\s+exception\s+'[^']*\b(?:not\s+(?:authori[sz]ed|allowed)|unauthori[sz]ed|forbidden|permission\s+denied|access\s+denied|insufficient\s+privileges?)\b/i.test(body)
   );
@@ -450,9 +452,17 @@ function credentialArg(f: FunctionState): string | undefined {
   return argNames(f).find((n) => PASSWORD_ARG_RE.test(n) && new RegExp(`(?:crypt|digest)\\s*\\(\\s*${n.replace(/[^\w]/g, '')}\\b|\\bcrypt\\s*\\([^;]{0,80}\\b${n.replace(/[^\w]/g, '')}\\b|\\b${n.replace(/[^\w]/g, '')}\\b[^;]{0,60}\\b(?:crypt|digest|check_password|verify_password)\\s*\\(`, 'i').test(f.body));
 }
 
+/** Arguments that are pieces of knowledge only the right person has (an order reference, a phone number, a tracking code, an email). */
+const KNOWLEDGE_ARG_RE = /(?:^|_)(?:ref|reference|tracking|order_?(?:no|number|ref|id|code)|phone|mobile|email|code|pin|number|confirmation|booking_?ref)(?:$|_)/;
+
 function softDefinerReason(f: FunctionState, hits: BodyRef[]): string | null {
   const names = argNames(f);
   const writes = hits.some((h) => h.write);
+  // A read that needs two or more knowledge factors together (`where ref = p_ref and phone = p_phone`) is a proof-of-knowledge lookup.
+  if (!writes) {
+    const used = names.filter((n) => KNOWLEDGE_ARG_RE.test(n) && new RegExp(`=\\s*${n.replace(/[^\w]/g, '')}\\b|\\b${n.replace(/[^\w]/g, '')}\\s*=`, 'i').test(f.body));
+    if (used.length >= 2 && !names.some((n) => OWNER_ARG_RE.test(n))) return `it needs several pieces of knowledge together (${used.join(', ')}) before it returns a row`;
+  }
   const gate = names.find((n) => SECRET_ARG_RE.test(n) && new RegExp(`\\b${n.replace(/[^\w]/g, '')}\\b`, 'i').test(f.body));
   if (gate) return `it is gated by the secret argument "${gate}" (a capability token the caller must know)`;
   // A login / verification RPC: the caller must supply a password or PIN that the body checks with crypt() / a hash compare.
@@ -469,6 +479,20 @@ function softDefinerReason(f: FunctionState, hits: BodyRef[]): string | null {
     return null;
   }
   return null;
+}
+
+
+/** RPCs whose whole job is to flip a payment / order to paid (`mark_order_paid`, `confirm_payment`, `set_paid`). */
+const PAYMENT_MARKER_NAME_RE = /^(?:_*mark_\w*paid\w*|_*set_\w*paid\w*|\w*_mark_paid|_*confirm_\w*payment\w*|_*mark_payment\w*|_*payment_(?:confirmed|received|succeeded)\w*|_*(?:complete|finali[sz]e)_(?:payment|checkout)\w*|_*mark_\w*(?:purchased|settled)\w*)$/i;
+const PAYMENT_TABLE_RE = /\b(?:update\s+(?:only\s+)?(?:[\w"]+\.)?"?\w*(?:payment|order|invoice|transaction|checkout|purchase|booking|subscription|billing)\w*"?\s+set\b)/i;
+const PAID_SET_RE = /\bset\b[^;]*\b(?:status|paid|is_paid|paid_at|payment_status|payment_state|state)\b\s*=/i;
+
+/** A payment-marking function that updates a payments / orders status and never checks who is calling or a provider signature / secret. */
+function isUnguardedPaymentMarker(f: FunctionState): boolean {
+  if (!PAYMENT_MARKER_NAME_RE.test(f.name)) return false;
+  if (!PAYMENT_TABLE_RE.test(f.body) || !PAID_SET_RE.test(f.body)) return false;
+  if (argNames(f).some((n) => SECRET_ARG_RE.test(n) && new RegExp(`\\b${n.replace(/[^\w]/g, '')}\\b`, 'i').test(f.body))) return false;
+  return !bodyChecksCaller(f.body);
 }
 
 function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<string>, out: DeepIssue[]): void {
@@ -498,6 +522,24 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
     const callers = ROLES.filter((r) => f.execute.has(r) || f.execute.has('public'));
     if (!callers.length) continue;
     const guarded = bodyChecksCaller(f.body);
+    if (!guarded && isUnguardedPaymentMarker(f)) {
+      const anonCan = callers.includes('anon');
+      out.push({
+        rule: 'payment-marking-rpc-open',
+        title: `RPC ${qn(f.schema, f.name)} marks payments or orders as paid and ${anonCan ? 'anyone' : 'any signed-in user'} can call it`,
+        severity: anonCan ? 'critical' : 'warning',
+        file: f.loc.file,
+        line: f.loc.line,
+        cwe: 'CWE-862',
+        object: sig,
+        description:
+          `${who(callers)} can call ${qn(f.schema, f.name)} (POST /rest/v1/rpc/${f.name}) and it updates the status of a payment / order row as its owner. ` +
+          'The body checks neither who is calling nor a payment-provider signature or secret, so a caller can mark any order paid without paying and get the goods or access for free.' +
+          (anonCan ? '' : ' Rated warning because only signed-in users can execute it; any account can still pick any order id.'),
+        recommendation: `Only your payment webhook should mark payments paid: keep the update in a server-side handler that verifies the provider's signature, or ${`revoke execute on function ${sig} from public, anon, authenticated; grant execute on function ${sig} to service_role;`}`,
+      });
+      continue;
+    }
     const hits = guarded ? [] : bodyRefs(model, f).filter((r) => r.table.rls && !r.table.forced);
     let worst: { ref: BodyRef; level: Sensitivity; reason: string } | null = null;
     for (const ref of hits) {
@@ -515,11 +557,13 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
       const soft = worst.level === 'sensitive' ? softDefinerReason(f, hits) : null;
       const credCheck = !!credentialArg(f);
       // EXECUTE was revoked from PUBLIC and from authenticated on purpose (a server-only job); only the API's default `anon` grant is left to remove.
+      const authenticatedOnly = !f.execute.has('public') && !f.execute.has('anon');
       const serverOnlyLockdown = !f.execute.has('public') && !f.execute.has('authenticated') && callers.every((r) => r === 'anon');
       out.push({
         rule: 'security-definer-rls-bypass',
         title: `RPC ${qn(f.schema, f.name)} ${worst.ref.write ? 'writes' : 'reads'} ${tname} as its owner, bypassing RLS`,
-        severity: isLeadCapture(f.body, hits) || credCheck || tinyReadHelper(f, hits) ? 'info' : worst.level === 'sensitive' && !soft && !serverOnlyLockdown && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
+        // Critical needs proof: an anonymous caller can run it. EXECUTE revoked from PUBLIC / anon (granted to signed-in users or the server only) is a review item.
+        severity: isLeadCapture(f.body, hits) || credCheck || tinyReadHelper(f, hits) ? 'info' : worst.level === 'sensitive' && !soft && !serverOnlyLockdown && !authenticatedOnly && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
         file: f.loc.file,
         line: f.loc.line,
         cwe: 'CWE-285',
@@ -530,6 +574,7 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
           `so whatever ids the caller passes are trusted. ${worst.level === 'sensitive' ? `${tname} holds private data (${worst.reason}).` : `Review whether ${tname} is meant to be readable by everyone.`} ` +
           `EXECUTE is held by ${[...f.execute].filter((r) => r !== 'service_role').join(', ')} (Postgres grants it to PUBLIC by default and Supabase to anon and authenticated).` +
           (soft ? ` Rated warning because ${soft}; check that this is intended.` : '') +
+          (authenticatedOnly && !serverOnlyLockdown ? ' Rated warning because EXECUTE is revoked from PUBLIC and anon, so only signed-in users can call it; make sure every signed-in user may do this.' : '') +
           (serverOnlyLockdown ? ' Rated warning because EXECUTE was already revoked from PUBLIC and authenticated, so this looks like a server-only function; revoke it from anon too (Supabase grants anon by default).' : ''),
         recommendation:
           `Make it security invoker so RLS applies (alter function ${sig} security invoker;), or keep it definer and filter by the caller inside it (where user_id = (select auth.uid())). ` +
@@ -562,6 +607,56 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
         (harmless ? ' It changes no rows and returns nothing or only public catalogue data, so this is informational.' : ''),
       recommendation: `If it is only used inside policies or by your server, move it to a schema the API does not expose (e.g. private) or ${revoke} Otherwise make it security invoker where possible.`,
     });
+  }
+}
+
+
+// ------------------------------------------------------------------ policies (self-service columns)
+
+const SELF_PRIV_COLUMNS_CRITICAL = /^(?:credits?|credit_balance|credits_remaining|balance|wallet_balance|wallet|coins|role|user_role|app_role|is_admin|is_superuser|is_staff|is_moderator|admin)$/;
+const SELF_PRIV_COLUMNS_WARNING = /^(?:plan|tier|subscription_status|subscription_tier|is_premium|is_pro|is_paid|is_verified|verified|permissions|access_level|quota|credits_used)$/;
+/** Tables that describe an account (a `role` or `credits` column there is a privilege or a balance; on a messages or alerts table it is just data). */
+const ACCOUNT_TABLE_RE = /^(?:profiles?|users?|app_users?|accounts?|members?|memberships?|customers?|wallets?|user_(?:profiles?|settings|credits|accounts?|wallets?|balances?|plans?)|credits?|balances?|subscriptions?|organi[sz]ations?|orgs?|teams?|workspaces?)$/i;
+const OWN_ROW_RE = /(?:auth\s*\.\s*uid\s*\(\s*\)\s*\)?\s*=\s*\(?\s*"?(?:\w+\.)?"?(?:id|user_id|owner_id|profile_id)\b)|(?:\b(?:id|user_id|owner_id|profile_id)\b"?\s*=\s*\(?\s*(?:select\s+)?auth\s*\.\s*uid\s*\(\s*\))/i;
+
+function policyChecks(model: DbModel, exposed: Set<string>, out: DeepIssue[]): void {
+  for (const t of model.tables.values()) {
+    if (!exposed.has(t.schema) || !t.rls || SYSTEM_SCHEMAS.has(t.schema)) continue;
+    // Self-service update of a column that carries money or privilege.
+    if (t.columns && ACCOUNT_TABLE_RE.test(t.name)) {
+      const privCols = [...t.columns].filter((c) => SELF_PRIV_COLUMNS_CRITICAL.test(c) || SELF_PRIV_COLUMNS_WARNING.test(c));
+      const beforeUpdateTrigger = [...t.triggers.values()].some((g) => g.events.includes('update') && g.timing.startsWith('before'));
+      const columnRestricted = t.columnGrants.some((g) => g.priv === 'update' && (g.role === 'authenticated' || g.role === 'public'));
+      if (privCols.length && !beforeUpdateTrigger && !columnRestricted) {
+        for (const p of t.policies.values()) {
+          if (!p.permissive || !(p.command === 'update' || p.command === 'all')) continue;
+          if (!(p.roles.includes('authenticated') || p.roles.includes('public') || p.roles.length === 0)) continue;
+          if (!OWN_ROW_RE.test(p.usingText) || /\bor\b/i.test(p.usingText)) continue;
+          // A WITH CHECK that names a privileged column (`role = (select role from ...)`) pins it.
+          const pinned = privCols.filter((c) => new RegExp(`\\b${c}\\b`, 'i').test(p.checkText));
+          const open = privCols.filter((c) => !pinned.includes(c));
+          if (!open.length) continue;
+          const crit = open.filter((c) => SELF_PRIV_COLUMNS_CRITICAL.test(c));
+          out.push({
+            rule: 'rls-self-update-privileged-column',
+            title: `Users can edit their own ${(crit.length ? crit : open).join(', ')} on ${qn(t.schema, t.name)}`,
+            severity: crit.length ? 'critical' : 'warning',
+            file: p.loc.file,
+            line: p.loc.line,
+            cwe: 'CWE-915',
+            object: `policy "${p.name}" on ${qn(t.schema, t.name)}`,
+            description:
+              `The UPDATE policy "${p.name}" on ${qn(t.schema, t.name)} lets a signed-in user change their own row (auth.uid() = id) and does not limit which columns. ` +
+              `${qn(t.schema, t.name)} also holds ${open.join(', ')}, so anyone can call the API with their own token and set ${crit.length ? 'their own ' + crit.join(' / ') + ' to any value (free credits, a higher balance, admin rights)' : open.join(' / ') + ' to a plan or flag they have not paid for'}. ` +
+              'RLS policies pick rows, not columns, and no column-level grant or BEFORE UPDATE trigger on this table protects those columns.',
+            recommendation:
+              `Move ${open.join(', ')} to a table users cannot update (only the server writes it), or restrict the columns: revoke update on ${qn(t.schema, t.name)} from authenticated; grant update (<display_name>, <avatar_url>) on ${qn(t.schema, t.name)} to authenticated; ` +
+              'or add a BEFORE UPDATE trigger that rejects changes to those columns unless the caller is the service role.',
+          });
+          break;
+        }
+      }
+    }
   }
 }
 
@@ -933,6 +1028,7 @@ export function analyzeSupabaseObjects(model: DbModel, opts: DeepOptions = {}): 
     ['storage', () => storageChecks(model, cfg, out)],
     ['functions', () => functionChecks(model, cfg, exposed, out)],
     ['views', () => viewChecks(model, cfg, exposed, out)],
+    ['policies', () => policyChecks(model, exposed, out)],
     ['triggers', () => triggerChecks(model, exposed, out)],
     ['realtime', () => realtimeChecks(model, cfg, exposed, out)],
     ['grants', () => grantChecks(model, cfg, exposed, out)],

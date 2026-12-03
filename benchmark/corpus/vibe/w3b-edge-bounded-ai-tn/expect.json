@@ -1,0 +1,11 @@
+{
+  "description": "Public AI helper with per-IP rate limit and input length cap: reviewed warning, not critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

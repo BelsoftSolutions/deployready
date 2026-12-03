@@ -1,0 +1,10 @@
+{
+  "description": "Definer RPC guarded by an underscore assert helper defined in another migration",
+  "strict": false,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": false
+    }
+  ]
+}

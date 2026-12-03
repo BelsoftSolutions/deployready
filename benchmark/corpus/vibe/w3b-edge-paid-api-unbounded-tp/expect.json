@@ -1,0 +1,11 @@
+{
+  "description": "Same helper with no limit and no validation: anyone spends the owner key, critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

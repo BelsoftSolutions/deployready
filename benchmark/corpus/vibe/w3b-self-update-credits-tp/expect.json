@@ -1,0 +1,11 @@
+{
+  "description": "Owner-only UPDATE policy on a profiles row that also holds credits, no column limit: users grant themselves credits",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-self-update-privileged-column",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

@@ -7,6 +7,8 @@ import { isServerOnlyModule } from '../rules';
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 const ROUTER_ROOTS = new Set(['app', 'router', 'server', 'api', 'route', 'routes', 'fastify', 'r', 'webhookRouter', 'webhooks']);
 const AMOUNT_KEYS = new Set(['amount', 'unit_amount', 'unit_amount_decimal']);
+/** What the buyer receives, set from the request on a payment call (metadata that a webhook later turns into credits): the client can ask for more than it pays for. */
+const GRANT_KEYS = new Set(['credits', 'credit_amount', 'credits_amount', 'coins', 'tokens_granted', 'points', 'credit_count']);
 const REDIRECT_KEYS = new Set(['success_url', 'cancel_url', 'return_url']);
 const DB_WRITE = new Set(['update', 'upsert', 'insert', 'updateOne', 'updateMany', 'findOneAndUpdate', 'findByIdAndUpdate', 'updateDoc', 'setDoc']);
 const ENTITLEMENT_WORD = /paid|subscri|premium|\bpro\b|isPro|plan|credit|entitle|access|tier|active|member|unlock/i;
@@ -204,6 +206,8 @@ function scanPaymentObject(obj: Node, t: Taint, scope: Node, depth: number, seen
     const v = unwrap(p.value);
     if (AMOUNT_KEYS.has(k)) {
       if (isTainted(v, t)) out.push({ severity: isGuarded(v, t) ? 'warning' : 'critical', line: lineOf(p), what: k });
+    } else if (GRANT_KEYS.has(k)) {
+      if (isTainted(v, t) && !isGuarded(v, t)) out.push({ severity: 'critical', line: lineOf(p), what: k });
     } else if (k === 'currency') {
       if (isTainted(v, t) && !isGuarded(v, t)) out.push({ severity: 'warning', line: lineOf(p), what: 'currency' });
     } else if (k === 'price') {

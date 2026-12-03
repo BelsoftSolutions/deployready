@@ -78,6 +78,14 @@ export const SUPABASE_RULES: Record<string, RuleTemplate> = {
     what: 'Row changes on this table are broadcast through Realtime, so any client allowed to subscribe can watch other users\' data arrive live.',
     fix: { generic: 'Make sure RLS is on and owner-scoped for this table (Realtime respects it), or remove it from the publication: `alter publication supabase_realtime drop table public.<table>;`.' },
   },
+  'payment-marking-rpc-open': {
+    what: 'A database function that marks orders or payments as paid can be called by the public API without checking who calls it, so anyone can mark their own order paid without paying.',
+    fix: { generic: 'Only the payment webhook (which verifies the provider signature) should mark payments paid. Revoke the function from the API roles: `revoke execute on function public.<fn>(...) from public, anon, authenticated; grant execute on function public.<fn>(...) to service_role;` and call it from the server.' },
+  },
+  'rls-self-update-privileged-column': {
+    what: 'A row-level policy lets users update their own row, but the same row holds credits, a balance, a role or a plan. RLS picks rows, not columns, so a user can edit those values in the API.',
+    fix: { generic: 'Keep money and privilege fields out of user-writable tables, or limit the columns: `revoke update on public.<table> from authenticated; grant update (display_name, avatar_url) on public.<table> to authenticated;`, or reject changes to them in a BEFORE UPDATE trigger unless the caller is the service role.' },
+  },
   'trigger-privilege-escalation': {
     what: 'A sign-up trigger copies a role or admin flag from user-controlled data, so a visitor can register themselves as an admin.',
     fix: { generic: 'Never read the role from `raw_user_meta_data` (the client controls it). Set the default role in the trigger itself, and change roles only through an admin-only function or the service role on the server.' },

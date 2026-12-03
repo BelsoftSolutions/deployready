@@ -1,0 +1,11 @@
+{
+  "description": "Checkout route that sets purchased credits from the request body",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "payment-amount-from-client",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

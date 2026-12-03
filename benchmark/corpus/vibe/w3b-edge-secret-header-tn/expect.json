@@ -1,0 +1,10 @@
+{
+  "description": "Ingest endpoint guarded by a custom secret header compared with a vault value: caller is checked",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": false
+    }
+  ]
+}

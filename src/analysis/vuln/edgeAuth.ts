@@ -48,11 +48,35 @@ export function isTokenGated(source: string): boolean {
   return TOKEN_FORMAT_RE.test(source) || (TOKEN_EXPIRY_RE.test(source) && TOKEN_REVOKED_RE.test(source));
 }
 
+/** A named verifier / validator helper for a signature, shared secret, internal token or caller (`verifyHmac(...)`, `validateInternalToken(req, secret)`). */
+const VERIFIER_CALL_RE = /\b(?:verify|validate|check|assert|authenticate|authorize)\w*(?:hmac|signature|sig|secret|token|key|caller|internal|service)\w*\s*\(|\b\w*(?:constantTime|timingSafe|safe)(?:Equal|Compare)\w*\s*\(/i;
+const SECRET_HEADER_RE = /headers\.get\(\s*['"`](x-[\w-]*(?:secret|key|token|signature|auth|sig)[\w-]*)['"`]\s*\)/gi;
+const REJECT_RE = /\b40[123]\b|unauthori[sz]ed|forbidden/i;
+
+/**
+ * A custom auth header (`x-<app>-secret`, `x-ingest-key`, `x-cron-token`) that is read and compared (`!==`, a constant-time compare, a verifier
+ * helper) before the function does anything, with a 401 / 403 on mismatch. The secret may come from the environment, a vault or a
+ * helper, so the compare target is not required to be a literal `Deno.env.get`.
+ */
+export function comparesSecretHeader(source: string): boolean {
+  if (!REJECT_RE.test(source)) return false;
+  for (const m of source.matchAll(SECRET_HEADER_RE)) {
+    const after = source.slice(m.index!, m.index! + 400);
+    const before = source.slice(Math.max(0, m.index! - 120), m.index!);
+    const inline = /^[^;\n]{0,80}?(?:[!=]==?|\bincludes\s*\(|\b(?:equal|compare|verify|validate|check|safe)\w*\s*\()/i.test(m[0] + after.slice(m[0].length));
+    const v = /(?:const|let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:\(?\s*)?(?:await\s+)?(?:\w+\.)*$/.exec(before);
+    const name = v?.[1];
+    const viaVar = !!name && new RegExp(`[!=]==?\\s*${name}\\b|\\b${name}\\s*[!=]==?|\\b(?:\\w*(?:equal|compare|verify|validate|check|safe)\\w*)\\s*\\([^)]*\\b${name}\\b`, 'i').test(source);
+    if (inline || viaVar) return true;
+  }
+  return false;
+}
+
 /** Which kinds of caller check a function's code contains. */
 export function detectGuards(source: string): Guards {
   const user = USER_RE.test(source);
-  const signature = SIGNATURE_RE.test(source);
-  const secretCompare = comparesSecretEnv(source);
+  const signature = SIGNATURE_RE.test(source) || VERIFIER_CALL_RE.test(source) && /hmac|signature|sig\b/i.test(source);
+  const secretCompare = comparesSecretEnv(source) || comparesSecretHeader(source) || (VERIFIER_CALL_RE.test(source) && REJECT_RE.test(source));
   const capabilityToken = isTokenGated(source);
   const any = user || signature || secretCompare || AUTH_CHECK_RE.test(source) || AUTH_HEADER_RE.test(source);
   return { user, signature, secretCompare, capabilityToken, any };
@@ -128,6 +152,15 @@ function keyedByClientId(source: string): boolean {
     if (/(?:^|_)(?:user|owner|customer|account|profile|member|author|created_by)(?:_?id)?$|^uid$/.test(col) && names.has(val)) return true;
   }
   return false;
+}
+
+/** Rate limit keyed on the caller's address (x-forwarded-for / cf-connecting-ip / x-real-ip / a client-ip helper). */
+const IP_KEY_RE = /x-forwarded-for|cf-connecting-ip|x-real-ip|true-client-ip|\b(?:client|remote|caller|req)?_?ip(?:Address|_address)?\b|getClientIp|clientIp/i;
+/** Input validation on the request value: a length cap, a format test, a schema parse, an allowlist lookup. */
+const INPUT_VALIDATION_RE = /\.length\s*(?:>|>=|<|<=)\s*\d+|\.slice\s*\(\s*0\s*,\s*\d+|\.(?:test|safeParse|parse)\s*\(|\b(?:z|zod|v|yup|Joi)\.\w+\(|\b(?:ALLOWED|VALID|SUPPORTED)_\w+\.(?:includes|has)\s*\(|\bvalidate\w*\s*\(/;
+/** An abuse limit the caller cannot skip: per-IP rate limiting plus validation of the input it sends. */
+export function boundedPublicUse(source: string): boolean {
+  return RATE_LIMIT_RE.test(source) && IP_KEY_RE.test(source) && INPUT_VALIDATION_RE.test(source);
 }
 
 /** Controls that make an open endpoint plausibly intentional (abuse protection, not authentication). */
@@ -207,7 +240,8 @@ export function edgeAuthVerdict(name: string, source: string, requireServe = tru
   let severity: EdgeAuthVerdict['severity'];
   let reason: string | undefined;
   if (paidApi) {
-    severity = 'critical';
+    // a per-IP rate limit plus input validation bounds what an anonymous caller can spend: review it, but it is not proven abuse
+    severity = boundedPublicUse(source) ? 'warning' : 'critical';
     reason = 'paid-api';
   } else if (destroyAll) {
     severity = 'critical';

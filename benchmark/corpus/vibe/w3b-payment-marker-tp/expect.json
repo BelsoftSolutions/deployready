@@ -1,0 +1,11 @@
+{
+  "description": "mark_order_paid RPC callable by anon with no signature or caller check",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "payment-marking-rpc-open",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

@@ -212,7 +212,7 @@ create trigger on_auth_user_created after insert on auth.users for each row exec
   it('flags a definer trigger copying new.role into a roles table, not a fixed value or app metadata', () => {
     const t = `create table public.profiles (id uuid primary key, role text default 'user');
       alter table public.profiles enable row level security;
-      create policy own on public.profiles for update to authenticated using (auth.uid() = id);
+      create policy own on public.profiles for update to authenticated using (auth.uid() = id) with check (auth.uid() = id and role = 'user');
       create table public.admins (user_id uuid);
       alter table public.admins enable row level security;\n`;
     const fn = (v: string) => `create function public.sync() returns trigger language plpgsql security definer set search_path = '' as $$ begin if ${v} = 'admin' then insert into public.admins (user_id) values (new.id); end if; return new; end $$;

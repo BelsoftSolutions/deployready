@@ -4,6 +4,7 @@
  * rule and title and at least two files are grouped, anything above info is never merged.
  */
 import type { Finding } from '../types';
+import { makeNote } from '../utils/finding';
 
 const GROUPABLE = new Set(['cors-wildcard']);
 const MAX_LISTED = 25;
@@ -32,4 +33,49 @@ export function groupRepeatedNotes(findings: Finding[]): void {
   let w = 0;
   for (const f of findings) if (!drop.has(f)) findings[w++] = f;
   findings.length = w;
+}
+
+const CAP_EXEMPT = new Set(['hardcoded-secret', 'possible-hardcoded-secret', 'secret-in-git-history', 'env-not-ignored', 'firebase-service-account-committed']);
+const CAP_AFTER = 5;
+const CAP_SHOWN = 3;
+
+/**
+ * One rule firing as critical many times in one app (the same SQL pattern repeated across a migration, a family of near-identical functions)
+ * should not bury everything else. When a rule has more than five criticals, the first three stay and the rest are replaced by one info
+ * note that lists where they are. Secrets are exempt: each leaked credential is its own problem. Mutates `findings` in place.
+ */
+export function capRepeatedCriticals(findings: Finding[]): void {
+  const byRule = new Map<string, Finding[]>();
+  for (const f of findings) {
+    if (f.severity !== 'critical' || f.note || CAP_EXEMPT.has(f.rule)) continue;
+    const g = byRule.get(f.rule);
+    if (g) g.push(f);
+    else byRule.set(f.rule, [f]);
+  }
+  const drop = new Set<Finding>();
+  const notes: Finding[] = [];
+  for (const [rule, g] of byRule) {
+    if (g.length <= CAP_AFTER) continue;
+    const rest = g.slice(CAP_SHOWN);
+    for (const f of rest) drop.add(f);
+    const where = rest.slice(0, MAX_LISTED).map((f) => (f.file ? `${f.file}${f.line ? ':' + f.line : ''}` : f.title)).join(', ') + (rest.length > MAX_LISTED ? `, and ${rest.length - MAX_LISTED} more` : '');
+    const head = g[0]!;
+    notes.push(
+      makeNote({
+        rule,
+        title: `${rest.length} more "${rule}" findings of the same kind (grouped)`,
+        category: head.category,
+        source: head.source,
+        description: `"${rule}" was found ${g.length} times; the first ${CAP_SHOWN} are listed above as critical and these ${rest.length} follow the same pattern: ${where}. Fix the pattern once and re-scan.`,
+        recommendation: head.recommendation,
+        file: rest[0]!.file,
+        dedupeKey: `capped:${rule}`,
+      }),
+    );
+  }
+  if (drop.size === 0) return;
+  let w = 0;
+  for (const f of findings) if (!drop.has(f)) findings[w++] = f;
+  findings.length = w;
+  findings.push(...notes);
 }
