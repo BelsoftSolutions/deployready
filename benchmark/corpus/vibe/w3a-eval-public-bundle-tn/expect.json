@@ -1,0 +1,11 @@
+{
+  "description": "eval inside a vendored script under public/ is third-party code, not critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "eval-usage",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

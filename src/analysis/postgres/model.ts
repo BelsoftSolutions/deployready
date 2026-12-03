@@ -167,6 +167,8 @@ export interface DbModel {
   tables: Map<string, TableState>;
   /** True when any statement enabled RLS on any table (the project uses RLS). */
   rlsUsed: boolean;
+  /** `schema.table` names that any statement in any file ever enabled RLS on (even before the CREATE TABLE or in another file). */
+  rlsEverEnabled?: Set<string>;
   functions: Map<string, FunctionState>;
   views: Map<string, ViewState>;
   /** storage.buckets rows inserted / updated by the SQL (key: bucket id). */
@@ -303,6 +305,7 @@ class Replayer {
   readonly publications = new Map<string, PublicationState>();
   readonly grantStatements: GrantStatement[] = [];
   rlsUsed = false;
+  readonly rlsEverEnabled = new Set<string>();
   private defaults = initialDefaults();
   private fnDefaults = initialFnDefaults();
   private searchPath: string[] = ['public'];
@@ -322,6 +325,7 @@ class Replayer {
     return {
       tables: this.tables,
       rlsUsed: this.rlsUsed,
+      rlsEverEnabled: this.rlsEverEnabled,
       functions: this.functions,
       views: this.views,
       buckets: this.buckets,
@@ -685,6 +689,8 @@ class Replayer {
       t.rls = true;
       t.disabledAt = undefined;
       this.rlsUsed = true;
+      // ALTER TABLE ... ENABLE RLS that ran before the CREATE TABLE (a re-runnable script ordered the other way): the author did enable it.
+      if (t.stub) this.rlsEverEnabled.add(`${t.schema}.${t.name}`);
       return;
     }
     if (a.eat('disable', 'row', 'level', 'security')) {

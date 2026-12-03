@@ -1,0 +1,11 @@
+{
+  "description": "Unauthenticated endpoint that deletes every row stays critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

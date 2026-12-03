@@ -99,6 +99,7 @@ function isOwnBase(expr: N, chain: Scope[], depth = 0): boolean {
       return x.expressions.length > 0 && x.expressions.every((e: N) => isOwnBase(e, chain, depth + 1) || isHostHeaderRead(e, chain));
     case 'MemberExpression':
     case 'OptionalMemberExpression': {
+      if (isOwnSiteHeaderRead(x, chain) || isHostHeaderRead(x, chain)) return true;
       const c = chainOf(x);
       if (!c) return false;
       if ((c[0] === 'process' && c[1] === 'env') || (c[0] === 'import' && c[1] === 'meta')) return true;
@@ -116,9 +117,41 @@ function isOwnBase(expr: N, chain: Scope[], depth = 0): boolean {
         if (scope.params.has(x.name)) return false;
       }
       return false;
+    case 'BinaryExpression':
+      return x.operator === '+' && (isOwnBase(x.left, chain, depth + 1) || isOwnSiteHeaderRead(x.left, chain)) && (isOwnBase(x.right, chain, depth + 1) || isOwnSiteHeaderRead(x.right, chain));
     default:
-      return isHostHeaderRead(x, chain);
+      return isHostHeaderRead(x, chain) || isOwnSiteHeaderRead(x, chain);
   }
+}
+
+/** `req.headers.origin` / `req.headers['x-forwarded-proto']` / `req.protocol`: values describing the request's own site, not a redirect target. */
+function isOwnSiteHeaderRead(expr: N, chain: Scope[], depth = 0): boolean {
+  const x = unwrap(expr);
+  if (!x || depth > 4) return false;
+  if (x.type === 'LogicalExpression') return isOwnSiteHeaderRead(x.left, chain, depth + 1) && (unwrap(x.right).type === 'StringLiteral' || isOwnSiteHeaderRead(x.right, chain, depth + 1));
+  if (x.type === 'Identifier') {
+    for (const scope of chain) {
+      const inits = scope.bindings.get(x.name);
+      if (inits) return inits.length > 0 && inits.every((i) => isOwnSiteHeaderRead(i, chain, depth + 1) || isHostHeaderRead(i, chain));
+      if (scope.params.has(x.name)) return false;
+    }
+    return false;
+  }
+  if (x.type !== 'MemberExpression' && x.type !== 'OptionalMemberExpression') {
+    if (x.type === 'CallExpression' || x.type === 'OptionalCallExpression') {
+      const c = unwrap(x.callee);
+      const a = unwrap(x.arguments[0]);
+      return (c.type === 'MemberExpression' || c.type === 'OptionalMemberExpression') && !c.computed && /^(?:get|header)$/.test(c.property.name) && a?.type === 'StringLiteral' && /^(?:origin|x-forwarded-proto)$/i.test(a.value);
+    }
+    return false;
+  }
+  const c = chainOf(x);
+  if (c && /^(?:req|request)$/.test(c[0]!) && c[c.length - 1] === 'protocol') return true;
+  const o = unwrap(x.object);
+  const isHeaders = (o.type === 'MemberExpression' || o.type === 'OptionalMemberExpression') && !o.computed && o.property.name === 'headers';
+  if (!isHeaders) return false;
+  const key = x.computed ? (unwrap(x.property).type === 'StringLiteral' ? unwrap(x.property).value : '') : x.property.name;
+  return /^(?:origin|x-forwarded-proto)$/i.test(key);
 }
 
 /** `req.url` / `request.url` (the request's own URL). */
@@ -132,8 +165,17 @@ function isRequestUrlArg(n: N): boolean {
  * null. Reusable sink matcher: the cross-file flow check calls it with a scope chain where one parameter is tainted.
  */
 /** `https://${host}${path}` where `host` is the Host / X-Forwarded-Host header: the victim's browser sends your host. */
-function originIsOwnHost(value: N, chain: Scope[]): boolean {
-  const v = unwrap(value);
+function originIsOwnHost(value: N, chain: Scope[], depth = 0): boolean {
+  let v = unwrap(value);
+  if (v.type === 'Identifier' && depth < 3) {
+    for (const scope of chain) {
+      const inits = scope.bindings.get(v.name);
+      if (inits) return inits.length > 0 && inits.every((i) => originIsOwnHost(i, chain, depth + 1));
+      if (scope.params.has(v.name)) return false;
+    }
+    return false;
+  }
+  v = unwrap(v);
   let lead: { text: string; expr: N | null } | null = null;
   if (v.type === 'TemplateLiteral' && v.expressions.length > 0) lead = { text: v.quasis[0].value.cooked ?? '', expr: v.expressions[0] };
   else if (v.type === 'BinaryExpression' && v.operator === '+') {
@@ -152,6 +194,8 @@ function originIsOwnHost(value: N, chain: Scope[]): boolean {
   }
   if (!lead || !lead.expr) return false;
   if (/^(?:https?:)?\/\/$/i.test(lead.text) && isHostHeaderRead(lead.expr, chain)) return true;
+  // `${proto}://${host}/...`: scheme from the request / a literal, then the Host header.
+  if (lead.text === '' && v.type === 'TemplateLiteral' && v.expressions.length >= 2 && /^:\/\/$/.test(v.quasis[1].value.cooked ?? '') && (isOwnSiteHeaderRead(lead.expr, chain) || isOwnBase(lead.expr, chain)) && (isHostHeaderRead(v.expressions[1], chain) || isOwnSiteHeaderRead(v.expressions[1], chain))) return true;
   // `${baseUrl}/path?next=${user}`: the origin is the app's own base URL, user input only follows it.
   return lead.text === '' && isOwnBase(lead.expr, chain);
 }

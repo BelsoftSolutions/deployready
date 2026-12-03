@@ -1,0 +1,10 @@
+{
+  "description": "Redirect built from the Host header of the same request plus an encoded id: not an open redirect",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "open-redirect",
+      "present": false
+    }
+  ]
+}

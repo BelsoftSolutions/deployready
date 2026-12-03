@@ -1,0 +1,11 @@
+{
+  "description": "Public lead form with captcha, origin allowlist and honeypot: intentionally public, not critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

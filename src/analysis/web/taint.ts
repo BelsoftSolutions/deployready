@@ -500,6 +500,7 @@ export function isHostHeaderRead(expr: N, chain: Scope[], depth = 0): boolean {
   if (!x || depth > 4) return false;
   for (let guard = 0; guard < 8; guard++) {
     if (x.type === 'LogicalExpression' && unwrap(x.right).type === 'StringLiteral') x = unwrap(x.left);
+    else if (x.type === 'LogicalExpression' && isHostHeaderRead(x.left, chain, depth + 1) && isHostHeaderRead(x.right, chain, depth + 1)) return true;
     else if ((x.type === 'MemberExpression' || x.type === 'OptionalMemberExpression') && x.computed && unwrap(x.property).type === 'NumericLiteral') x = unwrap(x.object);
     else if ((x.type === 'CallExpression' || x.type === 'OptionalCallExpression') && (unwrap(x.callee).type === 'MemberExpression' || unwrap(x.callee).type === 'OptionalMemberExpression') && /^(?:split|toLowerCase|trim|replace)$/.test(unwrap(x.callee).property?.name ?? '')) x = unwrap(unwrap(x.callee).object);
     else break;

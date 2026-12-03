@@ -1,0 +1,2 @@
+[functions.clean-all-holds]
+verify_jwt = false

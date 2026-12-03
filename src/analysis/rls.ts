@@ -223,7 +223,7 @@ export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue
       const severity: RlsSeverity = verdict.level === 'sensitive' ? 'critical' : 'warning';
       if (t.disabledAt) {
         issues.push({ ...base, kind: 'disabled', file: t.disabledAt.file, line: t.disabledAt.line, severity: 'critical' });
-      } else if (gate && !t.stub) {
+      } else if (gate && !t.stub && !model.rlsEverEnabled?.has(`${t.schema}.${t.name}`)) {
         issues.push({ ...base, kind: 'missing', file: t.loc.file, line: t.loc.line, severity });
       }
       continue;

@@ -513,6 +513,23 @@ function refineInsecureRandom(c: RuleContext): RuleRefinement | undefined {
   return undefined;
 }
 
+const BUNDLE_DIR_RE = /(?:^|\/)(?:public|dist|build|out|vendor|vendors|third[-_]?party|\.next|\.nuxt)\//i;
+const BUNDLE_PATH_RE = /(?:^|\/)(?:assets|static)\/|\.min\.[cm]?js$|[-.]bundle\.[cm]?js$|\.chunk\.[cm]?js$/i;
+/** Built, minified or vendored JavaScript: in a build-output folder / `.min.js`, or with a line so long no human wrote it. */
+function isBundledAssetFile(relPath: string, source: string): boolean {
+  if (/\.min\.[cm]?js$/i.test(relPath)) return true;
+  let longest = 0;
+  let from = 0;
+  while (from < source.length && longest <= 2000) {
+    const nl = source.indexOf('\n', from);
+    const end = nl === -1 ? source.length : nl;
+    longest = Math.max(longest, end - from);
+    from = end + 1;
+  }
+  if (longest > 2000) return true;
+  return BUNDLE_DIR_RE.test(relPath) || (BUNDLE_PATH_RE.test(relPath) && longest > 400);
+}
+
 /** JavaScript / TypeScript rules. */
 const JS_RULES: LineRule[] = [
   {
@@ -529,6 +546,10 @@ const JS_RULES: LineRule[] = [
     refine: (c) => {
       const open = c.offset + c.match.length - 1;
       if (c.source[open] === '(' && callArgsAreConstant(c.source, open)) return { skip: true };
+      // A minified / vendored / built bundle (public/, dist/, vendor/, *.min.js, or a very long line) is third-party code, not the app's own eval.
+      if (isBundledAssetFile(c.relPath, c.source)) {
+        return { severity: 'info', title: 'eval() / new Function() inside a minified or vendored bundle (third-party library code, not your own call)' };
+      }
       if (isScriptPath(c.relPath) || ROOT_SCRIPT_RE.test(c.relPath)) {
         return { severity: 'info', title: 'eval() / new Function() in a build or check script (runs your own code, not a visitor\'s input)' };
       }

@@ -103,9 +103,16 @@ interface Hit {
   digest: string;
   /** Raw value, kept only in memory until the HEAD check. */
   value: string;
+  /** Found in committed build output (.next, .nuxt, ...) or is a framework dev-preview key: regenerated on every build, not a deploy credential. */
+  generated: boolean;
 }
 
 const DATA_DIR_RE = /(?:^|\/)(?:traces?|fixtures?|samples?|snapshots?|testdata|mocks?|dumps?|recordings?|cassettes)\//i;
+/** Build output folders: whatever a framework wrote there is regenerated on the next build. */
+const BUILD_OUTPUT_RE = /(?:^|\/)(?:\.next|\.nuxt|\.output|\.svelte-kit|\.turbo|\.vercel|\.open-next|\.parcel-cache|\.angular|dist|build|out)\//i;
+/** Next.js generates these per build / per dev run (preview mode, server action encryption): not credentials for any service. */
+const FRAMEWORK_DEV_KEY_RE = /previewMode(?:Id|SigningKey|EncryptionKey)|serverActions?EncryptionKey|NEXT_SERVER_ACTIONS_ENCRYPTION_KEY|"encryptionKey"/;
+export const isBuildOutputPath = (rel: string): boolean => BUILD_OUTPUT_RE.test(rel);
 const skipPath = (rel: string): boolean => DATA_DIR_RE.test(rel) || isTestPath(rel) || isExamplePath(rel) || isEnvTemplate(rel) || isEnvTemplateName(rel) || isTestishFileName(rel);
 
 /** Does the working tree still contain this exact secret in this file? Then the regular scan owns the finding. */
@@ -157,7 +164,7 @@ export class HistoryParser {
       const k = `${this.file}|${digest}`;
       if (this.seen.has(k)) continue;
       this.seen.add(k);
-      this.hits.push({ type, file: this.file, commit: this.commit, digest, value: s.value });
+      this.hits.push({ type, file: this.file, commit: this.commit, digest, value: s.value, generated: isBuildOutputPath(this.file) || FRAMEWORK_DEV_KEY_RE.test(text) });
     }
   }
 }
@@ -240,16 +247,36 @@ export async function scanGitHistory(root: string, opts: HistoryOptions = {}): P
     return true;
   });
   // One finding per (file, type); the newest commit that added it is the evidence, the count says how many more.
-  const groups = new Map<string, { hit: Hit; count: number }>();
+  const groups = new Map<string, { hit: Hit; count: number; real: boolean }>();
   for (const h of gone) {
     const k = `${h.file}|${h.type}`;
     const g = groups.get(k);
-    if (g) g.count++;
-    else groups.set(k, { hit: h, count: 1 });
+    if (g) {
+      g.count++;
+      g.real ||= !h.generated;
+    } else groups.set(k, { hit: h, count: 1, real: !h.generated });
   }
   let i = 0;
-  for (const { hit, count } of groups.values()) {
+  for (const { hit, count, real } of groups.values()) {
     if (i++ >= MAX_FINDINGS) break;
+    if (!real) {
+      findings.push(
+        makeFinding({
+          rule: 'secret-in-git-history',
+          title: `Generated key found in committed build output in git history (${hit.file})`,
+          severity: 'info',
+          category: 'security',
+          source: 'static',
+          file: hit.file,
+          owasp: 'A02:2025',
+          cwe: 'CWE-540',
+          description: `A ${hit.type.replace(/_/g, ' ')} was committed in build output or a framework dev-preview key (${hit.file}, commit ${hit.commit}). These values are regenerated per build, so they are not a deploy credential for any service. Committing build output is still untidy: add the folder to .gitignore and remove it from the repository.`,
+          recommendation: 'Add the build output folder (.next, .nuxt, dist, ...) to .gitignore and git rm -r --cached it. No rotation is needed for per-build generated keys; if the file also held a real service credential, rotate that.',
+          evidence: `commit ${hit.commit}  ${hit.file}  type=${hit.type}`,
+        }),
+      );
+      continue;
+    }
     findings.push(
       makeFinding({
         rule: 'secret-in-git-history',

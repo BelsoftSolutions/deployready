@@ -89,7 +89,73 @@ const PUBLIC_FLOW_NAME_RE = /(?:^|[-_])(?:sign-?up|register|login|sign-?in|passw
 const ONE_TIME_INPUT_RE = /searchParams\.get\(\s*['"`](?:state|token|code|otp|email)['"`]|\{[^}]*\b(?:state|token|code|otp|email)\b[^}]*\}\s*=\s*(?:await\s+)?(?:req|request)\.json\s*\(/;
 const HARD_PUBLIC_NAME_RE = /(?:^|[-_])(?:unsubscribe|webhook|webhooks|public)(?:$|[-_])/i;
 const OPAQUE_TOKEN_INPUT_RE = /searchParams\.get\(\s*['"`](?:state|token|code|otp)['"`]/;
-const RATE_LIMIT_RE = /rate[-_ ]?limit|ratelimit|too many requests|\b429\b|\bthrottle/i;
+const RATE_LIMIT_RE = /rate[-_ ]?limit|ratelimit|too many requests|\b429\b|\bthrottle|\.rpc\s*\(\s*['"`][\w.]*(?:rate|throttle)\w*['"`]/i;
+const CAPTCHA_RE = /turnstile|hcaptcha|recaptcha|captcha|siteverify|challenges\.cloudflare\.com/i;
+const ORIGIN_ALLOWLIST_RE = /\b(?:ALLOWED_ORIGINS?|allowedOrigins?|ORIGIN_ALLOW\w*)\b|headers\.get\(\s*['"`]origin['"`]\s*\)[\s\S]{0,160}?(?:includes|has|indexOf|startsWith|endsWith|\.test)\b/i;
+const HONEYPOT_RE = /honeypot|honey_?pot|trap_?field|bot_?field/i;
+/** Lead / contact / feedback style intake forms: public by design. */
+const LEAD_NAME_RE = /(?:^|[-_])(?:lead|leads|inquiry|enquiry|sponsor|feedback|contact|reply|apply|application|rsvp|survey|waitlist|interest|demo|hold|holds)(?:$|[-_])/i;
+/** Maintenance / cron sweeps. */
+const CLEANUP_NAME_RE = /(?:^|[-_])(?:clean|cleanup|expire|expired|expiry|sweep|prune|gc|cron|maintenance|release|housekeeping|reap)(?:$|[-_])/i;
+/** Names that wipe everything. */
+const DESTROY_ALL_NAME_RE = /(?:^|[-_])(?:delete|destroy|wipe|purge|drop|truncate|reset|clear|clean|remove|nuke)[-_]?(?:all|everything|database|db|data|users|accounts?)(?:$|[-_])|(?:^|[-_])delete[-_]?(?:account|user)s?(?:$|[-_])/i;
+/** Paid model APIs: an unauthenticated function calling these with the owner's key lets anyone spend the owner's money. */
+const PAID_API_RE = /api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|api\.groq\.com|api\.mistral\.ai|api\.cohere\.(?:ai|com)|api\.deepseek\.com|openrouter\.ai|api\.together\.xyz|api\.perplexity\.ai|api\.replicate\.com|api\.x\.ai|api\.elevenlabs\.io|api\.stability\.ai|ai\.gateway\.lovable|\bnew\s+(?:OpenAI|Anthropic|GoogleGenerativeAI|GoogleGenAI|Groq|Mistral|Cohere|Replicate)\s*\(|\bfrom\s+['"](?:npm:)?(?:openai|@anthropic-ai\/sdk|@google\/generative-ai|@google\/genai)/i;
+const MAIL_API_RE = /api\.resend\.com|\bnew\s+Resend\s*\(|api\.sendgrid\.com|@sendgrid\/mail|api\.mailgun\.net|api\.postmarkapp\.com|api\.brevo\.com|api\.sendinblue\.com|nodemailer|api\.mailjet\.com/i;
+const MAIL_NAME_RE = /(?:^|[-_])(?:send|email|mail|invite|invitation|notify|notification)(?:$|[-_])/i;
+const REQ_BODY_DESTRUCT_RE = /(?:const|let|var)\s*\{([^}]*)\}\s*=\s*(?:await\s+)?(?:req|request)\.json\s*\(|(?:const|let|var)\s*\{([^}]*)\}\s*=\s*(?:body|payload|input)\b/g;
+
+/** Names of values the caller put in the request body (destructured from req.json(), or `body.x`). */
+function bodyNames(source: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of source.matchAll(REQ_BODY_DESTRUCT_RE)) {
+    for (const part of (m[1] ?? m[2] ?? '').split(',')) {
+      const n = part.split(':').pop()!.split('=')[0]!.trim();
+      if (/^[A-Za-z_$][\w$]*$/.test(n)) out.add(n);
+    }
+  }
+  for (const m of source.matchAll(/\b(?:body|payload|input)\.([A-Za-z_$][\w$]*)/g)) out.add(m[0]);
+  return out;
+}
+
+/** Service-role query keyed by an owner column compared with a caller-supplied id (other users' rows, picked by the caller). */
+function keyedByClientId(source: string): boolean {
+  const names = bodyNames(source);
+  if (!names.size) return false;
+  for (const m of source.matchAll(/\.(?:eq|match)\s*\(\s*(?:['"`]([\w.]+)['"`]\s*,\s*([A-Za-z_$][\w$.]*)|\{\s*(\w+)\s*:\s*([A-Za-z_$][\w$.]*))/g)) {
+    const col = (m[1] ?? m[3] ?? '').toLowerCase();
+    const val = m[2] ?? m[4] ?? '';
+    if (/(?:^|_)(?:user|owner|customer|account|profile|member|author|created_by)(?:_?id)?$|^uid$/.test(col) && names.has(val)) return true;
+  }
+  return false;
+}
+
+/** Controls that make an open endpoint plausibly intentional (abuse protection, not authentication). */
+export function publicProtections(source: string): string[] {
+  const out: string[] = [];
+  if (CAPTCHA_RE.test(source)) out.push('captcha verification');
+  if (RATE_LIMIT_RE.test(source)) out.push('rate limiting');
+  if (ORIGIN_ALLOWLIST_RE.test(source)) out.push('an origin allowlist');
+  if (HONEYPOT_RE.test(source)) out.push('a honeypot field');
+  return out;
+}
+
+/** The function reads or writes tables that hold people's accounts, sessions, credentials, messages or money. */
+const USER_DATA_TABLE_RE = /\.from\(\s*['"`][\w.]*(?:session|user|account|profile|token|auth|credential|password|member|customer|order|payment|invoice|message|subscription|wallet|secret|key)[\w.]*['"`]|auth\.admin\./i;
+function touchesUserData(source: string): boolean {
+  return USER_DATA_TABLE_RE.test(source);
+}
+
+function isMailRelay(name: string, source: string): boolean {
+  return MAIL_API_RE.test(source) && (MAIL_NAME_RE.test(name) || /\.emails\.send\s*\(/.test(source));
+}
+
+/** Recipient and content both come straight from the request. */
+function relayFullyClientControlled(source: string): boolean {
+  const names = [...bodyNames(source)].map((n) => n.replace(/^\w+\./, ''));
+  const has = (re: RegExp) => names.some((n) => re.test(n));
+  return has(/^(?:to|recipient|recipients|email|to_?email|emails)$/i) && has(/^(?:subject|html|body|text|message|content)$/i);
+}
 
 export type EdgeAuthKind = 'no-auth' | 'token-vending' | 'token-gated';
 export interface EdgeAuthVerdict {
@@ -100,6 +166,10 @@ export interface EdgeAuthVerdict {
   secrets: string[];
   /** A public-by-design flow (sign-up, OAuth / email link, coupon, guest checkout) that reads an opaque one-time value or is rate limited. */
   publicFlow?: boolean;
+  /** Abuse controls found in the code (captcha, rate limit, origin allowlist, honeypot); the endpoint is probably public on purpose. */
+  protections?: string[];
+  /** Why the severity stayed high or was raised: 'paid-api', 'destroy-all', 'client-keyed', 'mail-relay'. */
+  reason?: string;
 }
 
 /**
@@ -128,9 +198,31 @@ export function edgeAuthVerdict(name: string, source: string, requireServe = tru
   if (publicName) return { kind: 'no-auth', severity: 'info', service, writes, secrets, publicFlow };
   // a public-by-design endpoint (callback / unsubscribe / webhook by name, or a public flow reading an opaque one-time token) is a review item
   if (HARD_PUBLIC_NAME_RE.test(name) || publicFlow || OPAQUE_TOKEN_INPUT_RE.test(source)) return { kind: 'no-auth', severity: 'info', service, writes, secrets, publicFlow };
-  const guest = GUEST_FLOW_NAME_RE.test(name);
+  const guest = GUEST_FLOW_NAME_RE.test(name) || LEAD_NAME_RE.test(name);
+  const protections = publicProtections(source);
+  const paidApi = secrets.length > 0 && PAID_API_RE.test(source);
+  const destroyAll = service && DESTROY_ALL_NAME_RE.test(name) && /\.delete\s*\(|\.rpc\s*\(|auth\.admin\.delete/.test(source);
+  const clientKeyed = service && keyedByClientId(source);
+  const relay = isMailRelay(name, source);
   let severity: EdgeAuthVerdict['severity'];
-  if (service) severity = writes && !guest ? 'critical' : 'warning';
-  else severity = (dbWrites || (upstreamWrite && BODY_RE.test(source))) && !guest ? 'critical' : 'warning';
-  return { kind: 'no-auth', severity, service, writes, secrets };
+  let reason: string | undefined;
+  if (paidApi) {
+    severity = 'critical';
+    reason = 'paid-api';
+  } else if (destroyAll) {
+    severity = 'critical';
+    reason = 'destroy-all';
+  } else if (clientKeyed) {
+    severity = 'critical';
+    reason = 'client-keyed';
+  } else if (relay) {
+    // an open mail relay: critical only when recipient and content are fully caller-controlled and nothing limits it
+    const open = relayFullyClientControlled(source) && protections.length === 0;
+    severity = open ? 'critical' : 'warning';
+    reason = 'mail-relay';
+  } else if (protections.length > 0 || (CLEANUP_NAME_RE.test(name) && !touchesUserData(source)) || guest) {
+    severity = 'warning';
+  } else if (service) severity = writes ? 'critical' : 'warning';
+  else severity = dbWrites || (upstreamWrite && BODY_RE.test(source)) ? 'critical' : 'warning';
+  return { kind: 'no-auth', severity, service, writes, secrets, protections, reason };
 }

@@ -329,7 +329,13 @@ function bodyChecksCaller(body: string): boolean {
     // An org / tenant membership helper that resolves the caller (`get_user_org_id()`, `is_org_member(org)`, `has_org_access(org)`, `current_org()`).
     /\b(?:\w+\.)?(?:get_(?:user|my|current)_?\w*(?:org|tenant|workspace|team|company|account|business|branch)\w*|(?:current|my|user)_(?:org|tenant|workspace|team|company|client|user|staff|member|customer|profile|account|employee|business|branch)\w*|(?:is|has|can)_\w*(?:member|org|tenant|workspace|team)\w*|\w*(?:member_of|belongs_to|has_(?:org|tenant|team)_access)\w*)\s*\(/i.test(body) ||
     // A `require_*` / `assert_*` helper (`staff_require_superadmin(...)`, `assert_caller_is_owner()`): it raises unless the caller qualifies.
-    /\b(?:\w+\.)?\w*(?:require|assert)_(?!\w*(?:exist|creat|default|seed|init|bootstrap))(?:\w*(?:admin|role|staff|owner|member|org|tenant|auth|user|caller|access|permission|manager|super)\w*)\s*\(/i.test(body)
+    /\b(?:\w+\.)?\w*(?:require|assert)_(?!\w*(?:exist|creat|default|seed|init|bootstrap))(?:\w*(?:admin|role|staff|owner|member|org|tenant|auth|user|caller|access|permission|manager|super)\w*)\s*\(/i.test(body) ||
+    // An ownership / role predicate on the resource (`is_article_owner(id)`, `is_project_editor(id)`, `can_manage_team(id)`) used as a gate.
+    /\b(?:\w+\.)?(?:is|has|can|user_is|user_can)_\w*(?:owner|author|editor|collaborator|participant|manager|moderator|superadmin|super_admin)\w*\s*\(/i.test(body) ||
+    // An explicit role comparison used as a gate (`if v_role not in ('admin','owner') then raise ...`).
+    /\bif\b[^;]{0,160}?\b\w*role\w*\s*(?:=|<>|!=|(?:not\s+)?in\b)\s*\(?\s*'(?:admin|super_?admin|owner|staff|moderator|manager|service_role)'/i.test(body) ||
+    // The body rejects unauthorised callers explicitly.
+    /\braise\s+exception\s+'[^']*\b(?:not\s+(?:authori[sz]ed|allowed)|unauthori[sz]ed|forbidden|permission\s+denied|access\s+denied|insufficient\s+privileges?)\b/i.test(body)
   );
 }
 
