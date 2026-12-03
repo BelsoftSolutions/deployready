@@ -108,6 +108,13 @@ const results: Record<string, Result> = {};
 const expectedExit = (spec: CaseSpec) => (spec.severity === 'critical' ? 2 : 0);
 
 describe('gate corpus', () => {
+  // The suite drives the compiled CLI; CI runs `npm test` without a prior build.
+  beforeAll(() => {
+    if (!fs.existsSync(path.join(ROOT, 'dist', 'index.js'))) {
+      execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', 'tsconfig.json'], { cwd: ROOT, stdio: 'ignore' });
+    }
+  }, 300000);
+
   it('has 18 issue classes and 6 clean apps', () => {
     expect(classes).toHaveLength(18);
     expect(clean).toHaveLength(6);
