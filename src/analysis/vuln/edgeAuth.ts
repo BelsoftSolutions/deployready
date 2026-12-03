@@ -97,13 +97,72 @@ export function callsImportedGuard(source: string): boolean {
   return false;
 }
 
+
+/**
+ * The Authorization header is read, but only to see that it is there: `if (!authHeader) return 401`, `authHeader?.startsWith('Bearer ')`,
+ * `const token = authHeader.replace('Bearer ', '')` followed by `if (!token)`. The value is never verified (no getUser / JWT verification),
+ * compared with a secret, or forwarded to a client, so any string passes.
+ */
+export function authHeaderPresenceOnly(source: string): boolean {
+  if (!AUTH_HEADER_RE.test(source)) return false;
+  const names = new Set<string>();
+  const decl = /\b(?:const|let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*([^;\n]*)/g;
+  const derivedDecls = new Set<number>();
+  // names holding the header, then names derived from them (`token = authHeader.replace('Bearer ', '')`)
+  for (const m of source.matchAll(decl)) {
+    if (!/headers\.get\(\s*['"]authorization['"]\s*\)|headers\s*\[\s*['"]authorization['"]\s*\]/i.test(m[2]!)) continue;
+    if (/[!=]==?|\bincludes\s*\(|\bequals?\b|timingSafe/.test(m[2]!.replace(/[!=]==?\s*(?:null|undefined|'')/g, ''))) return false; // compared where it is read
+    names.add(m[1]!);
+  }
+  for (let round = 0; round < 2; round++) {
+    for (const m of source.matchAll(decl)) {
+      for (const n of [...names]) {
+        if (new RegExp(`\\b${n}\\b[^;\\n]*\\.(?:replace|split|slice|substring|substr|match|trim)\\s*\\(|\\b${n}\\b\\s*\\?\\.\\s*(?:replace|split|slice)`).test(m[2]!)) {
+          names.add(m[1]!);
+          derivedDecls.add(m.index!);
+        }
+      }
+    }
+  }
+  // Header read inline (never stored): `if (!req.headers.get('Authorization')?.startsWith('Bearer '))`
+  const headerRead = /(?:\breq(?:uest)?\.)?headers\.get\(\s*['"]authorization['"]\s*\)|\.headers\s*\[\s*['"]authorization['"]\s*\]/gi;
+  for (const m of source.matchAll(headerRead)) {
+    const lineStart = source.lastIndexOf('\n', m.index!) + 1;
+    const before = source.slice(lineStart, m.index!);
+    if (/(?:const|let|var)\s+\w+\s*(?::[^=\n]+)?=\s*[^;]*$/.test(before) && !/\bif\s*\(/.test(before)) continue; // stored: checked through its name below
+    const lineEnd = source.indexOf('\n', m.index!);
+    const line = source.slice(lineStart, lineEnd < 0 ? undefined : lineEnd);
+    const rest = line.replace(m[0], ' ').replace(/\??\.\s*(?:startsWith|includes)\s*\([^)]*\)/g, ' ').replace(/[!=]==?\s*(?:null|undefined|'')/g, ' ');
+    if (/\bAuthorization\b|\bgetUser\b|\bverify|\bjwt|\bcreateClient|[!=]==?|\bfetch\b/i.test(rest.replace(/\b(?:if|return)\b/g, ' ')) && !/^\s*(?:\}\s*)?(?:else\s+)?if\s*\(\s*[!(\s]*[\s)]*(?:\|\||&&)?[\s!(]*[\s)]*(?:\{|return\b|throw\b)/.test(rest)) return false;
+    if (!/\bif\s*\(|!\s*$|\?\.\s*(?:startsWith|includes)|\b(?:startsWith|includes)\s*\(/.test(line) && !/!\s*$/.test(before)) return false;
+  }
+  if (names.size === 0) return true;
+  for (const n of names) {
+    for (const m of source.matchAll(new RegExp(`\\b${n}\\b`, 'g'))) {
+      if (/(?:const|let|var)\s+$/.test(source.slice(Math.max(0, m.index! - 8), m.index!))) continue; // its own declaration
+      // the statement the use sits in (a `;`, `{` or line break ends it)
+      const stmtStart = Math.max(source.lastIndexOf(';', m.index!), source.lastIndexOf('\n', m.index!), source.lastIndexOf('{', m.index!)) + 1;
+      const ends = [source.indexOf(';', m.index!), source.indexOf('\n', m.index!)].filter((x) => x >= 0);
+      const stmt = source.slice(stmtStart, ends.length ? Math.min(...ends) : undefined);
+      let rest = stmt;
+      for (const d of derivedDecls) if (d >= stmtStart && d <= stmtStart + stmt.length) rest = '';
+      rest = rest
+        .replace(new RegExp(`!\\s*${n}\\b`, 'g'), ' ')
+        .replace(new RegExp(`\\b${n}\\s*\\??\\.\\s*(?:startsWith|includes)\\s*\\([^)]*\\)`, 'g'), ' ')
+        .replace(new RegExp(`\\b${n}\\s*[!=]==?\\s*(?:null|undefined|'')`, 'g'), ' ');
+      if (new RegExp(`\\b${n}\\b`).test(rest)) return false;
+    }
+  }
+  return true;
+}
+
 /** Which kinds of caller check a function's code contains. */
 export function detectGuards(source: string): Guards {
   const user = USER_RE.test(source) || callsImportedGuard(source);
   const signature = SIGNATURE_RE.test(source) || VERIFIER_CALL_RE.test(source) && /hmac|signature|sig\b/i.test(source);
   const secretCompare = comparesSecretEnv(source) || comparesSecretHeader(source) || (VERIFIER_CALL_RE.test(source) && REJECT_RE.test(source));
   const capabilityToken = isTokenGated(source);
-  const any = user || signature || secretCompare || AUTH_CHECK_RE.test(source) || AUTH_HEADER_RE.test(source);
+  const any = user || signature || secretCompare || AUTH_CHECK_RE.test(source) || (AUTH_HEADER_RE.test(source) && !authHeaderPresenceOnly(source));
   return { user, signature, secretCompare, capabilityToken, any };
 }
 
@@ -283,5 +342,6 @@ export function edgeAuthVerdict(name: string, source: string, requireServe = tru
     severity = 'warning';
   } else if (service) severity = writes ? 'critical' : 'warning';
   else severity = dbWrites || (upstreamWrite && BODY_RE.test(source)) ? 'critical' : 'warning';
+  if (!reason && AUTH_HEADER_RE.test(source) && authHeaderPresenceOnly(source)) reason = 'presence-only';
   return { kind: 'no-auth', severity, service, writes, secrets, protections, reason };
 }

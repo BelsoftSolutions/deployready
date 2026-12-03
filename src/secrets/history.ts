@@ -132,6 +132,18 @@ export function historyDisabledByEnv(env: NodeJS.ProcessEnv = process.env): bool
 }
 
 /** Parse one `git log -p -U0` stream line by line (exported for tests). */
+/**
+ * `-----BEGIN PRIVATE KEY-----` as a string in code (`.replace('-----BEGIN PRIVATE KEY-----', '')`, a regex, a `startsWith` check): the line holds the
+ * marker and then closes the string or call, with no key body behind it. A committed key has the header at the end of the line or followed by the body.
+ */
+export function pemMarkerIsCode(text: string): boolean {
+  const m = /-----BEGIN (?:[A-Z0-9 ]*)PRIVATE KEY(?: BLOCK)?-----([^\n]*)/.exec(text);
+  if (!m) return false;
+  const rest = m[1]!.trim();
+  if (/^["'`)\]}.,;/|]/.test(rest) || /^(?:\\[rn]|\s)*(?:\$\{|%s|\{)/.test(rest)) return true;
+  return /\.(?:replace|replaceAll|startsWith|includes|indexOf|match|test|split)\s*\(|new RegExp\(|\/-----BEGIN/.test(text) && !/[A-Za-z0-9+/]{40,}/.test(rest);
+}
+
 export class HistoryParser {
   private commit = '';
   private file = '';
@@ -156,7 +168,9 @@ export class HistoryParser {
     if (this.skip || !this.file || line.charCodeAt(0) !== 43 /* + */) return;
     const text = line.length > MAX_LINE ? line.slice(1, MAX_LINE) : line.slice(1);
     if (text.length < 8) return;
+    const pemCode = pemMarkerIsCode(text);
     for (const s of scanLine(text)) {
+      if (pemCode && s.id === 'private-key') continue;
       if (s.kind === 'kv' && isPublicOrHarmless(s.key ?? '', s.value)) continue;
       const type = historySpanType(s, text);
       if (!type) continue;

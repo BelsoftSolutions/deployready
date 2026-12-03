@@ -1,0 +1,1 @@
+{"description": "KaTeX with trust false is not an HTML-injection sink", "expected": [{"rule": "xss-sink", "present": false, "severity": "warning"}, {"rule": "xss-sink", "present": false, "severity": "critical"}]}

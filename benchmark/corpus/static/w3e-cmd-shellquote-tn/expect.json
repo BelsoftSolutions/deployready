@@ -1,0 +1,1 @@
+{"description": "Shell command whose interpolations are shell-quoted: no warning or critical", "expected": [{"rule": "command-injection", "present": false, "severity": "critical"}, {"rule": "command-injection", "present": false, "severity": "warning"}]}

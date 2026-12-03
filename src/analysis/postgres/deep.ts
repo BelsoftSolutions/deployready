@@ -38,6 +38,8 @@ export interface DeepIssue {
   recommendation: string;
   /** The object the issue is about, e.g. `public.get_invoices` or `storage bucket "kyc"`. */
   object: string;
+  /** The issue proves the exploitable condition (e.g. anon can read a private view): keeps critical past the proven-only tier. */
+  proven?: boolean;
 }
 
 export interface DeepOptions {
@@ -339,6 +341,9 @@ function bodyChecksCaller(body: string): boolean {
     // A guard helper called as a statement (`perform require_doctor();`, `perform admin_guard();`, `select assert_caller()`), a `*_guard()` / `require_*()` call anywhere, or a staff predicate in another spelling (`e_staff()`, `es_admin()`).
     /(?<![A-Za-z0-9])(?:perform|select)\s+(?:\w+\.)?_*(?:require|assert|ensure|check|verify|guard|authorize|authorise)\w*\s*\(/i.test(body) ||
     /(?<![A-Za-z0-9])(?:\w+\.)?_*(?:\w+_guard|require_(?!\w*(?:exist|creat|default|seed|init|bootstrap))\w+|(?:e|es|is)_(?:staff|admin|doctor|medico|owner|manager|superadmin)\w*|auth_\w*_id)\s*\(/i.test(body) ||
+    // Session-scoped helpers: `get_my_student_id()`, `current_teacher_id()`, `current_setting('app.user_id')`, and a zero-argument `is_teacher()` gate.
+    /(?<![A-Za-z0-9])(?:\w+\.)?_*(?:get_my|get_current|my|current)_\w+\s*\(\s*\)|\bcurrent_setting\s*\(\s*'(?:app|request)\./i.test(body) ||
+    /\bif\s+(?:not\s+)?\(?\s*(?:\w+\.)?is_\w+\s*\(\s*\)\s*\)?\s*then\s+(?:raise|return)/i.test(body) ||
     // The body rejects unauthorised callers explicitly.
     /\braise\s+exception\s+'[^']*\b(?:not\s+(?:authori[sz]ed|allowed)|unauthori[sz]ed|forbidden|permission\s+denied|access\s+denied|insufficient\s+privileges?)\b/i.test(body)
   );
@@ -440,6 +445,9 @@ function returnColumns(f: FunctionState): string[] | null {
   if (!m) return null;
   return splitTop(m[1]!).map((c) => c.split(/\s+/)[0]!.replace(/"/g, '').toLowerCase());
 }
+
+/** Soft reasons that mean the caller must already hold a secret (token, PIN, credential, several facts): info. Limited-column reasons stay warnings. */
+const GATED_SOFT_RE = /^it (?:is gated by the secret argument|is a login)/;
 
 const OWNER_ARG_RE = /(?:^|_)(?:user|owner|account|profile|member|customer|client|tenant|org|organization|team|workspace|company)(?:_?id|_?uuid)?(?:_param)?$|^(?:p_|_)?(?:uid|user_id|owner_id)$/;
 const PASSWORD_ARG_RE = /(?:^|_)(?:password|passwd|pwd|pin|otp)(?:$|_)/;
@@ -566,7 +574,7 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
         rule: 'security-definer-rls-bypass',
         title: `RPC ${qn(f.schema, f.name)} ${worst.ref.write ? 'writes' : 'reads'} ${tname} as its owner, bypassing RLS`,
         // Critical needs proof: an anonymous caller can run it. EXECUTE revoked from PUBLIC / anon (granted to signed-in users or the server only) is a review item.
-        severity: isLeadCapture(f.body, hits) || credCheck || tinyReadHelper(f, hits) ? 'info' : worst.level === 'sensitive' && !soft && !serverOnlyLockdown && !authenticatedOnly && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
+        severity: isLeadCapture(f.body, hits) || credCheck || tinyReadHelper(f, hits) || (soft && GATED_SOFT_RE.test(soft)) || serverOnlyLockdown ? 'info' : worst.level === 'sensitive' && !soft && !serverOnlyLockdown && !authenticatedOnly && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
         file: f.loc.file,
         line: f.loc.line,
         cwe: 'CWE-285',
@@ -576,9 +584,9 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
           `The function is SECURITY DEFINER, so it runs as its owner and the Row-Level Security policies on ${tname} do not apply; its body never checks auth.uid() / auth.jwt(), ` +
           `so whatever ids the caller passes are trusted. ${worst.level === 'sensitive' ? `${tname} holds private data (${worst.reason}).` : `Review whether ${tname} is meant to be readable by everyone.`} ` +
           `EXECUTE is held by ${[...f.execute].filter((r) => r !== 'service_role').join(', ')} (Postgres grants it to PUBLIC by default and Supabase to anon and authenticated).` +
-          (soft ? ` Rated warning because ${soft}; check that this is intended.` : '') +
+          (soft ? ` Rated ${GATED_SOFT_RE.test(soft) ? 'info' : 'warning'} because ${soft}; check that this is intended.` : '') +
           (authenticatedOnly && !serverOnlyLockdown ? ' Rated warning because EXECUTE is revoked from PUBLIC and anon, so only signed-in users can call it; make sure every signed-in user may do this.' : '') +
-          (serverOnlyLockdown ? ' Rated warning because EXECUTE was already revoked from PUBLIC and authenticated, so this looks like a server-only function; revoke it from anon too (Supabase grants anon by default).' : ''),
+          (serverOnlyLockdown ? ' Rated info because EXECUTE was already revoked from PUBLIC and authenticated, so this looks like a server-only function; revoke it from anon too (Supabase grants anon by default).' : ''),
         recommendation:
           `Make it security invoker so RLS applies (alter function ${sig} security invoker;), or keep it definer and filter by the caller inside it (where user_id = (select auth.uid())). ` +
           `If only your server calls it: ${revoke} grant execute on function ${sig} to service_role;`,
@@ -697,6 +705,7 @@ function viewIssue(v: ViewState, readers: Role[], worst: { t: TableState; level:
     rule: 'view-rls-bypass',
     title: `${v.materialized ? 'Materialized view' : 'View'} ${name} exposes ${tname} without its RLS policies`,
     severity: worst.level === 'sensitive' && exposesPrivate ? 'critical' : 'warning',
+    proven: worst.level === 'sensitive' && exposesPrivate && (readers.includes('anon') || !!v.grants.get('public')?.has('select')),
     file: v.loc.file,
     line: v.loc.line,
     cwe: 'CWE-285',

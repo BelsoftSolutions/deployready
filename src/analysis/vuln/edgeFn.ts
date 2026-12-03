@@ -70,6 +70,7 @@ export function edgeAuthFinding(name: string, relPath: string, line: number, evi
       `Anyone who has your public anon key (it ships in your web app, and it satisfies verify_jwt = true) can call ${url} and the function will ${v.writes ? 'change data or call upstream services' : 'read data or call upstream services'} ${what}. ` +
       'Nothing in the function checks the caller (no supabase.auth.getUser() or getSession(), no JWT verification, no webhook signature, no shared-secret header, no looked-up token).' +
       (star ? " It also answers CORS preflights for any origin (*), so any web page can drive it from a visitor's browser." : '') +
+      (v.reason === 'presence-only' ? ' The function reads the Authorization header but only checks that it exists or starts with "Bearer": the token is never validated, so any made-up string passes.' : '') +
       (v.reason === 'mail-relay' ? ` This looks like an email relay: ${v.severity === 'critical' ? 'the recipient and the content both come from the request and nothing limits how often it can be called, so anyone can send mail from your domain and burn your mail quota.' : 'a caller can make it send mail through your mail API key, so check that the recipient and content are fixed or validated and that it is rate limited.'}` : '') +
       (v.protections?.length && v.severity !== 'critical' ? ` It has ${v.protections.join(', ')}, so it may be public on purpose (a lead form, guest checkout or maintenance job): confirm it only does what an anonymous visitor should be able to do.` : '') +
       extra,

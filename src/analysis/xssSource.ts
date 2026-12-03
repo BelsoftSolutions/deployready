@@ -190,6 +190,14 @@ function kindOf(raw: N, cx: Ctx): Kind {
       const root = chainOf(callee)?.[0] ?? '';
       if (SANITIZER_NAME_RE.test(name) && (name !== 'encode' && name !== 'escape' ? true : SANITIZER_ROOT_RE.test(root) || root === name)) return 'static';
       if (/^sanitize|^purify$/i.test(name) && SANITIZER_ROOT_RE.test(root)) return 'static';
+      // KaTeX escapes everything it does not understand; only `trust: true` (or a trust callback) lets `\\href` / `\\htmlData` through.
+      if (/^(?:renderToString|render)$/.test(name) && /^katex$/i.test(root) && !katexTrusts(n)) return 'static';
+      // `useMemo(() => value, [deps])` is as safe as `value`; the dependency array is not part of the result.
+      if (name === 'useMemo' && n.arguments[0] && isFunctionNode(unwrap(n.arguments[0]))) {
+        const f = unwrap(n.arguments[0]);
+        const exprs = f.body.type === 'BlockStatement' ? returnsOf(f.body) : [f.body];
+        return kindsOf(exprs, { ...cx, chain: [scopeOf(f), ...cx.chain], depth: cx.depth + 1 });
+      }
       const fn = n.arguments.filter((a: N) => isFunctionNode(unwrap(a)));
       const plain = n.arguments.filter((a: N) => !isFunctionNode(unwrap(a)));
       const recv = callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression' ? kindOf(callee.object, cx) : null;
@@ -224,6 +232,20 @@ function kindOf(raw: N, cx: Ctx): Kind {
     default:
       return 'dynamic';
   }
+}
+
+/** `katex.renderToString(x, { trust: true })` or a trust callback: untrusted LaTeX can then emit links / attributes. */
+function katexTrusts(call: N): boolean {
+  const opts = call.arguments[1] ? unwrap(call.arguments[1]) : null;
+  if (!opts) return false;
+  if (opts.type !== 'ObjectExpression') return true; // options built elsewhere: cannot prove trust is off
+  return opts.properties.some((p: N) => {
+    if (p.type === 'SpreadElement') return true;
+    const key = p.key?.type === 'Identifier' ? p.key.name : p.key?.value;
+    if (key !== 'trust') return false;
+    const v = p.type === 'ObjectProperty' ? unwrap(p.value) : null;
+    return !(v && v.type === 'BooleanLiteral' && v.value === false);
+  });
 }
 
 /** `import.meta.env` or `import.meta.env.X` (also `process.env` was handled by chain). */

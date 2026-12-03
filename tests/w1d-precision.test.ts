@@ -27,7 +27,7 @@ describe('w1d: security-definer-rls-bypass severity', () => {
     expect(objects(INV + fn('p_user_id uuid, p_amount int', 'void', 'insert into invoices (user_id, amount) values (p_user_id, p_amount);'))).toContain('security-definer-rls-bypass:critical');
   });
   it('is a warning for token-gated, public-column and aggregate functions', () => {
-    expect(objects(INV + fn('_token text', 'table(id bigint, amount int)', 'return query select id, amount from invoices where share_token = _token;'))).toEqual(['security-definer-rls-bypass:warning']);
+    expect(objects(INV + fn('_token text', 'table(id bigint, amount int)', 'return query select id, amount from invoices where share_token = _token;'))).toEqual(['security-definer-rls-bypass:info']);
     expect(objects(INV + fn('_user_id uuid', 'table(user_id uuid, name text)', 'return query select user_id, email from invoices where user_id = _user_id;', 'get_public_profile'))).toEqual(['security-definer-rls-bypass:warning']);
     expect(objects(INV + fn('_username text', 'table(user_id uuid, name text)', 'return query select user_id, email from invoices where email = _username;'))).toEqual(['security-definer-rls-bypass:warning']);
     expect(objects(INV + fn('', 'table(n bigint)', 'return query select count(*) from invoices;'))).toEqual(['security-definer-rls-bypass:warning']);
@@ -36,8 +36,8 @@ describe('w1d: security-definer-rls-bypass severity', () => {
     expect(objects(INV + fn('_tenant_id uuid', 'table(n bigint)', 'return query select count(*) from invoices where user_id = _tenant_id;'))).toEqual(['security-definer-rls-bypass:critical']);
     expect(objects(INV + fn('', 'void', 'delete from invoices where amount = 0;'))).toEqual(['security-definer-rls-bypass:critical']);
   });
-  it('a write that takes a secret token is still gated', () => {
-    expect(objects(INV + fn('_token text', 'void', 'update invoices set amount = 0 where share_token = _token;'))).toEqual(['security-definer-rls-bypass:warning']);
+  it('a write that takes a secret token is gated (info)', () => {
+    expect(objects(INV + fn('_token text', 'void', 'update invoices set amount = 0 where share_token = _token;'))).toEqual(['security-definer-rls-bypass:info']);
   });
 });
 

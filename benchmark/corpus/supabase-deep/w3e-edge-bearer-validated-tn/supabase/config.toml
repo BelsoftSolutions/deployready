@@ -1,0 +1,2 @@
+[functions.sync-things]
+verify_jwt = false

@@ -1,0 +1,1 @@
+{"description": "Unauthenticated edge function creates a Stripe checkout for a client-chosen amount", "expected": [{"rule": "payment-amount-from-client", "present": true, "severity": "critical", "file": "supabase/functions/pay/index.ts"}]}

@@ -46,6 +46,8 @@ export interface Finding {
   suggestedSeverity?: Severity;
   /** Set to 'critical' when a heuristic finding was capped at warning by the proven-only critical tier (src/analysis/criticalTier.ts). */
   wouldBe?: Severity;
+  /** The rule proved the exploitable condition itself (e.g. request data reaches an HTML response unsanitized): the critical tier keeps its critical severity. */
+  proven?: boolean;
   /**
    * Stable identity for findings that share rule + file and have no line (e.g. one advisory per package in a
    * lockfile). Engine adapters set it; the aggregator keeps findings with different keys apart.

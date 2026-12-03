@@ -1,0 +1,1 @@
+{"description": "pg_net cron call with the public anon JWT and SQL comments that mention Authorization: no secret finding", "expected": [{"rule": "possible-hardcoded-secret", "present": false, "severity": "warning"}, {"rule": "hardcoded-secret", "present": false, "severity": "critical"}]}

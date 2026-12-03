@@ -1,0 +1,1 @@
+{"description": "Same function behind a signed-in check is not a proven critical", "expected": [{"rule": "payment-amount-from-client", "present": false, "severity": "critical"}]}

@@ -1,0 +1,1 @@
+{"description": "Edge function validates the bearer token with getUser before writing", "expected": [{"rule": "edge-function-no-auth", "present": false, "severity": "critical"}, {"rule": "edge-function-no-auth", "present": false, "severity": "warning"}]}

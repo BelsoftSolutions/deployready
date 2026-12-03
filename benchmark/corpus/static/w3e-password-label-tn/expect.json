@@ -1,0 +1,1 @@
+{"description": "Password field labels and type checks are not a hardcoded password", "expected": [{"rule": "hardcoded-secret", "present": false, "severity": "critical"}, {"rule": "possible-hardcoded-secret", "present": false, "severity": "warning"}]}

@@ -13,7 +13,7 @@
 import { classifySinkValue } from './xssSource';
 import { allInterpolationsLiteralBacked, callArgsAreConstant, interpolationsOf } from './literalGuards';
 import { isTestishFileName } from '../utils/fixtureNames';
-import { allHolesEnvOrConstant, allSqlHolesTrusted, isNonShellExec, isReturnedSqlBuilder } from './sqlTrust';
+import { allHolesEnvOrConstant, allHolesShellQuoted, allSqlHolesTrusted, isNonShellExec, isReturnedSqlBuilder } from './sqlTrust';
 import type { Category, Severity } from '../types';
 import type { CodeContext, TextSpan } from './codeContext';
 import { isScriptPath, isTestPath } from '../utils/pathContext';
@@ -43,6 +43,8 @@ export interface RuleRefinement {
   severity?: Severity;
   title?: string;
   recommendation?: string;
+  /** The refinement proved the sink is reached by request data unsanitized: keep critical past the proven-only tier. */
+  proven?: boolean;
 }
 
 /**
@@ -390,7 +392,7 @@ function xssRefinementInner(c: RuleContext): RuleRefinement | undefined {
   }
   const code = dynamicCode(x);
   if (code !== null && !/[a-z_$]/.test(code)) return { skip: true }; // only literals, constants, sanitized values, dates
-  if (requestish(x)) return { severity: 'critical' };
+  if (requestish(x)) return { severity: 'critical', proven: true };
   return xssWarning();
 }
 
@@ -575,6 +577,8 @@ const JS_RULES: LineRule[] = [
     refine: (c) =>
       isNonShellExec(c.line, c.source) || (!REQUEST_DATA_RE.test(c.line) && allInterpolationsLiteralBacked(c.source, c.line))
         ? { skip: true }
+        : allHolesShellQuoted(c.source, c.line)
+        ? { severity: 'info', title: 'Shell command whose interpolated values are shell-quoted (cannot extend the command; keep every value quoted)' }
         : !REQUEST_DATA_RE.test(c.line) && allHolesEnvOrConstant(c.source, c.line)
         ? { severity: 'info', title: 'Shell command built from the server\'s own environment (set by whoever deploys it, not by a visitor)' }
         : (isScriptPath(c.relPath) || ROOT_SCRIPT_RE.test(c.relPath)) && !REQUEST_DATA_RE.test(c.line)
@@ -1650,6 +1654,8 @@ const GENERIC_RULES: LineRule[] = [
       PUBLIC_LABEL_NAME_RE.test(match) ||
       isNameString(line, index, match) ||
       isServerEnvRead(relPath, source, line, index),
+    // Proof is a name that says secret / private key / service role / password / a vendor API key; a bare `..._ACCESS_TOKEN` may be a public client token.
+    refine: ({ match }) => (/SECRET|PRIVATE_KEY|SERVICE_ROLE|PASSWORD|API_KEY|_KEY$/.test(match) ? { proven: true } : undefined),
     owasp: 'A02:2025',
     cwe: 'CWE-200',
     recommendation:

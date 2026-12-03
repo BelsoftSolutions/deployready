@@ -6,6 +6,8 @@
  * capped at warning here, with `wouldBe: 'critical'` and a sentence in the description saying why. A new rule is therefore a warning
  * until it is promoted by adding it to CRITICAL_ALLOWED (criterion in docs/CRITICAL-TIER.md).
  *
+ * A static finding that carries `proven: true` (the rule proved the exploitable condition on this very finding, e.g. reflected XSS) also keeps its critical (payment-amount-from-client when nothing checks the caller, next-public-secret for a secret-named variable, env-not-ignored with secret-typed values, view-rls-bypass readable by anon, reflected xss-sink).
+ *
  * Findings from live probes (`source: 'dynamic'`: the request that proves the issue is part of the finding) and from external engines
  * (`source: 'engine:*'`: advisories, their own severity) are not heuristic static matches and pass through unchanged. AI findings are
  * already info.
@@ -30,6 +32,9 @@ export const CRITICAL_ALLOWED: Readonly<Record<string, string>> = {
   'rls-not-enabled': 'proof: table in the exposed schema with no RLS after replaying migrations',
   'payment-marking-rpc-open': 'proof: anon-callable function that marks an order paid',
   'firebase-rules-open': 'proof: the rules text itself lets anyone write (or read everything via a recursive wildcard); clearly public content collections are emitted as warnings',
+  'secret-handout': 'proof: an Edge Function puts a server-side secret env value into its response body (not behind an admin / signature / shared-secret gate)',
+  'edge-function-token-vending': 'proof: public function mints a credential with the app secrets and returns it (no caller check, severity set by the rule)',
+  'secret-prefix-leak': 'proof: the response carries the start of a named environment secret',
   'edge-function-no-auth': 'proof: public function that uses service/app secrets and checks no caller (includes token vending)',
 };
 
@@ -45,7 +50,7 @@ export const CRITICAL_CAPPED_REVIEWED: ReadonlySet<string> = new Set([
   'log-injection', 'missing-auth-route', 'next-public-secret', 'nosql-injection', 'open-redirect', 'path-traversal',
   'payment-amount-from-client', 'payment-entitlement-on-redirect', 'prompt-injection-system-prompt', 'py-eval-exec', 'py-insecure-random',
   'py-jwt-none', 'py-mktemp', 'py-os-system', 'py-pickle-loads', 'py-requests-noverify', 'py-shell-injection', 'py-sql-fstring',
-  'py-weak-hash', 'py-yaml-load', 'realtime-table-exposed', 'rls-disabled', 'rls-self-update-privileged-column', 'secret-prefix-leak',
+  'py-weak-hash', 'py-yaml-load', 'realtime-table-exposed', 'rls-disabled', 'rls-self-update-privileged-column', 
   'security-definer-rls-bypass', 'security-definer-search-path', 'sql-injection', 'ssrf', 'stripe-redirect-url-from-request',
   'stripe-secret-in-client', 'stripe-webhook-parsed-body', 'stripe-webhook-unverified', 'supabase-filter-injection',
   'supabase-service-role', 'tls-verification-disabled', 'trigger-privilege-escalation', 'view-rls-bypass', 'xss-sink',
@@ -74,7 +79,7 @@ export function isCriticalAllowed(rule: string): boolean {
 
 /** The finding with its severity capped when it is a heuristic static critical; the same object when nothing changes. */
 export function tierFinding(f: Finding): Finding {
-  if (!enabled || f.severity !== 'critical' || f.note || f.unverified || f.source !== 'static' || isCriticalAllowed(f.rule)) return f;
+  if (!enabled || f.severity !== 'critical' || f.note || f.unverified || f.source !== 'static' || f.proven || isCriticalAllowed(f.rule)) return f;
   return {
     ...f,
     severity: 'warning',

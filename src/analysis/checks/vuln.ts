@@ -5,6 +5,7 @@ import { isJsPath } from '../web/taint';
 import { pathTraversalJs, pathTraversalPython } from '../vuln/pathTraversal';
 import { commandInjectionJs } from '../vuln/cmdInjection';
 import { edgeFunctionNoAuth, supabaseFilterInjection } from '../vuln/edgeFn';
+import { secretHandout, passwordGate } from '../vuln/handoutGate';
 import { idorServerActions } from '../vuln/idorAction';
 
 const isPy = (p: string): boolean => /\.py$/i.test(p);
@@ -17,6 +18,8 @@ const fileChecks: FileCheck[] = [
   },
   { id: 'vuln/command-injection-taint', appliesTo: isJsPath, run: ({ relPath, source }) => commandInjectionJs(relPath, source) },
   { id: 'vuln/edge-function-no-auth', appliesTo: (p) => /(?:^|\/)supabase\/functions\//.test(p) && isJsPath(p), run: ({ relPath, source }) => edgeFunctionNoAuth(relPath, source) },
+  { id: 'vuln/secret-handout', appliesTo: (p) => /(?:^|\/)supabase\/functions\//.test(p) && isJsPath(p), run: ({ relPath, source }) => secretHandout(relPath, source) },
+  { id: 'vuln/password-gate', appliesTo: isJsPath, run: ({ relPath, source }) => passwordGate(relPath, source) },
   { id: 'vuln/supabase-filter-injection', appliesTo: (p) => /(?:^|\/)supabase\/functions\//.test(p) && isJsPath(p), run: ({ relPath, source }) => supabaseFilterInjection(relPath, source) },
 ];
 

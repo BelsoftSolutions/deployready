@@ -6,7 +6,7 @@
       "rule": "view-rls-bypass",
       "present": true,
       "file": "supabase/migrations/20240101000000_init.sql",
-      "severity": "warning"
+      "severity": "critical"
     }
   ]
 }

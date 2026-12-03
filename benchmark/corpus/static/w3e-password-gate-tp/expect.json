@@ -1,0 +1,1 @@
+{"description": "A shared password constant compared with the typed input in browser code", "expected": [{"rule": "hardcoded-secret", "present": true, "severity": "critical", "file": "src/Gate.tsx"}]}

@@ -158,6 +158,22 @@ export function allHolesEnvOrConstant(source: string, line: string): boolean {
   });
 }
 
+/** `${shellQuote(x)}`, `${quote(x)}`, `${shellEscape(x)}`: the value is escaped for a POSIX shell before it is placed in the command. */
+const SHELL_QUOTE_HOLE_RE = /^(?:[\w$.]+\.)?(?:shellQuote|shellescape|shellEscape|escapeShell\w*|quoteShell\w*|shQuote|shquote|shlexQuote|quote)\s*\(/;
+
+/** Every `${}` hole of the command is shell-quoted (or a constant / env value): the command cannot be extended by the value. */
+export function allHolesShellQuoted(source: string, line: string): boolean {
+  const holes = interpolationsOf(line);
+  if (holes.length === 0) return false;
+  let quoted = false;
+  for (const h of holes) {
+    if (SHELL_QUOTE_HOLE_RE.test(h) && h.trim().endsWith(')')) quoted = true;
+    else if (/^(?:'[^']*'|"[^"]*"|\d+)$/.test(h.trim()) || ENV_READ_RE.test(h) || (/^[A-Za-z_$][\w$]*$/.test(h) && isLiteralBacked(source, h))) continue;
+    else return false;
+  }
+  return quoted;
+}
+
 /** `db.exec(`...`)` / `regex.exec(`...`)`: a database handle or a RegExp, not child_process. */
 export function isNonShellExec(line: string, source: string): boolean {
   return DB_RECEIVER_RE.test(line) && !/\bchild_process\b|\bshelljs\b|\bexeca\b/.test(source);

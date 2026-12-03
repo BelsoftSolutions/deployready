@@ -71,7 +71,7 @@ function bindingEscaped(arg: N, chain: ReturnType<typeof scopeChain>): boolean {
 }
 
 function build(file: string, line: number, evidence: string, sev: 'critical' | 'warning', bare: boolean): Finding {
-  return webFinding({
+  const f = webFinding({
     rule: 'xss-sink',
     title: bare ? 'Reflected XSS: request data echoed in an HTML response' : 'Reflected XSS: request data concatenated into an HTML response',
     severity: sev,
@@ -83,6 +83,7 @@ function build(file: string, line: number, evidence: string, sev: 'critical' | '
     owasp: 'A05:2025',
     evidence,
   });
+  return sev === 'critical' ? { ...f, proven: true } : f;
 }
 
 export function xssReflectedJs(relPath: string, source: string): Finding[] {
