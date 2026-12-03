@@ -1,0 +1,11 @@
+{
+  "description": "A function that returns 410 before any logic is dead code, not an open endpoint",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

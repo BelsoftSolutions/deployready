@@ -405,7 +405,7 @@ function localEscapeHelper(source: string): string | undefined {
     const body = source.slice(m.index!, m.index! + 400);
     if (!/&amp;|&lt;|&#x?\d+;/.test(body) || !/replace/.test(body)) continue;
     const calls = source.match(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}\\s*\\(`, 'g')) ?? [];
-    if (calls.length >= 3) return name;
+    if (calls.length >= 2) return name;
   }
   return undefined;
 }

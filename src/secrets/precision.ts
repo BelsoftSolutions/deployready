@@ -9,11 +9,13 @@ import { detectionConfidence, scanLine, type SecretSpan } from './scan';
 import { entropy, isPasswordKey } from './placeholder';
 
 /** Folders and file names that hold sample / demo / stub data rather than deployed code. */
-const NON_PROD_PATH_RE = /(?:^|\/)(?:mocks?|__mocks__|fixtures?|__fixtures__|demos?|examples?|samples?|stubs?|seeds?|storybook|stories|playground|sandbox)(?:\/|$)|(?:^|\/)\.github\/(?:workflows|actions)\/|(?:^|\/)(?:[^/]*[._-])?(?:mock|mocks|fixture|fixtures|demo|stub|seed|seeds)(?:[._-][^/]*)?\.[a-z]+$|(?:^|\/)(?:test|spec)[-_.][^/]*\.[a-z]+$|(?:^|\/)[a-z]*(?:Example|Sample|Demo|Mock|Fixture|Dummy)[A-Za-z]*\.[a-z]+$|(?:^|\/)(?:example|sample|dummy)[A-Z][^/]*\.[a-z]+$/i;
+const NON_PROD_PATH_RE = /(?:^|\/)(?:mocks?|__mocks__|fixtures?|__fixtures__|demos?|examples?|samples?|stubs?|seeds?|storybook|stories|playground|sandbox)(?:\/|$)|(?:^|\/)\.github\/(?:workflows|actions)\/|(?:^|\/)(?:[^/]*[._-])?(?:mock|mocks|fixture|fixtures|demo|stub|seed|seeds)(?:[._-][^/]*)?\.[a-z]+$|(?:^|\/)(?:test|spec)[-_.][^/]*\.[a-z]+$|(?:^|\/)[^/]+[._-](?:tests?|spec)\.[cm]?[jt]sx?$|(?:^|\/)[a-z]*(?:Example|Sample|Demo|Mock|Fixture|Dummy)[A-Za-z]*\.[a-z]+$|(?:^|\/)(?:example|sample|dummy)[A-Z][^/]*\.[a-z]+$/i;
 /** Variable names that say the value is made up. */
 const NON_PROD_KEY_RE = /(?:^|[_.-]|(?<=[a-z0-9]))(?:demo|mock|fake|dummy|sample|example|test|testing|placeholder|stub|fixture)(?:[_.-]|(?=[A-Z])|$)/i;
 /** Words that mean the value is a placeholder, wherever they sit in it. */
 const PLACEHOLDER_WORD_RE = /your[-_ ]|example|placeholder|dummy|fake|sample|replace[-_ ]|change[-_ ]?me|insert[-_ ]|lorem|redacted|xxxx|todo|not[-_ ]?(?:a[-_ ])?real|ci[-_ ]only|demo|mock/i;
+/** Tokens meant to be embedded in a page: review / chat / booking widgets, storefront and publishable keys. They identify the site to a third party, they do not authorise the owner. */
+const PUBLIC_WIDGET_NAME_RE = /(?:widget|embed|publishable|storefront|public|site|review|reviews|trustpilot|judgeme|yotpo|stamped|loox)[_.-]?(?:\w{0,12}[_.-])?(?:token|key|id)$/i;
 /** Names that hold a name / prefix / header / storage key, not a credential (`TOKEN_KEY = 'app.token'`, `KEY_PREFIX`). */
 const NAME_OF_KEY_RE = /(?:prefix|suffix|header|cookie_?name|storage_?key|query_?key|cache_?key|token_?key|session_?key|redis_?key|env(?:_?var)?|hash)$/i;
 /** Values that are identifiers, header names, hashes or public keys rather than secrets. */
@@ -50,6 +52,7 @@ export function looksLikeRealSecret(s: SecretSpan): boolean {
   if (s.kind !== 'kv') return true;
   const key = (s.key ?? '').replace(/^["'`$@]+|["'`]+$/g, '');
   if (NON_PROD_KEY_RE.test(key) || NAME_OF_KEY_RE.test(key)) return false;
+  if (PUBLIC_WIDGET_NAME_RE.test(key) && !/secret|private|service|admin|password/i.test(key)) return false;
   if (PLACEHOLDER_WORD_RE.test(v) || IDENTIFIER_VALUE_RE.test(v)) return false;
   if (/\)\s*\[|\]\s*\?\.|\?\.|=>|&&|\|\|/.test(v)) return false; // a code fragment caught between two quotes, not a literal
   if (PREFIX_ONLY_RE.test(v)) return false;

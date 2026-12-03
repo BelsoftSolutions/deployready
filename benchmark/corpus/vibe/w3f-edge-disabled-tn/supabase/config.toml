@@ -1,0 +1,2 @@
+[functions.legacy-reset]
+verify_jwt = false

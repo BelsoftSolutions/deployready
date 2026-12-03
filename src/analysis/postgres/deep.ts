@@ -369,18 +369,28 @@ function fnSignature(f: FunctionState): string {
  * The role / membership helper Supabase's own docs recommend for policies: `is_*` / `has_*` / `can_*`, fixed search_path, returns one boolean,
  * body is a single `select exists (...)` with no writes. It leaks one bit per call, which RLS policies need it to compute.
  */
-function booleanPolicyHelper(f: FunctionState, hits: BodyRef[]): boolean {
-  if (hits.some((h) => h.write) || f.searchPath === null) return false;
-  // Only over authorization tables (roles, membership, enrolment, ownership links): a boolean about invoices or messages is still a data probe.
-  if (hits.length === 0 || !hits.every((h) => /role|member|enrol|permission|relation|assign|staff|admin|team|org|tenant|workspace|course|class|student|teacher|parent|access|grant|owner/i.test(h.table.name))) return false;
+function booleanPolicyHelper(f: FunctionState, hits: BodyRef[], usedByPolicy = false): boolean {
+  if (hits.some((h) => h.write)) return false;
+  if (hits.length === 0) return false;
+  // Over authorization tables (roles, membership, enrolment, ownership links) always; over any other table only when a policy of this project calls the helper (that is what it exists for): a boolean about invoices or messages that no policy uses is still a data probe.
+  const authTables = hits.every((h) => /role|member|enrol|permission|relation|assign|staff|admin|team|org|tenant|workspace|course|class|student|teacher|parent|access|grant|owner/i.test(h.table.name));
+  if (!authTables && !usedByPolicy) return false;
+  if (f.searchPath === null && !usedByPolicy) return false;
   if (!/^(?:boolean|bool)$/i.test(f.returns.trim()) || !/^(?:is|has|can|user_is|user_has|user_can)_\w+$/i.test(f.name)) return false;
   if (/\b(?:insert\s+into|update\s+[\w."]+\s+set|delete\s+from|truncate|execute|perform)\b/i.test(f.body)) return false;
   return /^\s*(?:begin\s+return\s+)?select\s+exists\s*\(/i.test(f.body.trim()) || /^\s*select\s+(?:count\(\*\)\s*>\s*0|\w+\s*=\s*\w+)\b/i.test(f.body.trim());
 }
 
-function tinyReadHelper(f: FunctionState, hits: BodyRef[]): boolean {
+/** Is the function called from the USING / WITH CHECK text of any policy in the project? */
+function usedInPolicy(model: DbModel, f: FunctionState): boolean {
+  const re = new RegExp(`(?<![\\w])${f.name.replace(/[^\w]/g, '')}\\s*\\(`, 'i');
+  for (const t of model.tables.values()) for (const p of t.policies.values()) if (re.test(p.usingText) || re.test(p.checkText)) return true;
+  return false;
+}
+
+function tinyReadHelper(f: FunctionState, hits: BodyRef[], usedByPolicy = false): boolean {
   if (hits.some((h) => h.write)) return false;
-  if (booleanPolicyHelper(f, hits)) return true;
+  if (booleanPolicyHelper(f, hits, usedByPolicy)) return true;
   const ret = f.returns.trim().toLowerCase();
   const setOf = /^setof\s+([\w."]+)$/.exec(ret);
   const scalarRet = SCALAR_RETURN_RE.test(ret) || (!!setOf && !/^(?:record|json|jsonb|text\[\])$/.test(setOf[1]!) && !/\./.test(setOf[1]!.replace(/^public\./, '')));
@@ -574,7 +584,7 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
         rule: 'security-definer-rls-bypass',
         title: `RPC ${qn(f.schema, f.name)} ${worst.ref.write ? 'writes' : 'reads'} ${tname} as its owner, bypassing RLS`,
         // Critical needs proof: an anonymous caller can run it. EXECUTE revoked from PUBLIC / anon (granted to signed-in users or the server only) is a review item.
-        severity: isLeadCapture(f.body, hits) || credCheck || tinyReadHelper(f, hits) || (soft && GATED_SOFT_RE.test(soft)) || serverOnlyLockdown ? 'info' : worst.level === 'sensitive' && !soft && !serverOnlyLockdown && !authenticatedOnly && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
+        severity: isLeadCapture(f.body, hits) || credCheck || tinyReadHelper(f, hits, usedInPolicy(model, f)) || (worst.level !== 'sensitive' && !hits.some((h) => h.write) && /^(?:get|list|search|find|fetch|count|lookup|public|check)_|public/i.test(f.name)) || (soft && GATED_SOFT_RE.test(soft)) || serverOnlyLockdown ? 'info' : worst.level === 'sensitive' && !soft && !serverOnlyLockdown && !authenticatedOnly && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
         file: f.loc.file,
         line: f.loc.line,
         cwe: 'CWE-285',

@@ -21,6 +21,7 @@ import { isEnvTemplateName, isTestishFileName } from '../utils/fixtureNames';
 import type { Finding } from '../types';
 import { scanLine } from './scan';
 import { historySpanType, isPublicOrHarmless } from './secretTypes';
+import { isPublicByDesignKey } from './publicByDesign';
 
 export interface HistoryOptions {
   /** Newest commits to read. Default 3000. */
@@ -172,6 +173,7 @@ export class HistoryParser {
     for (const s of scanLine(text)) {
       if (pemCode && s.id === 'private-key') continue;
       if (s.kind === 'kv' && isPublicOrHarmless(s.key ?? '', s.value)) continue;
+      if (isPublicByDesignKey(this.file, text, s.value, s.key ?? '')) continue;
       const type = historySpanType(s, text);
       if (!type) continue;
       const digest = crypto.createHash('sha256').update(s.value).digest('hex').slice(0, 16);

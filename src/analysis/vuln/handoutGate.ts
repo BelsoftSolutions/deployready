@@ -43,6 +43,53 @@ function secretEnvs(source: string): Map<string, string[]> {
   return out;
 }
 
+/** Blank the text inside string literals (and the static parts of template literals) so an env NAME in an error message never counts as the value. `${...}` expressions are kept. */
+function blankStrings(src: string): string {
+  let out = '';
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i]!;
+    if (ch === '"' || ch === "'") {
+      out += ch;
+      i++;
+      while (i < n && src[i] !== ch && src[i] !== '\n') {
+        if (src[i] === '\\') i++;
+        i++;
+      }
+      out += ch;
+      i++;
+    } else if (ch === '`') {
+      out += ch;
+      i++;
+      while (i < n && src[i] !== '`') {
+        if (src[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (src[i] === '$' && src[i + 1] === '{') {
+          let depth = 0;
+          let j = i + 1;
+          for (; j < n; j++) {
+            if (src[j] === '{') depth++;
+            else if (src[j] === '}' && --depth === 0) break;
+          }
+          out += src.slice(i, j + 1);
+          i = j + 1;
+          continue;
+        }
+        i++;
+      }
+      out += '`';
+      i++;
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
+}
+
 export function secretHandout(relPath: string, source: string): Finding[] {
   const m = FN_RE.exec(relPath);
   if (!m || m[1]!.startsWith('_') || !isJsPath(relPath)) return [];
@@ -56,9 +103,12 @@ export function secretHandout(relPath: string, source: string): Finding[] {
   for (const r of source.matchAll(responseRe)) {
     const open = r.index! + r[0].length - 1;
     // Values that go to an upstream API inside the response expression (`new Response(await fetch(url, { headers: { Authorization: key } }))`) are not handed out.
-    const args = balanced(source, open).replace(/\bfetch\s*\(/g, (x) => 'f' + 'x'.repeat(x.length - 2) + '(').replace(/(?:headers|Authorization|apikey|x-api-key)\s*:/gi, 'h:');
+    const strip = (t: string): string => t.replace(/\bfetch\s*\(/g, (x) => 'f' + 'x'.repeat(x.length - 2) + '(').replace(/(?:headers|Authorization|apikey|x-api-key)\s*:/gi, 'h:');
+    const rawArgs = strip(balanced(source, open));
+    // Names inside string literals (error text like "X_API_KEY not configured") are not values
+    const args = strip(blankStrings(balanced(source, open)));
     for (const [env, vars] of envs) {
-      const direct = new RegExp(`(?:Deno\\.env\\.get|Bun\\.env\\.get)\\s*\\(\\s*['"\`]${env}['"\`]\\s*\\)|process\\.env\\.${env}\\b`).test(args);
+      const direct = new RegExp(`(?:Deno\\.env\\.get|Bun\\.env\\.get)\\s*\\(\\s*['"\`]${env}['"\`]\\s*\\)|process\\.env\\.${env}\\b`).test(rawArgs);
       // `Boolean(key)`, `!!key`, `key ? 'set' : 'missing'`, `key.length` say whether it is configured, not what it is
       const shown = (v: string): string => args.replace(new RegExp(`Boolean\\(\\s*${v}\\s*\\)|!!\\s*${v}\\b|\\b${v}\\s*\\?[^.]|typeof\\s+${v}\\b|\\b${v}\\s*[!=]==?\\s*(?:undefined|null)|\\b${v}\\.length`, 'g'), ' ');
       const viaVar = vars.some((v) => new RegExp(`(?<![\\w$.])${v}(?![\\w$])(?!\\s*\\()`).test(shown(v)) && !new RegExp(`\\$\\{\\s*${v}\\s*\\}`).test(args) && !new RegExp(`['"\`]\\s*\\+\\s*${v}`).test(args));
@@ -111,7 +161,9 @@ export function passwordGate(relPath: string, source: string): Finding[] {
   walk(ast.program, (n) => {
     if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) {
       const v = unwrap(n.init);
-      if (v.type === 'StringLiteral' && v.value.length >= 4 && PW_NAME_RE.test(n.id.name) && !/^(?:password|secret|changeme|your[-_ ].*|x+|\*+)$/i.test(v.value) && !/\s{2,}|^\w+(?:\s\w+){3,}$/.test(v.value)) {
+      const labelLike = /(?:label|text|placeholder|hint|title|msg|message|error|prompt|header|button|btn|caption|tooltip|description|desc|i18n|translation)$/i.test(n.id.name) || /\s/.test(v.type === 'StringLiteral' ? v.value : '');
+      const commented = /^\s*(?:\/\/|\*|\/\*|#)/.test(source.split('\n')[n.loc.start.line - 1] ?? '');
+      if (v.type === 'StringLiteral' && !labelLike && !commented && v.value.length >= 4 && PW_NAME_RE.test(n.id.name) && !/^(?:password|secret|changeme|your[-_ ].*|x+|\*+)$/i.test(v.value) && !/\s{2,}|^\w+(?:\s\w+){3,}$/.test(v.value)) {
         consts.set(n.id.name, { line: n.loc.start.line, len: v.value.length });
       }
     }

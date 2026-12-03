@@ -1,0 +1,10 @@
+{
+  "description": "Fetched data written to innerHTML without escaping stays reported",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "xss-sink",
+      "present": true
+    }
+  ]
+}

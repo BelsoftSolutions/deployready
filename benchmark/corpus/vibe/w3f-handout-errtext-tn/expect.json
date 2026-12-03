@@ -1,0 +1,10 @@
+{
+  "description": "An error message that merely names the env var is not a secret handout",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "secret-handout",
+      "present": false
+    }
+  ]
+}

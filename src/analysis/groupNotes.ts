@@ -38,6 +38,8 @@ export function groupRepeatedNotes(findings: Finding[]): void {
 const CAP_EXEMPT = new Set(['hardcoded-secret', 'possible-hardcoded-secret', 'secret-in-git-history', 'env-not-ignored', 'firebase-service-account-committed']);
 const CAP_AFTER = 5;
 const CAP_SHOWN = 3;
+const CAP_TOTAL = 25;
+const DATA_FILE_RE = /\.(?:sql|json|csv|ya?ml|toml|ini|md|txt|xml|dump|bak)$/i;
 
 /**
  * One rule firing as critical many times in one app (the same SQL pattern repeated across a migration, a family of near-identical functions)
@@ -46,15 +48,25 @@ const CAP_SHOWN = 3;
  */
 export function capRepeatedCriticals(findings: Finding[]): void {
   const byRule = new Map<string, Finding[]>();
+  // Dominance cap: when one project yields more than CAP_TOTAL criticals, the secret rules are no longer exempt for data / config files (SQL, JSON, YAML...); they are grouped per rule + directory
+  // (more than five in one folder: the first three stay, the rest become one note), so a single migration folder or config dir cannot bury everything else.
+  const total = findings.filter((f) => f.severity === 'critical' && !f.note).length;
+  const dominated = total > CAP_TOTAL;
+  const dirOf = (f: Finding): string => (f.file ?? '').replace(/\\/g, '/').split('/').slice(0, -1).join('/');
   for (const f of findings) {
-    if (f.severity !== 'critical' || f.note || CAP_EXEMPT.has(f.rule)) continue;
-    const g = byRule.get(f.rule);
+    if (f.severity !== 'critical' || f.note) continue;
+    const exempt = CAP_EXEMPT.has(f.rule);
+    // secrets in source code stay one finding each; only repeated hits in data / config files (SQL migrations, dumps, JSON, YAML) are grouped
+    if (exempt && (!dominated || !DATA_FILE_RE.test(f.file ?? ''))) continue;
+    const key = exempt ? `${f.rule}\u0000${dirOf(f)}` : f.rule;
+    const g = byRule.get(key);
     if (g) g.push(f);
-    else byRule.set(f.rule, [f]);
+    else byRule.set(key, [f]);
   }
   const drop = new Set<Finding>();
   const notes: Finding[] = [];
-  for (const [rule, g] of byRule) {
+  for (const [key, g] of byRule) {
+    const rule = key.split('\u0000')[0]!;
     if (g.length <= CAP_AFTER) continue;
     const rest = g.slice(CAP_SHOWN);
     for (const f of rest) drop.add(f);
@@ -66,10 +78,10 @@ export function capRepeatedCriticals(findings: Finding[]): void {
         title: `${rest.length} more "${rule}" findings of the same kind (grouped)`,
         category: head.category,
         source: head.source,
-        description: `"${rule}" was found ${g.length} times; the first ${CAP_SHOWN} are listed above as critical and these ${rest.length} follow the same pattern: ${where}. Fix the pattern once and re-scan.`,
+        description: `"${rule}" was found ${g.length} times; the first ${CAP_SHOWN} are listed above as critical and these ${rest.length} follow the same pattern: ${where}. ${CAP_EXEMPT.has(rule) ? 'Each one is a separate credential: rotate every one of them.' : 'Fix the pattern once and re-scan.'}`,
         recommendation: head.recommendation,
         file: rest[0]!.file,
-        dedupeKey: `capped:${rule}`,
+        dedupeKey: `capped:${key}`,
       }),
     );
   }

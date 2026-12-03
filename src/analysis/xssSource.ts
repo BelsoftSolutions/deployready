@@ -36,6 +36,11 @@ interface Ctx {
   override: Map<string, Kind>;
   depth: number;
   seen: Set<N>;
+  source: string;
+  /** Functions declared in this file whose body HTML-escapes (maps & < > to entities), whatever they are called. */
+  escapers: Set<string>;
+  /** Variables bound to a markdown-it style renderer that is created without `html: true`. */
+  safeMarkdown: Set<string>;
 }
 
 const stateCache = new WeakMap<object, Map<string, { setter: string; init: N }>>();
@@ -121,7 +126,7 @@ function rootKind(name: string, cx: Ctx): Kind {
     if (sc.params.has(name)) return 'dynamic';
   }
   // Not declared in this file's functions or top level: an import (config, constants, icons) or a global.
-  if (PURE_GLOBALS.has(name)) return 'static';
+  if (PURE_GLOBALS.has(name) || (CONFIG_GLOBAL_RE.test(name) && !importedNames(cx.program).has(name) && !cx.escapers.has(name))) return 'static';
   return importedNames(cx.program).has(name) ? 'static' : name === 'undefined' || name === 'Infinity' || name === 'NaN' ? 'static' : 'dynamic';
 }
 
@@ -172,6 +177,13 @@ function kindOf(raw: N, cx: Ctx): Kind {
       // `event.target.value`: what the visitor typed
       if (ch && ch.length >= 3 && /^(?:target|currentTarget)$/.test(ch[ch.length - 2]!) && ch[ch.length - 1] === 'value') return 'state';
       if (!n.computed && n.property.type === 'Identifier' && NUMERIC_PROP_RE.test(n.property.name)) return 'static';
+      // `error.message` / `err.stack` in a catch block or an error screen: the runtime's own text, not something a visitor writes.
+      if (!n.computed && n.property.type === 'Identifier' && /^(?:message|stack|name)$/.test(n.property.name)) {
+        const o = unwrap(n.object);
+        if (o.type === 'Identifier' && ERROR_NAME_RE.test(o.name) && !cx.override.has(o.name)) return 'static';
+      }
+      // `window.APP_CONFIG.title`, `CONFIG.brand`: a global settings object loaded from a local file
+      if (ch && ch.length >= 2 && (ch[0] === 'window' || ch[0] === 'globalThis') && CONFIG_GLOBAL_RE.test(ch[1]!)) return 'static';
       // Build-time configuration: `process.env.X`, `import.meta.env.X` are set by the deployer, not by a visitor.
       if (ch && ch[0] === 'process' && ch[1] === 'env') return 'static';
       if (isImportMetaEnv(n)) return 'static';
@@ -190,6 +202,11 @@ function kindOf(raw: N, cx: Ctx): Kind {
       const root = chainOf(callee)?.[0] ?? '';
       if (SANITIZER_NAME_RE.test(name) && (name !== 'encode' && name !== 'escape' ? true : SANITIZER_ROOT_RE.test(root) || root === name)) return 'static';
       if (/^sanitize|^purify$/i.test(name) && SANITIZER_ROOT_RE.test(root)) return 'static';
+      // A function in this file that maps & < > " ' to entities is an escaper, whatever its name.
+      if (callee.type === 'Identifier' && cx.escapers.has(callee.name)) return 'static';
+      // markdown-it created without `html: true`, or marked / parse called with `sanitize: true`: raw HTML in the input is escaped.
+      if (callee.type === 'MemberExpression' && callee.object.type === 'Identifier' && cx.safeMarkdown.has(callee.object.name) && /^(?:render|renderInline)$/.test(name)) return 'static';
+      if (/^(?:marked|parse|parseInline)$/.test(name) && /^(?:marked|parse|parseInline)$/.test(root || name) && n.arguments[1] && /\bsanitize(?:r)?\s*:\s*(?:true|\w)/.test(cx.source.slice(unwrap(n.arguments[1]).start, unwrap(n.arguments[1]).end))) return 'static';
       // KaTeX escapes everything it does not understand; only `trust: true` (or a trust callback) lets `\\href` / `\\htmlData` through.
       if (/^(?:renderToString|render)$/.test(name) && /^katex$/i.test(root) && !katexTrusts(n)) return 'static';
       // `useMemo(() => value, [deps])` is as safe as `value`; the dependency array is not part of the result.
@@ -233,6 +250,28 @@ function kindOf(raw: N, cx: Ctx): Kind {
       return 'dynamic';
   }
 }
+
+const CONFIG_GLOBAL_RE = /^(?:CONFIG|SETTINGS|CONSTANTS|I18N|TRANSLATIONS|LABELS|STRINGS|MESSAGES|THEME|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:CONFIG|SETTINGS|CONSTANTS|LABELS|STRINGS|TEXTS?|I18N|DATA))$/;
+const ERROR_NAME_RE = /^(?:err|error|ex|exc|exception)$/i;
+
+/** Find functions whose own text escapes HTML entities, and markdown-it style renderers created without `html: true`. */
+function scanHelpers(ast: N, source: string): { escapers: Set<string>; safeMarkdown: Set<string> } {
+  const escapers = new Set<string>();
+  const safeMarkdown = new Set<string>();
+  walk(ast.program ?? ast, (n) => {
+    if (n.type === 'FunctionDeclaration' && n.id && ESCAPES_RE.test(source.slice(n.start, Math.min(n.end, n.start + 600)))) escapers.add(n.id.name);
+    if (n.type === 'VariableDeclarator' && n.id?.type === 'Identifier' && n.init) {
+      const init = unwrap(n.init);
+      if (isFunctionNode(init) && ESCAPES_RE.test(source.slice(init.start, Math.min(init.end, init.start + 600)))) escapers.add(n.id.name);
+      if ((init.type === 'CallExpression' || init.type === 'NewExpression') && /^(?:markdownit|markdownIt|MarkdownIt)$/.test(calleeName(init) ?? (init.callee?.name ?? ''))) {
+        if (!/\bhtml\s*:\s*true\b/.test(source.slice(init.start, init.end))) safeMarkdown.add(n.id.name);
+      }
+    }
+    return undefined;
+  });
+  return { escapers, safeMarkdown };
+}
+const ESCAPES_RE = /&amp;|&lt;|&#0?39;|&quot;|&#x?[0-9a-f]+;/i;
 
 /** `katex.renderToString(x, { trust: true })` or a trust callback: untrusted LaTeX can then emit links / attributes. */
 function katexTrusts(call: N): boolean {
@@ -314,7 +353,8 @@ export function classifySinkValue(relPath: string, source: string, valueFrom: nu
       break;
     }
   }
-  const cx: Ctx = { chain: scopeChain(targetAnc, ast), program: ast, states: useStateMap(ast), override: new Map(), depth: 0, seen: new Set() };
+  const helpers = scanHelpers(ast, source);
+  const cx: Ctx = { chain: scopeChain(targetAnc, ast), program: ast, states: useStateMap(ast), override: new Map(), depth: 0, seen: new Set(), source, escapers: helpers.escapers, safeMarkdown: helpers.safeMarkdown };
   const k = kindOf(target, cx);
   return { source: k === 'static' ? 'static' : k === 'state' ? 'self' : 'other', element, jsonLd };
 }

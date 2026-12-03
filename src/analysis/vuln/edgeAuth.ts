@@ -7,6 +7,7 @@
  * a server-only env value) or a looked-up capability token (format check + DB lookup + expiry / revocation).
  */
 import { comparesSecretEnv } from './secretCompare';
+import { parseCached, unwrap, walk, type N } from '../web/taint';
 
 export const SERVICE_RE = /SERVICE_ROLE|serviceRole|service_role|SUPABASE_SERVICE_KEY|SUPABASE_SECRET_KEY|\bsb_secret_|supabaseAdmin\b|createAdminClient/;
 export const AUTH_CHECK_RE =
@@ -72,7 +73,7 @@ export function comparesSecretHeader(source: string): boolean {
   return false;
 }
 
-const GUARD_HELPER_NAME_RE = /^(?:(?:require|assert|ensure|guard|exigir|verify|authori[sz]e|authenticate)(?:[A-Z_]\w*)?|\w*[_]guard|\w*Guard|is\w*Caller|get\w*Caller|getCaller)$/;
+const GUARD_HELPER_NAME_RE = /^(?:(?:require|assert|ensure|guard|exigir|verify|authori[sz]e|authenticate)(?:[A-Z_]\w*)?|\w*[_]guard|\w*Guard|is\w*Caller|get\w*Caller|getCaller|is\w*Authori[sz]ed\w*|\w*(?:Cron|Job|Internal|Scheduler)Call(?:er)?|check\w*Auth\w*|validate\w*Request\w*|isCron\w*|has(?:Valid|Correct)\w*(?:Secret|Token|Key)\w*|isValid\w*(?:Secret|Token|Key)\w*)$/;
 const NOT_GUARD_NAME_RE = /rate|limit|quota|throttle|env|body|input|schema|param|valid(?:ate)?input|field|config|payload|json|string|number/i;
 const LOCAL_IMPORT_RE = /import\s+(?:type\s+)?(?:([A-Za-z_$][\w$]*)\s*,?\s*)?(?:\{([^}]*)\})?\s*from\s*['"`](\.{1,2}\/[^'"`]*)['"`]/g;
 
@@ -81,6 +82,7 @@ const LOCAL_IMPORT_RE = /import\s+(?:type\s+)?(?:([A-Za-z_$][\w$]*)\s*,?\s*)?(?:
  * Its body is in another file, but the name says it checks the caller (`require*`, `assert*`, `ensure*`, `guard*`, `exigir*`, `verify*`, `*_guard`, `is*Caller`, `get*Caller`).
  */
 export function callsImportedGuard(source: string): boolean {
+  const called = (n: string): boolean => new RegExp(`(?<![\\w$.])${n.replace(/\$/g, '\\$')}\\s*\\(`).test(source);
   for (const m of source.matchAll(LOCAL_IMPORT_RE)) {
     const names: string[] = [];
     if (m[1]) names.push(m[1]);
@@ -90,13 +92,59 @@ export function callsImportedGuard(source: string): boolean {
     }
     for (const n of names) {
       if (!GUARD_HELPER_NAME_RE.test(n) || NOT_GUARD_NAME_RE.test(n)) continue;
-      const calls = [...source.matchAll(new RegExp(`(?<![\\w$.])${n.replace(/\$/g, '\\$')}\\s*\\(`, 'g'))];
-      if (calls.length > 0) return true;
+      if (called(n)) return true;
     }
+  }
+  // A guard helper defined in the same file (`function isAuthorizedCronCall(req) {...}`) and called.
+  for (const m of source.matchAll(/(?:\bfunction\s+([A-Za-z_$][\w$]*)\s*\(|\b(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|[A-Za-z_$][\w$]*\s*=>))/g)) {
+    const n = m[1] ?? m[2]!;
+    if (!GUARD_HELPER_NAME_RE.test(n) || NOT_GUARD_NAME_RE.test(n) || !/^(?:is|has|check|validate|verify|require|assert|ensure|authori[sz]e|authenticate)/i.test(n)) continue;
+    if ([...source.matchAll(new RegExp(`(?<![\\w$.])${n.replace(/\$/g, '\\$')}\\s*\\(`, 'g'))].length >= 2) return true; // definition + at least one call
   }
   return false;
 }
 
+const DISABLED_RE = /\b(?:410|501|503)\b|disabled|deprecated|\bgone\b|removed|not implemented|retired|no longer|temporarily unavailable/i;
+const isFnNode = (n: N): boolean => !!n && (n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression');
+
+/**
+ * The entry handler returns a "disabled / gone / not implemented" response unconditionally before any logic (`return new Response('disabled', { status: 410 })`
+ * at the top level of the handler body, or an expression-bodied handler that only builds such a response). The code after it is dead.
+ */
+export function handlerDisabled(source: string, key = 'edge-handler'): boolean {
+  if (!DISABLED_RE.test(source)) return false;
+  const ast = parseCached(key, source);
+  if (!ast) return false;
+  const fns = new Map<string, N>();
+  const handlers: N[] = [];
+  walk(ast.program, (n) => {
+    if (n.type === 'FunctionDeclaration' && n.id) fns.set(n.id.name, n);
+    if (n.type === 'VariableDeclarator' && n.id?.type === 'Identifier' && n.init && isFnNode(unwrap(n.init))) fns.set(n.id.name, unwrap(n.init));
+    if (n.type === 'CallExpression') {
+      const c = unwrap(n.callee);
+      const nm = c.type === 'Identifier' ? c.name : c.type === 'MemberExpression' && !c.computed && c.property.type === 'Identifier' ? `${c.object?.name ?? ''}.${c.property.name}` : '';
+      if (nm === 'serve' || nm === 'Deno.serve' || nm === 'Bun.serve') {
+        const a = n.arguments.map(unwrap).filter((x: N) => isFnNode(x) || x.type === 'Identifier');
+        if (a.length) handlers.push(a[a.length - 1]);
+      }
+    }
+    if (n.type === 'ExportDefaultDeclaration') {
+      const d = unwrap(n.declaration);
+      if (isFnNode(d) || d.type === 'Identifier') handlers.push(d);
+    }
+  });
+  if (handlers.length !== 1) return false;
+  let h = handlers[0];
+  if (h.type === 'Identifier') h = fns.get(h.name);
+  if (!isFnNode(h)) return false;
+  const text = (n: N): string => source.slice(n.start, n.end);
+  if (h.body.type !== 'BlockStatement') return DISABLED_RE.test(text(h.body)) && /\bResponse\b/.test(text(h.body));
+  for (const st of h.body.body) {
+    if (st.type === 'ReturnStatement' && st.argument && DISABLED_RE.test(text(st.argument)) && /\bResponse\b|\bjson\b/.test(text(st.argument))) return true;
+    if (st.type === 'ReturnStatement' || st.type === 'ThrowStatement') return false;
+  }
+  return false;
+}
 
 /**
  * The Authorization header is read, but only to see that it is there: `if (!authHeader) return 401`, `authHeader?.startsWith('Bearer ')`,
@@ -210,7 +258,8 @@ const DESTROY_ALL_NAME_RE = /(?:^|[-_])(?:delete|destroy|wipe|purge|drop|truncat
 /** Paid model APIs: an unauthenticated function calling these with the owner's key lets anyone spend the owner's money. */
 const PAID_API_RE = /api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|api\.groq\.com|api\.mistral\.ai|api\.cohere\.(?:ai|com)|api\.deepseek\.com|openrouter\.ai|api\.together\.xyz|api\.perplexity\.ai|api\.replicate\.com|api\.x\.ai|api\.elevenlabs\.io|api\.stability\.ai|ai\.gateway\.lovable|\bnew\s+(?:OpenAI|Anthropic|GoogleGenerativeAI|GoogleGenAI|Groq|Mistral|Cohere|Replicate)\s*\(|\bfrom\s+['"](?:npm:)?(?:openai|@anthropic-ai\/sdk|@google\/generative-ai|@google\/genai)/i;
 const MAIL_API_RE = /api\.resend\.com|\bnew\s+Resend\s*\(|api\.sendgrid\.com|@sendgrid\/mail|api\.mailgun\.net|api\.postmarkapp\.com|api\.brevo\.com|api\.sendinblue\.com|nodemailer|api\.mailjet\.com/i;
-const MAIL_NAME_RE = /(?:^|[-_])(?:send|email|mail|invite|invitation|notify|notification)(?:$|[-_])/i;
+const SMS_PUSH_API_RE = /api\.twilio\.com|\bnew\s+Twilio\s*\(|\btwilio\s*\(|api\.onesignal\.com|fcm\.googleapis\.com|\bweb-?push\b|exp\.host\/--\/api\/v2\/push|api\.vonage\.com|rest\.nexmo\.com|api\.messagebird\.com|graph\.facebook\.com\/[^'"`\s]*messages|api\.telegram\.org\/bot|sns\.[\w-]+\.amazonaws\.com|\bSNSClient\b|\bPublishCommand\b/i;
+const MAIL_NAME_RE = /(?:^|[-_])(?:send|email|mail|invite|invitation|notify|notification|notifications|sms|push|whatsapp|text|message|alert)(?:$|[-_])/i;
 const REQ_BODY_DESTRUCT_RE = /(?:const|let|var)\s*\{([^}]*)\}\s*=\s*(?:await\s+)?(?:req|request)\.json\s*\(|(?:const|let|var)\s*\{([^}]*)\}\s*=\s*(?:body|payload|input)\b/g;
 
 /** Names of values the caller put in the request body (destructured from req.json(), or `body.x`). */
@@ -264,14 +313,34 @@ function touchesUserData(source: string): boolean {
 }
 
 function isMailRelay(name: string, source: string): boolean {
-  return MAIL_API_RE.test(source) && (MAIL_NAME_RE.test(name) || /\.emails\.send\s*\(/.test(source));
+  return ((MAIL_API_RE.test(source) || SMS_PUSH_API_RE.test(source)) && (MAIL_NAME_RE.test(name) || /\.emails\.send\s*\(/.test(source))) || (/^send[-_]/i.test(name) && /Deno\.env\.get|process\.env/.test(source) && /\bfetch\s*\(/.test(source) && relayFullyClientControlled(source));
 }
 
 /** Recipient and content both come straight from the request. */
 function relayFullyClientControlled(source: string): boolean {
   const names = [...bodyNames(source)].map((n) => n.replace(/^\w+\./, ''));
   const has = (re: RegExp) => names.some((n) => re.test(n));
-  return has(/^(?:to|recipient|recipients|email|to_?email|emails)$/i) && has(/^(?:subject|html|body|text|message|content)$/i);
+  return has(/^(?:to|recipient|recipients|email|to_?email|emails|phone|to_?phone|phone_?number|mobile|number|to_?number|device_?tokens?|push_?tokens?|player_?ids?|fcm_?tokens?|chat_?id)$/i) && has(/^(?:subject|html|body|text|message|content|title|notification|template|data)$/i);
+}
+
+function balancedCall(source: string, open: number): string {
+  let depth = 0;
+  for (let i = open; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '(') depth++;
+    else if (ch === ')' && --depth === 0) return source.slice(open, i + 1);
+  }
+  return source.slice(open, open + 400);
+}
+
+/** A database call (filter, write or rpc) whose arguments include a value the caller sent (request body field, query-string value). */
+function clientDrivenDb(source: string): boolean {
+  const names = [...bodyNames(source)].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const reqRe = new RegExp(`\\b(?:body|payload|input)\\b|searchParams|\\breq(?:uest)?\\.(?:json|formData)\\s*\\(${names.length ? `|(?<![\\w$.])(?:${names.join('|')})(?![\\w$])` : ''}`);
+  for (const m of source.matchAll(/\.(?:eq|neq|in|match|insert|update|upsert|delete|rpc|filter|or|ilike|like|contains)\s*\(/g)) {
+    if (reqRe.test(balancedCall(source, m.index! + m[0].length - 1))) return true;
+  }
+  return false;
 }
 
 export type EdgeAuthKind = 'no-auth' | 'token-vending' | 'token-gated';
@@ -302,6 +371,7 @@ export function edgeAuthVerdict(name: string, source: string, requireServe = tru
   if (!service && !usesSecrets) return null;
   const g = detectGuards(source);
   if (g.any) return null;
+  if (handlerDisabled(source, `edge-verdict:${name}`)) return { kind: 'no-auth', severity: 'info', service, writes: false, secrets, reason: 'disabled' };
   // a forwarded caller JWT keeps queries under RLS as the caller
   if (!service && /global\s*:\s*\{\s*headers\s*:\s*\{\s*Authorization/i.test(source) && /\.from\s*\(/.test(source)) return null;
   const dbWrites = DB_WRITE_RE.test(source);
@@ -313,8 +383,10 @@ export function edgeAuthVerdict(name: string, source: string, requireServe = tru
   if (vends) return { kind: 'token-vending', severity: publicName && !/token|auth|session|login|credential/i.test(name) ? 'warning' : 'critical', service, writes, secrets };
   const publicFlow = PUBLIC_FLOW_NAME_RE.test(name) && (ONE_TIME_INPUT_RE.test(source) || RATE_LIMIT_RE.test(source));
   if (publicName) return { kind: 'no-auth', severity: 'info', service, writes, secrets, publicFlow };
+  // A send-email / send-sms / send-notification function whose recipient and content come from the request is an open relay, whatever its sign-up-sounding name says.
+  const openRelay = !HARD_PUBLIC_NAME_RE.test(name) && isMailRelay(name, source) && relayFullyClientControlled(source) && !RATE_LIMIT_RE.test(source);
   // a public-by-design endpoint (callback / unsubscribe / webhook by name, or a public flow reading an opaque one-time token) is a review item
-  if (HARD_PUBLIC_NAME_RE.test(name) || publicFlow || OPAQUE_TOKEN_INPUT_RE.test(source)) return { kind: 'no-auth', severity: 'info', service, writes, secrets, publicFlow };
+  if (!openRelay && (HARD_PUBLIC_NAME_RE.test(name) || publicFlow || OPAQUE_TOKEN_INPUT_RE.test(source))) return { kind: 'no-auth', severity: 'info', service, writes, secrets, publicFlow };
   const guest = GUEST_FLOW_NAME_RE.test(name) || LEAD_NAME_RE.test(name);
   const protections = publicProtections(source);
   const paidApi = secrets.length > 0 && PAID_API_RE.test(source);
@@ -335,13 +407,16 @@ export function edgeAuthVerdict(name: string, source: string, requireServe = tru
     reason = 'client-keyed';
   } else if (relay) {
     // an open mail relay: critical only when recipient and content are fully caller-controlled and nothing limits it
-    const open = relayFullyClientControlled(source) && protections.length === 0;
+    const open = (relayFullyClientControlled(source) || (service && clientDrivenDb(source))) && protections.length === 0;
     severity = open ? 'critical' : 'warning';
     reason = 'mail-relay';
   } else if (protections.length > 0 || (CLEANUP_NAME_RE.test(name) && !touchesUserData(source)) || guest) {
     severity = 'warning';
-  } else if (service) severity = writes ? 'critical' : 'warning';
-  else severity = dbWrites || (upstreamWrite && BODY_RE.test(source)) ? 'critical' : 'warning';
+  } else if (service) {
+    // a service-role write with no caller check is critical (read-only stays a warning); a client-keyed lookup is the clearest proof
+    severity = writes ? 'critical' : 'warning';
+    if (clientDrivenDb(source)) reason = 'client-keyed';
+  } else severity = dbWrites || (upstreamWrite && BODY_RE.test(source)) ? 'critical' : 'warning';
   if (!reason && AUTH_HEADER_RE.test(source) && authHeaderPresenceOnly(source)) reason = 'presence-only';
   return { kind: 'no-auth', severity, service, writes, secrets, protections, reason };
 }

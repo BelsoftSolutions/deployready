@@ -1,0 +1,11 @@
+{
+  "description": "An unauthenticated send-sms function with a caller-chosen number and message is critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}
