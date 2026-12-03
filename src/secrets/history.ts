@@ -105,7 +105,8 @@ interface Hit {
   value: string;
 }
 
-const skipPath = (rel: string): boolean => isTestPath(rel) || isExamplePath(rel) || isEnvTemplate(rel) || isEnvTemplateName(rel) || isTestishFileName(rel);
+const DATA_DIR_RE = /(?:^|\/)(?:traces?|fixtures?|samples?|snapshots?|testdata|mocks?|dumps?|recordings?|cassettes)\//i;
+const skipPath = (rel: string): boolean => DATA_DIR_RE.test(rel) || isTestPath(rel) || isExamplePath(rel) || isEnvTemplate(rel) || isEnvTemplateName(rel) || isTestishFileName(rel);
 
 /** Does the working tree still contain this exact secret in this file? Then the regular scan owns the finding. */
 function stillInHead(root: string, file: string, value: string): boolean {

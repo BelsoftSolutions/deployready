@@ -107,7 +107,7 @@ describe('git history secrets', () => {
   });
   it('parser skips test paths and dummy values', () => {
     const p = new HistoryParser();
-    for (const l of ['\x01abc1234', '+++ b/tests/a.test.js', `+const k = "${SECRETKEY}";`]) p.feed(l);
+    for (const l of ['\x01abc1234', '+++ b/tests/a.test.js', `+const k = "${SECRETKEY}";`, '+++ b/traces/app.json', `+  "apiKey": "${SECRETKEY}",`]) p.feed(l);
     expect(p.hits).toHaveLength(0);
   });
 });
