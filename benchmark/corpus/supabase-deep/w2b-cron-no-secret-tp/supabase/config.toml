@@ -1,0 +1,4 @@
+project_id = "demo"
+
+[functions.nightly-rollup]
+verify_jwt = false

@@ -147,6 +147,15 @@ function isBrowserModule(relPath: string, source: string): boolean {
   return /\.[jt]sx$/i.test(relPath) && /\bfrom\s+['"]react['"]/.test(source) && !/\bimport\s+['"]server-only['"]/.test(source) && /(?:^|\/)(?:components|hooks|views|src\/(?:pages|App))/.test(relPath);
 }
 
+/** A local CLI / maintenance script: shebang or process.argv, no browser globals, no React / use-client, not a UI module. Never shipped to a browser. */
+function isCliScript(relPath: string, source: string): boolean {
+  if (!/\.[cm]?[jt]s$/i.test(relPath)) return false;
+  if (!/^#!.*\b(?:node|deno|bun|tsx|ts-node)\b/.test(source) && !/\bprocess\.argv\b|\bDeno\.args\b|\bBun\.argv\b/.test(source)) return false;
+  if (/^\s*['"]use client['"]|\bwindow\.|\bdocument\.|\blocalStorage\b|\bimport\.meta\.env\b|from\s+['"]react['"]/m.test(source)) return false;
+  // the key is read from the environment, not written in the file
+  return !/\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.|\bsb_secret_[A-Za-z0-9]/.test(source);
+}
+
 const CLIENT_SERVICE_ROLE_RE = /\b(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC)_[A-Z0-9_]*SERVICE_ROLE/;
 
 /** True when the match sits in prose (JSX text, or a string/template whose text contains whitespace). */
@@ -1563,6 +1572,7 @@ const GENERIC_RULES: LineRule[] = [
           SERVER_PATH_RE.test(relPath) ||
           isTestPath(relPath) ||
           isScriptPath(relPath) ||
+          isCliScript(relPath, source) ||
           NON_BROWSER_PATH_RE.test(relPath) ||
           isEnvValidationFile(relPath, source))),
     // A service_role key behind a NEXT_PUBLIC_/VITE_ name is inlined into the public bundle: that is a leak, not a review item.

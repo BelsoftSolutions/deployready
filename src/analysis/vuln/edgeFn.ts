@@ -7,24 +7,12 @@
  * Public-by-design names (webhook, cron, callback, ...) are downgraded; CORS `*` next to a service-role client is called out.
  */
 import type { Finding } from '../../types';
-import { comparesSecretEnv } from './secretCompare';
+import { SERVICE_RE, edgeAuthVerdict, type EdgeAuthVerdict } from './edgeAuth';
 import { webFinding } from '../web/common';
 import { isJsPath, isTainted, lineOf, parseCached, scopeChain, snippet, unwrap, walk, calleeName, type N } from '../web/taint';
 import { hasValueGuard } from './common';
 
 const FN_RE = /(?:^|\/)supabase\/functions\/([^/]+)\/(?!.*__tests__)[^/]+\.(?:[cm]?[jt]sx?)$/;
-const SERVICE_RE = /SERVICE_ROLE|serviceRole|service_role|SUPABASE_SERVICE_KEY|supabaseAdmin\b|createAdminClient/;
-const AUTH_CHECK_RE =
-  /\.auth\.getUser\s*\(|\.auth\.getClaims\s*\(|\bgetUser\s*\(\s*(?:token|jwt)|\bjwtVerify\s*\(|\bjwt\.verify\s*\(|\bverify\s*\(\s*(?:token|jwt)|constructEvent(?:Async)?\s*\(|\bwebhooks?\.|timingSafeEqual|svix|\bverifySignature|crypto\.subtle\.(?:verify|sign)|\bhmac\b|createHmac|x-webhook-secret|webhook[-_]?secret|cron[-_]?secret|CRON_SECRET|x-cron|x-signature|stripe-signature|x-hub-signature|x-supabase-signature|x-shopify-hmac|WEBHOOK_SECRET|INTERNAL_SECRET|API_SECRET|\bgetSession\s*\(|auth\.admin\.getUserById|verifyAuth|requireAuth|authenticate\w*\s*\(|checkAuth|assertUser|getAuthUser|requireUser|\brequire(?:Admin|Moderator|Staff|Auth|User|Role|Mobile|Service|Session|Client|Caller|Org)\w*\s*\(|(?:Admin|Auth|Role|Permission)Guard|\bverif(?:y|icar)\w*(?:token|jwt|auth)\w*\s*\(|\b(?:protect|authorize|authorise)\w*\s*\(|isAuthenticated|ensureLoggedIn|withAuth|checkPermission|assertAdmin/i;
-/** The caller's Authorization header is read at all: the function does some check of its own (a service-key compare, a custom token). */
-const AUTH_HEADER_RE = /headers\.get\(\s*['"]authorization['"]\s*\)|headers\.get\(\s*['"]x-(?:api|service|internal)[-\w]*key['"]\s*\)|\.headers\s*\[\s*['"]authorization['"]\s*\]/i;
-const INTERNAL_NAME_RE = /(?:log|monitor|track|analytic|metric|audit|queue|worker|job|notif|digest|refresh|cleanup|expire|detect|sync|diagnostic|health|validation|chat|widget|search|analy[sz]|generat|summar|embed|extract|fetch|gemini|openai|vector|agent|scrap|translate|reset|forgot|otp|magic)/i;
-/** A privileged write: update / delete / upsert, auth.admin, a money- or role-named rpc, or an insert into an account-like table. */
-const PRIV_WRITE_RE = /\.(?:update|delete|upsert)\s*\(|auth\.admin\.|\.rpc\s*\(\s*['"][^'"]*(?:credit|balance|admin|role|grant|deduct|payment|subscri|refund)|\.from\(\s*['"](?:profiles?|users?|credits?|payments?|orders?|subscriptions?|roles?|wallets?|transactions?|accounts?)['"]\s*\)\s*\.insert/i;
-const BODY_RE = /\breq(?:uest)?\.(?:json|formData|text)\s*\(|searchParams\.get\(/;
-const FORWARDS_AUTH_RE = /global\s*:\s*\{\s*headers\s*:\s*\{\s*Authorization/i;
-const PUBLIC_NAME_RE = /(?:webhook|callback|cron|schedule|health|ping|public|unsubscribe|oauth|redirect|stripe|hook|sign-?up|waitlist|subscribe|contact|track|pixel|og-|image|sitemap|rss|feed|cleanup|sync)/i;
-const WRITE_RE = /\.(?:insert|update|delete|upsert)\s*\(|\.rpc\s*\(|auth\.admin\.|\.storage\b[\s\S]{0,60}\.(?:upload|remove)\s*\(/;
 const CORS_STAR_RE = /Access-Control-Allow-Origin['"]?\s*[:,]\s*['"]\*['"]|'Access-Control-Allow-Origin'\s*:\s*'\*'/;
 
 function lineOfRe(source: string, re: RegExp): number {
@@ -32,39 +20,75 @@ function lineOfRe(source: string, re: RegExp): number {
   return m ? source.slice(0, m.index).split('\n').length : 1;
 }
 
-export function edgeFunctionNoAuth(relPath: string, source: string): Finding[] {
-  const m = FN_RE.exec(relPath);
-  if (!m || m[1]!.startsWith('_')) return [];
-  if (!isJsPath(relPath) || !/\bDeno\.serve\b|\bserve\s*\(/.test(source)) return [];
-  if (!SERVICE_RE.test(source) || !/createClient\s*\(/.test(source)) return [];
-  if (AUTH_CHECK_RE.test(source) || AUTH_HEADER_RE.test(source) || comparesSecretEnv(source)) return [];
-  if (/(?:^|\n)\s*import[^\n]*['"]\.\.?\/(?:_shared|\.\.\/_shared)/.test(source) && /\b(?:auth|guard|verify)\w*\s*\(/i.test(source)) return [];
-  const name = m[1]!;
-  const writes = WRITE_RE.test(source);
-  const publicName = PUBLIC_NAME_RE.test(name);
-  const star = CORS_STAR_RE.test(source);
-  // critical: a privileged write driven by a request body, on an endpoint whose name does not look like a background / logging job
-  const severity = publicName ? 'info' : PRIV_WRITE_RE.test(source) && BODY_RE.test(source) && !INTERNAL_NAME_RE.test(name) ? 'critical' : 'warning';
-  const line = lineOfRe(source, SERVICE_RE);
-  return [
-    webFinding({
-      rule: 'edge-function-no-auth',
-      title: `Edge Function "${name}" uses the service-role key and never checks who is calling`,
-      severity,
+/** Finding for one verdict (shared by the file-level check here and the config.toml check in supabase/edgeFunctions.ts). */
+export function edgeAuthFinding(name: string, relPath: string, line: number, evidence: string | undefined, v: EdgeAuthVerdict, star: boolean, extra = ''): Finding {
+  const url = `/functions/v1/${name}`;
+  const secretsText = v.secrets.length ? ` (it reads ${v.secrets.slice(0, 3).join(', ')} from the environment)` : '';
+  if (v.kind === 'token-vending') {
+    return webFinding({
+      rule: 'edge-function-token-vending',
+      title: `Edge Function "${name}" hands out access tokens minted with your app secrets to any caller`,
+      severity: v.severity,
       file: relPath,
       line,
       description:
-        `Anyone who has your public anon key (it ships in your web app) can call /functions/v1/${name} and the function will ${writes ? 'change' : 'read'} data with the service-role key, which bypasses every RLS policy. ` +
-        'Nothing in the function checks the caller (no supabase.auth.getUser(), no JWT verification, no webhook signature or shared secret).' +
-        (star ? ' It also answers CORS preflights for any origin (*), so any web page can drive it from a visitor\'s browser.' : '') +
-        (publicName ? ' The name suggests a public endpoint (webhook, cron, callback), so this is a review item.' : ''),
+        `Anyone with your public anon key (it ships in your web app) can call ${url} and receive a working credential obtained with the app's own client secret${secretsText}. ` +
+        'The function never checks who is asking, so the token (and everything it unlocks in the third-party service) is available to every visitor and bot.' +
+        extra,
       recommendation:
-        "Authenticate inside the function before using the admin client: create a client with the caller's Authorization header (global: { headers: { Authorization: req.headers.get('Authorization')! } }), call auth.getUser(), return 401 when there is no user, and scope every query to that user's id. For webhooks, verify the provider's signature; for cron, compare a shared secret.",
+        "Require a signed-in user first (const { data: { user } } = await supabase.auth.getUser(); if (!user) return 401), scope the token to that user's own resource and the shortest lifetime, and rate limit the endpoint. Better, make the upstream call on the server and never return the app-level token to the browser.",
       cwe: 'CWE-306',
       owasp: 'A07:2025',
-      evidence: source.split('\n')[line - 1]?.trim().slice(0, 140),
-    }),
-  ];
+      evidence,
+    });
+  }
+  if (v.kind === 'token-gated') {
+    return webFinding({
+      rule: 'edge-function-token-gated',
+      title: `Edge Function "${name}" is public but gated by a looked-up token`,
+      severity: 'info',
+      file: relPath,
+      line,
+      description:
+        `${url} can be called without signing in, but it validates a request token against the database and checks expiry or revocation before acting, which is a capability check rather than a missing auth check. ` +
+        'Confirm the token is long and random (128+ bits), single purpose, and that the endpoint is rate limited so tokens cannot be guessed or the lookup abused.' +
+        extra,
+      recommendation: 'Add rate limiting (per IP and per token), return the same error for unknown, expired and revoked tokens, and keep tokens out of logs.',
+      cwe: 'CWE-306',
+      owasp: 'A07:2025',
+      evidence,
+    });
+  }
+  const what = v.service ? 'with the service-role key, which bypasses every RLS policy' : `with your server-side secrets${secretsText}`;
+  return webFinding({
+    rule: 'edge-function-no-auth',
+    title: v.service ? `Edge Function "${name}" uses the service-role key and never checks who is calling` : `Edge Function "${name}" calls other services with your secrets and never checks who is calling`,
+    severity: v.severity,
+    file: relPath,
+    line,
+    description:
+      `Anyone who has your public anon key (it ships in your web app, and it satisfies verify_jwt = true) can call ${url} and the function will ${v.writes ? 'change data or call upstream services' : 'read data or call upstream services'} ${what}. ` +
+      'Nothing in the function checks the caller (no supabase.auth.getUser() or getSession(), no JWT verification, no webhook signature, no shared-secret header, no looked-up token).' +
+      (star ? " It also answers CORS preflights for any origin (*), so any web page can drive it from a visitor's browser." : '') +
+      extra,
+    recommendation:
+      "Authenticate inside the function before using the secrets: create a client with the caller's Authorization header (global: { headers: { Authorization: req.headers.get('Authorization')! } }), call auth.getUser(), return 401 when there is no user, and scope every query to that user's id. For webhooks, verify the provider's signature; for cron, compare a shared-secret header with a server-only env value; for public links, look up an unexpired, revocable token.",
+    cwe: 'CWE-306',
+    owasp: 'A07:2025',
+    evidence,
+  });
+}
+
+export function edgeFunctionNoAuth(relPath: string, source: string): Finding[] {
+  const m = FN_RE.exec(relPath);
+  if (!m || m[1]!.startsWith('_')) return [];
+  if (!isJsPath(relPath)) return [];
+  if (/(?:^|\n)\s*import[^\n]*['"]\.\.?\/(?:_shared|\.\.\/_shared)/.test(source) && /\b(?:auth|guard|verify)\w*\s*\(/i.test(source)) return [];
+  const name = m[1]!;
+  const v = edgeAuthVerdict(name, source);
+  if (!v) return [];
+  const line = lineOfRe(source, v.service ? SERVICE_RE : /Deno\.env\.get|process\.env/);
+  return [edgeAuthFinding(name, relPath, line, source.split('\n')[line - 1]?.trim().slice(0, 140), v, CORS_STAR_RE.test(source))];
 }
 
 const QUERY_BUILDER_METHODS = new Set(['or', 'filter', 'not', 'match']);

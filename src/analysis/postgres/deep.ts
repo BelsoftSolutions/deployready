@@ -324,6 +324,8 @@ function bodyChecksCaller(body: string): boolean {
     // A credential check that raises before anything else runs (`if not public.verify_admin_pin(_pin) then raise ...`).
     /\bif\s+(?:not\s+)?\(?\s*[\w.]*(?:verify|validate|check|authenticate)_\w*(?:pin|password|passcode|token|secret|admin|key|code|access)\w*\s*\([^;]{0,120}\bthen\s+(?:raise|return\s+(?:false|null))/i.test(body) ||
     /\b(?:public\.)?(?:is_admin|is_super_?admin|is_org_admin|is_staff|has_role|has_permission|has_any_role|user_has_role|require_(?:admin|role)|is_service_role)\w*\s*\(|\bcheck_(?:admin|role|permission)s?\s*\(/i.test(body) ||
+    // An admin predicate in any naming (`if not public.is_current_user_admin() then raise exception ...`, `has_admin_access()`).
+    /\bif\s+(?:not\s+)?\(?\s*[\w.]*(?:is|has|check)_(?!\w*exist)\w*(?:admin|staff|moderator|superuser|super_user)\w*\s*\([^;]{0,120}\bthen\s+(?:raise|return)/i.test(body) ||
     // An org / tenant membership helper that resolves the caller (`get_user_org_id()`, `is_org_member(org)`, `has_org_access(org)`, `current_org()`).
     /\b(?:\w+\.)?(?:get_(?:user|my|current)_?\w*(?:org|tenant|workspace|team|company|account|business|branch)\w*|(?:current|my|user)_(?:org|tenant|workspace|team|company|client|user|staff|member|customer|profile|account|employee|business|branch)\w*|(?:is|has|can)_\w*(?:member|org|tenant|workspace|team)\w*|\w*(?:member_of|belongs_to|has_(?:org|tenant|team)_access)\w*)\s*\(/i.test(body) ||
     // A `require_*` / `assert_*` helper (`staff_require_superadmin(...)`, `assert_caller_is_owner()`): it raises unless the caller qualifies.
