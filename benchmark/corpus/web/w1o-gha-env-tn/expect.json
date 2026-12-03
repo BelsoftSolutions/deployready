@@ -1,0 +1,4 @@
+{
+  "description": "PR title passed through env, not pasted into the script",
+  "expected": [{ "rule": "gha-script-injection", "present": false }]
+}

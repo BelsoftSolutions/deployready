@@ -12,6 +12,8 @@
  */
 import { classifySinkValue } from './xssSource';
 import { allInterpolationsLiteralBacked, callArgsAreConstant, interpolationsOf } from './literalGuards';
+import { isTestishFileName } from '../utils/fixtureNames';
+import { allHolesEnvOrConstant, allSqlHolesTrusted, isNonShellExec, isReturnedSqlBuilder } from './sqlTrust';
 import type { Category, Severity } from '../types';
 import type { CodeContext, TextSpan } from './codeContext';
 import { isScriptPath, isTestPath } from '../utils/pathContext';
@@ -471,6 +473,8 @@ const PY_CLIENT_SCRAPER_RE = /\b(?:requests|httpx|bs4|BeautifulSoup|scrapy|selen
 const DEV_BRANCH_RE = /\b(?:if|elif)\b[^\n]*(?:\bDEBUG\b|\bdebug\b|\bdev(?:elopment)?\b|\blocal\b|\btesting\b|not\s+(?:prod|production))/;
 function refineDevOnlySecretKey({ source, lineNo, relPath }: RuleContext): RuleRefinement | undefined {
   const note = { severity: 'warning' as const, title: 'Hardcoded SECRET_KEY used only in a development / DEBUG branch (make sure production sets its own)' };
+  // A test module (`tests.py`, `test-imports.py`) configures settings for the test run, never for a deployment.
+  if (isTestishFileName(relPath)) return { severity: 'info', title: 'Hardcoded SECRET_KEY in a test module (not deployed)' };
   if (/(?:^|\/)(?:settings\/)?(?:dev|local|development|debug)[\w.]*\.py$/i.test(relPath)) return note;
   const lines = source.split('\n');
   const indent = (l: string): number => l.length - l.trimStart().length;
@@ -534,8 +538,13 @@ const JS_RULES: LineRule[] = [
     re: /\b(?:exec|execSync|spawnSync)\s*\(\s*[`'"][^`'"]*\$\{/,
     exts: JS,
     // A build / release / CI helper runs with the maintainer's own argv, env and constants. Only request-derived data makes it a hole.
+    // A database handle's exec() runs SQL, and a command made only of constants / server env values has nothing to inject.
     refine: (c) =>
-      (isScriptPath(c.relPath) || ROOT_SCRIPT_RE.test(c.relPath)) && !REQUEST_DATA_RE.test(c.line)
+      isNonShellExec(c.line, c.source) || (!REQUEST_DATA_RE.test(c.line) && allInterpolationsLiteralBacked(c.source, c.line))
+        ? { skip: true }
+        : !REQUEST_DATA_RE.test(c.line) && allHolesEnvOrConstant(c.source, c.line)
+        ? { severity: 'info', title: 'Shell command built from the server\'s own environment (set by whoever deploys it, not by a visitor)' }
+        : (isScriptPath(c.relPath) || ROOT_SCRIPT_RE.test(c.relPath)) && !REQUEST_DATA_RE.test(c.line)
         ? { severity: 'info', title: 'Shell command built from variables in a build / release script (values come from the maintainer, not a visitor)' }
         : undefined,
     owasp: 'A05:2025',
@@ -950,6 +959,11 @@ function pyEnclosingDef(source: string, lineNo: number): string {
 function refinePySqlFstring(c: RuleContext): RuleRefinement | undefined {
   const exprs = pyFstringExprs(c.line, c.index);
   if (!exprs || exprs.length === 0) return undefined;
+  // Text handed to a SQL parser (sqlglot.parse_one / transpile) is parsed, never executed, and a value that went through an identifier-quoting helper is not a string a caller can break out of.
+  const callWindow = c.source.split('\n').slice(Math.max(0, c.lineNo - 3), c.lineNo).join('\n');
+  if (/\bsqlglot\.(?:parse_one|parse|transpile)\s*\(\s*$|\bparse_one\s*\(\s*$|\bsqlglot\.(?:parse_one|parse|transpile)\s*\(\s*f["']/m.test(callWindow)) return { skip: true };
+  const bare = exprs.map((e) => e.trim());
+  if (bare.every((e) => /^[A-Za-z_]\w*$/.test(e) && new RegExp(`^\\s*${e}\\s*=\\s*(?:\\w+\\.)*(?:quote|escape|format_ident|sanitize)\\w*\\(`, 'm').test(c.source) && !new RegExp(`^\\s*${e}\\s*=\\s*(?!(?:\\w+\\.)*(?:quote|escape|format_ident|sanitize))`, 'm').test(c.source))) return { skip: true };
   // `{table}` / `{', '.join(cols)}` where every name is fixed by the code (a constant mapping, a literal loop): nothing to inject.
   const names = exprs.flatMap((e) => (PY_CONST_EXPR_RE.test(e) || PY_PLACEHOLDERS_EXPR_RE.test(e) || PY_QUOTED_IDENT_EXPR_RE.test(e) ? [] : e.replace(/(['"]).*?\1/g, ' ').match(/\b[A-Za-z_]\w*\b/g) ?? []));
   const idents = names.filter((n) => !/^(?:join|len|str|int|map|list|sorted|for|in|if|else|f|self|not|and|or)$/.test(n));
@@ -1488,13 +1502,14 @@ const GENERIC_RULES: LineRule[] = [
       (c.cc !== null && !sqlStringIsBuilt(c)) ||
       (JS_FAMILY_RE.test(c.relPath) && allInterpolationsLiteralBacked(c.source, c.line)) ||
       (JS_FAMILY_RE.test(c.relPath) && onlyCodeIdentifierHoles(c)) ||
+      (JS_FAMILY_RE.test(c.relPath) && allSqlHolesTrusted(c.source, c.line)) ||
       (/\.py$/i.test(c.relPath) && pyConcatAllFixed(c)),
     // Critical only when a value from outside reaches the string (a request read, or a function parameter that a caller can fill);
     // a string built from the program's own constants and state is the same bad habit but nobody visible controls it.
     refine: (c) =>
       JS_FAMILY_RE.test(c.relPath) && FILE_WRITE_RE.test(c.source) && !isSqlCallText(c) && !PARAMETERIZED_CALL_RE.test(c.line)
         ? { severity: 'info', title: 'SQL text generated into a file by a script (nothing is run here; check the generated code)' }
-        : JS_FAMILY_RE.test(c.relPath) && !sqlHasVisibleInput(c)
+        : JS_FAMILY_RE.test(c.relPath) && (!sqlHasVisibleInput(c) || isReturnedSqlBuilder(c.source, c.line))
         ? { severity: 'warning', title: 'SQL query built by string interpolation (no request-derived value visible: use bound parameters)' }
         : undefined,
     owasp: 'A05:2025',

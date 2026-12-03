@@ -1,0 +1,4 @@
+{
+  "description": "Identifiers pass through a quoting helper, limit is a number",
+  "expected": [{ "rule": "sql-injection", "present": false }]
+}

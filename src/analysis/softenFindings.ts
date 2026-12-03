@@ -10,6 +10,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { Finding } from '../types';
+import { isTestPath } from '../utils/pathContext';
+import { isTestishFileName } from '../utils/fixtureNames';
 
 const JWT_RE = /\beyJ[\w-]{5,}\.(eyJ[\w-]{5,})\.[\w-]{10,}/g;
 
@@ -102,6 +104,52 @@ function note(f: Finding, severity: Finding['severity'], text: string): void {
   f.description = `${f.description} Note: ${text}`;
 }
 
+
+/** `.env.test`, `.env.ci`: environment files for the test / CI run. */
+const TEST_ENV_RE = /(?:^|\/)\.env\.(?:test|testing|ci|e2e)(?:\.[\w-]+)?$/i;
+/** A value in the shape of a live provider credential (not a placeholder): stays critical even in test code. */
+const LIVE_KEY_LINE_RE = /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}|\bAKIA(?!IOSFODNN7EXAMPLE)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[abprs]-[A-Za-z0-9-]{20,}/;
+/** Firebase / Google client configuration shipped inside every app build: an identifier, not a secret. */
+const FIREBASE_CLIENT_FILE_RE = /(?:^|\/)(?:google-services\.json|GoogleService-Info\.plist)$/;
+/** The public Azure Storage emulator (Azurite) account: its name and key are published in Microsoft's documentation. */
+const AZURITE_RE = /devstoreaccount1|Eby8vdM02xNOcqFlqUwJ/;
+/** Object-store / database services started in a compose file for local development, with their documented default or example credentials. */
+const COMPOSE_DEV_CRED_RE = /\bMINIO_(?:ROOT_(?:USER|PASSWORD)|ACCESS_KEY|SECRET_KEY)\b|\bminioadmin\b|AKIAIOSFODNN7EXAMPLE|wJalrXUtnFEMI[\w/+]*EXAMPLEKEY|\b(?:POSTGRES|MYSQL|MARIADB|MONGO\w*|REDIS|RABBITMQ)_\w*PASS(?:WORD)?\s*[:=]\s*['"]?(?:postgres|password|root|admin|example|secret|test|dev|changeme|guest)['"]?\s*$/i;
+/** Folders for developer machines only (local stacks, dev signing keys). */
+const DEV_DIR_RE = /(?:^|\/)(?:dev|devel|\.devcontainer)\//i;
+
+/** Demotions for a hardcoded-secret finding whose file or value says it is a fixture, an emulator default or a client config. Returns true when handled. */
+function softenSecretByContext(f: Finding, line: string, nextLine: string): boolean {
+  const file = f.file ?? '';
+  if (FIREBASE_CLIENT_FILE_RE.test(file)) {
+    note(f, 'info', 'this is the Firebase / Google client configuration that ships inside every app build; its API key identifies the project and is restricted through Firebase rules and API key restrictions, it is not a server secret.');
+    return true;
+  }
+  if (AZURITE_RE.test(line)) {
+    note(f, 'info', 'this is the account name and key of the public Azure Storage emulator (Azurite), published in Microsoft\'s documentation; it only works against a local emulator.');
+    return true;
+  }
+  if (/PRIVATE KEY-----/.test(line) && (/PRIVATE KEY-----(?:\\n|\s)*\.\.\./.test(line) || (/PRIVATE KEY-----\s*[",']?\s*,?\s*$/.test(line) && /^\s*(?:\.\.\.|…)/.test(nextLine)))) {
+    note(f, 'info', 'a private-key header followed by an ellipsis is documentation text, not a key.');
+    return true;
+  }
+  if (isTestPath(file) || isTestishFileName(file) || TEST_ENV_RE.test(file)) {
+    // A value shaped like a live provider key stays critical even here (a real key pasted into a test is still leaked).
+    if (LIVE_KEY_LINE_RE.test(line)) return false;
+    note(f, 'info', 'in test code or a test environment file (not deployed), so a value here is a fixture. Check it is not a real credential.');
+    return true;
+  }
+  if (LOCAL_DEV_FILE_RE.test(file) && COMPOSE_DEV_CRED_RE.test(line.trim()) && !LIVE_KEY_LINE_RE.test(line)) {
+    note(f, 'info', 'a documented default / example credential for a local development service started by this file (object storage or database). Use real secrets from the environment in production.');
+    return true;
+  }
+  if (DEV_DIR_RE.test(file) && /\.(?:key|pem|p12|pfx|gpg|asc)$/i.test(file)) {
+    note(f, 'info', 'in a developer-environment folder (dev/): usually a throwaway key for a local stack. Confirm it is not used anywhere that is deployed.');
+    return true;
+  }
+  return false;
+}
+
 export function softenFindings(projectPath: string, sources: Map<string, string>, findings: Finding[]): void {
   let docs: string | undefined;
   const lineOf = (f: Finding): string => sources.get(f.file ?? '')?.split('\n')[(f.line ?? 1) - 1] ?? '';
@@ -109,6 +157,8 @@ export function softenFindings(projectPath: string, sources: Map<string, string>
     if (!f.file || f.severity === 'info') continue;
     if (f.rule === 'hardcoded-secret' && f.severity === 'critical') {
       const line = lineOf(f);
+      const nextLine = sources.get(f.file)?.split('\n')[f.line ?? 1] ?? '';
+      if (softenSecretByContext(f, line, nextLine)) continue;
       if (allJwtsExpired(line) && !(line.replace(JWT_STRIP_RE, ' ').match(/\b(?:sk_live|AKIA[0-9A-Z]{12}|gh[pousr]_\w{20})/))) {
         note(f, 'info', 'the token\'s expiry (exp) is in the past, so it no longer authenticates anyone (typical of a committed database dump or an old fixture). Delete the file if it is not needed.');
         continue;
