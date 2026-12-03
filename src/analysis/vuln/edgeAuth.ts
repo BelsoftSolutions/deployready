@@ -36,7 +36,7 @@ export interface Guards {
   any: boolean;
 }
 
-const USER_RE = /\.auth\.getUser\s*\(|\.auth\.getClaims\s*\(|\bgetSession\s*\(|\bjwtVerify\s*\(|\bjwt\.verify\s*\(|\bverify\s*\(\s*(?:token|jwt)|auth\.admin\.getUserById|\b(?:verifyAuth|requireAuth|requireUser|checkAuth|assertUser|getAuthUser|authenticate\w*|withAuth|isAuthenticated|ensureLoggedIn)\b|\brequire(?:Admin|Moderator|Staff|Auth|User|Role|Mobile|Service|Session|Client|Caller|Org)\w*\s*\(|\bverif(?:y|icar)\w*(?:token|jwt|auth)\w*\s*\(/i;
+const USER_RE = /\.auth\.getUser\s*\(|\.auth\.getClaims\s*\(|\bgetSession\s*\(|\bjwtVerify\s*\(|\bjwt\.verify\s*\(|\bverify\s*\(\s*(?:token|jwt)|auth\.admin\.getUserById|\b(?:verifyAuth|requireAuth|requireUser|checkAuth|assertUser|getAuthUser|authenticate\w*|withAuth|isAuthenticated|ensureLoggedIn)\s*\(|\brequire(?:Admin|Moderator|Staff|Auth|User|Role|Mobile|Service|Session|Client|Caller|Org)\w*\s*\(|\bverif(?:y|icar)\w*(?:token|jwt|auth)\w*\s*\(/i;
 const SIGNATURE_RE = /constructEvent(?:Async)?\s*\(|\bnew\s+Webhook\s*\(|\bverifySignature|crypto\.subtle\.(?:verify|sign)|\bcreateHmac\b|\btimingSafeEqual\b|\bsvix\b|stripe-signature|x-hub-signature|x-signature|x-shopify-hmac|x-slack-signature|x-twilio-signature/i;
 
 /** A share / invite / reset token that is validated, looked up and checked for expiry or revocation. */

@@ -36,6 +36,10 @@ describe('edge function verdicts', () => {
     expect(edgeAuthVerdict('issue-access-token', src)).toMatchObject({ kind: 'token-vending', severity: 'critical' });
     expect(edgeAuthVerdict('issue-access-token', src.replace('const r =', 'await sb.auth.getUser(); const r ='))).toBeNull();
   });
+  it('the word "authenticated" in SQL text is not an auth check', () => {
+    const src = SVC + "Deno.serve(async () => { await admin.rpc('exec', { sql: 'grant select on t to authenticated' }); return new Response('ok'); });";
+    expect(edgeAuthVerdict('emergency-fix', src)?.severity).toBe('critical');
+  });
   it('cron with a secret header is clean; without it stays critical', () => {
     const base = serve("await admin.from('t').delete().lt('d', 1); return new Response('ok');");
     expect(edgeAuthVerdict('nightly-rollup', SVC + base)?.severity).toBe('critical');
