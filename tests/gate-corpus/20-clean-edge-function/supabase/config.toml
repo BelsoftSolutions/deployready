@@ -1,0 +1,2 @@
+[functions.list-items]
+verify_jwt = true

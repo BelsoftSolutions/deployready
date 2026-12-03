@@ -2,12 +2,22 @@
 
 ## 0.8.0
 
+**BREAKING:** CI now fails on critical findings by default. `--ci`, `--json` and `--sarif` runs use `--fail-on critical` (exit code 2, `passed: false`); pass `--fail-on none` to keep the old report-only behaviour. A plain interactive `analyze` still exits 0 but prints a `Gate` line. See docs/CI.md.
+
 A daily-driver release: quieter output you can trust, a fast default scan, plain-English findings, and tools for the places you actually work (PRs, pre-commit, your AI agent). No new runtime dependencies.
 
 ### Quiet by default, critical means proven
 - Critical is now reserved for proven evidence: untrusted input reaching a dangerous sink, or a proven exposure of sensitive data or actions. "No guard found" findings are warnings, and findings behind a guard the scanner can follow are not reported.
 - Hand-reviewed on public AI-built apps the rules had never seen: many false alarms removed across secrets, SQL injection, XSS, SSRF, open redirect, `missing-auth-route`, Supabase RLS / `SECURITY DEFINER` / views / storage, Firebase rules, TLS / eval / exec and env-file findings. Examples: execute revoked in a later migration (including `DO` loops), superseded or dropped policies, schema snapshot files, org-scoped views, expired JWTs in committed dumps, local dev database URLs, placeholder `?` lists, constant dollar-quoted SQL, router-level and cross-file auth guards, `requireAdmin*` / `*Guard` / `withAuth` helpers, Next.js layout and `middleware` matchers, Python `Depends` / decorators.
 - Public-by-design reads (catalog tables, lead-capture inserts, caller-only role helpers) are warnings or info with the reason in the message.
+
+### Gate, fixes and secrets you can trust
+- `--ci` preset and a `critical` default gate for machine-readable runs; docs/CI.md covers exit codes, SARIF and a GitHub Action example.
+- `--fix` is honest: it untracks and ignores `.env` files, re-scans, and prints "Fixed" only for findings the re-scan no longer reports. Source rewrites need `--fix-source`.
+- Git-history secret scan (`secret-in-git-history`; `--no-history` or `DEPLOYREADY_HISTORY=0` to skip), secret types named in `env-not-ignored`, `secret-prefix-leak`, and reflected XSS.
+- Supabase Edge Functions callable with the anon key (`edge-function-no-auth`), token vending, token-gated public functions (info), and `--deployed-functions` drift against the deployed `verify_jwt` flags (docs/SUPABASE-JWT-DRIFT.md).
+- Proven-only critical tier: heuristic static criticals are reported as warnings with `wouldBe: "critical"` (docs/CRITICAL-TIER.md).
+- An evaluation recall suite (`tests/gate-corpus`) with one app per issue class and clean apps that must produce zero criticals; docs/WHAT-WE-DONT-CHECK.md lists the limits.
 
 ### Quick mode by default
 - `deployready` (or `deployready quick`) runs a fast static scan with a short summary (p95 under 10 seconds on real apps); `--deep` runs everything and `--ci` is for pipelines. A parse cache speeds up repeat scans.

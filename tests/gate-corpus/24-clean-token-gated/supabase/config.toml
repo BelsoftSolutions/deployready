@@ -1,0 +1,2 @@
+[functions.open-share]
+verify_jwt = false
