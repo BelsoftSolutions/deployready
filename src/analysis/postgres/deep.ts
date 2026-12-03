@@ -508,10 +508,12 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
       const scalarOnly = SCALAR_RETURN_RE.test(f.returns);
       const soft = worst.level === 'sensitive' ? softDefinerReason(f, hits) : null;
       const credCheck = !!credentialArg(f);
+      // EXECUTE was revoked from PUBLIC and from authenticated on purpose (a server-only job); only the API's default `anon` grant is left to remove.
+      const serverOnlyLockdown = !f.execute.has('public') && !f.execute.has('authenticated') && callers.every((r) => r === 'anon');
       out.push({
         rule: 'security-definer-rls-bypass',
         title: `RPC ${qn(f.schema, f.name)} ${worst.ref.write ? 'writes' : 'reads'} ${tname} as its owner, bypassing RLS`,
-        severity: isLeadCapture(f.body, hits) || credCheck || tinyReadHelper(f, hits) ? 'info' : worst.level === 'sensitive' && !soft && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
+        severity: isLeadCapture(f.body, hits) || credCheck || tinyReadHelper(f, hits) ? 'info' : worst.level === 'sensitive' && !soft && !serverOnlyLockdown && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
         file: f.loc.file,
         line: f.loc.line,
         cwe: 'CWE-285',
@@ -521,7 +523,8 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
           `The function is SECURITY DEFINER, so it runs as its owner and the Row-Level Security policies on ${tname} do not apply; its body never checks auth.uid() / auth.jwt(), ` +
           `so whatever ids the caller passes are trusted. ${worst.level === 'sensitive' ? `${tname} holds private data (${worst.reason}).` : `Review whether ${tname} is meant to be readable by everyone.`} ` +
           `EXECUTE is held by ${[...f.execute].filter((r) => r !== 'service_role').join(', ')} (Postgres grants it to PUBLIC by default and Supabase to anon and authenticated).` +
-          (soft ? ` Rated warning because ${soft}; check that this is intended.` : ''),
+          (soft ? ` Rated warning because ${soft}; check that this is intended.` : '') +
+          (serverOnlyLockdown ? ' Rated warning because EXECUTE was already revoked from PUBLIC and authenticated, so this looks like a server-only function; revoke it from anon too (Supabase grants anon by default).' : ''),
         recommendation:
           `Make it security invoker so RLS applies (alter function ${sig} security invoker;), or keep it definer and filter by the caller inside it (where user_id = (select auth.uid())). ` +
           `If only your server calls it: ${revoke} grant execute on function ${sig} to service_role;`,

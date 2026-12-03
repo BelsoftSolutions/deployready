@@ -1,0 +1,4 @@
+{
+  "description": "PR title pasted into a script",
+  "expected": [{ "rule": "gha-script-injection", "present": true }]
+}

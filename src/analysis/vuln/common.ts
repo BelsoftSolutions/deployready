@@ -9,7 +9,7 @@ export function importedFrom(name: string, imports: Map<string, { module: string
 }
 
 const GUARD_CALL_NAME = /^(?:startsWith|includes|indexOf|test|has|relative|isInside|isSubPath|isPathInside|contains|realpath|realpathSync|match|every|some)$/;
-const GUARD_NAME_LIKE = /(?:safe|sanitiz|valid|allow|inside|contain|within|secure|escape|quote|whitelist|assert|verify|isPathInside|sanitize|confine|jail|isUnder|underDir|inDir|isIn[A-Z_])/i;
+const GUARD_NAME_LIKE = /(?:safe|sanitiz|valid|allow|inside|contain|within|secure|escape|quote|whitelist|assert|verify|isPathInside|sanitize|confine|jail|isUnder|underDir|inDir|isIn[A-Z_]|canAccess|hasAccess|canRead|canWrite|canView|isOwner|isAuthori[sz]ed|authori[sz]e)/i;
 
 /** Names of functions in this file whose body checks containment of a path (`startsWith(base)`, `relative()`, `isRelativeTo`...): a same-file helper counts as a guard. */
 function containmentHelpers(program: N): Set<string> {

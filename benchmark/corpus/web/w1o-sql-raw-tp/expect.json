@@ -1,0 +1,4 @@
+{
+  "description": "Request value interpolated raw into SQL",
+  "expected": [{ "rule": "sql-injection", "present": true }]
+}
