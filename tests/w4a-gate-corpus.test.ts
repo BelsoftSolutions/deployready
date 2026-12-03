@@ -49,7 +49,7 @@ function copyTree(src: string, dest: string): void {
   for (const e of fs.readdirSync(src, { withFileTypes: true })) {
     if (e.name === 'case.json') continue;
     const s = path.join(src, e.name);
-    const d = path.join(dest, e.name);
+    const d = path.join(dest, e.name === 'dot-env' ? '.env' : e.name);
     if (e.isDirectory()) copyTree(s, d);
     else fs.writeFileSync(d, substitute(fs.readFileSync(s, 'utf8')));
   }
