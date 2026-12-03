@@ -138,6 +138,8 @@ const EXTRA_GUARD_RE = new RegExp(
     '\\b(?:Admin|Auth|Role|Permission)Guard\\b',
     '\\bverif(?:y|icar)\\w*(?:Token|Jwt|JWT|Auth)\\w*\\s*\\(',
     '\\b(?:protect|authorize|authorise)\\w*\\s*\\(|\\bensureLoggedIn\\b|\\bcheckPermission\\w*\\s*\\(|\\bassertAdmin\\w*\\s*\\(',
+    // Handler wrappers: authenticated(handler), authed(handler), withGuard(handler), Auth.js `export const POST = auth(async (req) => ...)`.
+    '\\b(?:authenticated|authed|withGuard\\w*|withRoles?\\w*|withPermissions?\\w*|protectedRoute|protectedProcedure)\\s*\\(|=\\s*auth\\s*\\(\\s*(?:async\\b|\\()',
   ].join('|'),
 );
 
@@ -190,6 +192,14 @@ export function authAliases(sources: Map<string, string>): Set<string> {
 /** The route's handler text (whole file for file-based routes). */
 function handlerText(route: Route, source: string): string {
   return !route.line || /(?:^|\/)route\.[jt]sx?$/.test(route.file) || /(?:^|\/)pages\/api\//.test(route.file) ? source : handlerSource(route, source);
+}
+
+const GONE_STATUS_RE = /\bstatus(?:Code)?\s*[:(=]\s*(?:410|404|501)\b|\bsendStatus\s*\(\s*(?:410|404|501)\b|\.status\s*\(\s*(?:410|404|501)\s*\)|\b(?:HTTPException|abort)\s*\(\s*(?:status_code\s*=\s*)?(?:410|404|501)\b|\b(?:gone|not[ _-]implemented)\b/i;
+const GONE_WORK_RE = /\.(?:insert|update|upsert|create|remove|destroy|save|delete(?:One|Many|ById)|findByIdAnd\w+)\w*\s*\(|(?<!\b(?:router|app|api|server|Router))\.delete\s*\(|\bfetch\s*\(|\.rpc\s*\(|\b(?:exec|spawn|writeFile\w*|unlink|sendMail)\b/;
+
+/** A handler that only reports "gone / not implemented" (410, 404, 501): no data is read or changed, so there is nothing to protect. */
+function isGoneStub(text: string): boolean {
+  return GONE_STATUS_RE.test(text) && !GONE_WORK_RE.test(text);
 }
 
 function handlerHasGuard(route: Route, source: string | undefined, aliases: Set<string> = new Set()): boolean {
@@ -414,6 +424,8 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     if (!admin && !mutating) continue;
     if (!admin && method !== 'DELETE' && (!projectUsesAuth || PUBLIC_POST_RE.test(r.path))) continue;
     if (handlerHasGuard(r, sources.get(r.file), aliases)) continue;
+    // A retired endpoint: the handler only answers 410 / 404 / 501 ("gone", "not implemented"), nothing runs.
+    if (sources.get(r.file) && isGoneStub(handlerText(r, sources.get(r.file)!))) continue;
     // Guards the route graph cannot see: a mount behind an auth middleware in another file, a `before_request` hook,
     // an early `if (!session) return`, or a helper that throws / redirects when nobody is signed in.
     const fileSrc = sources.get(r.file);

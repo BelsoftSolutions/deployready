@@ -118,6 +118,11 @@ const COMPOSE_DEV_CRED_RE = /\bMINIO_(?:ROOT_(?:USER|PASSWORD)|ACCESS_KEY|SECRET
 /** Folders for developer machines only (local stacks, dev signing keys). */
 const DEV_DIR_RE = /(?:^|\/)(?:dev|devel|\.devcontainer)\//i;
 
+/** Folders and files of QA, spec, fixture, mock and script code that a developer runs, never a request handler. */
+const QA_MOCK_SCRIPT_DIR_RE = /(?:^|\/)(?:qa|specs?|fixtures?|mocks?|__mocks__|__fixtures__|scripts?)\/|\.(?:test|spec)\.[\w.]+$/i;
+/** Injection / eval rules whose input in those places is the developer's own. */
+const DEV_CODE_RULES = new Set(['eval-usage', 'py-eval-exec', 'sql-injection', 'py-sql-fstring']);
+
 /** Demotions for a hardcoded-secret finding whose file or value says it is a fixture, an emulator default or a client config. Returns true when handled. */
 function softenSecretByContext(f: Finding, line: string, nextLine: string): boolean {
   const file = f.file ?? '';
@@ -133,7 +138,7 @@ function softenSecretByContext(f: Finding, line: string, nextLine: string): bool
     note(f, 'info', 'a private-key header followed by an ellipsis is documentation text, not a key.');
     return true;
   }
-  if (isTestPath(file) || isTestishFileName(file) || TEST_ENV_RE.test(file)) {
+  if (isTestPath(file) || isTestishFileName(file) || TEST_ENV_RE.test(file) || QA_MOCK_SCRIPT_DIR_RE.test(file)) {
     // A value shaped like a live provider key stays critical even here (a real key pasted into a test is still leaked).
     if (LIVE_KEY_LINE_RE.test(line)) return false;
     note(f, 'info', 'in test code or a test environment file (not deployed), so a value here is a fixture. Check it is not a real credential.');
@@ -163,6 +168,10 @@ export function softenFindings(projectPath: string, sources: Map<string, string>
         note(f, 'info', 'the token\'s expiry (exp) is in the past, so it no longer authenticates anyone (typical of a committed database dump or an old fixture). Delete the file if it is not needed.');
         continue;
       }
+    }
+    if (DEV_CODE_RULES.has(f.rule) && QA_MOCK_SCRIPT_DIR_RE.test(f.file) && !isTestPath(f.file)) {
+      note(f, 'info', 'in test, QA, spec, fixture, mock or script code, which a developer runs with their own input and is not deployed as a request handler.');
+      continue;
     }
     if ((f.rule === 'hardcoded-secret' || f.rule === 'docker-secret-in-env') && f.severity === 'critical' && LOCAL_DEV_FILE_RE.test(f.file) && localDevCredentialLine(lineOf(f))) {
       note(f, 'info', 'these are local-development credentials (a localhost / compose-service database with a default or matching user and password), not a deployed secret. Use real secrets from the environment in production.');

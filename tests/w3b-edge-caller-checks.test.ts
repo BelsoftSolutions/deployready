@@ -27,8 +27,8 @@ describe('w3b: a caller check of any common shape means no critical', () => {
 });
 
 describe('w3b: a header that is read but never compared is not a check', () => {
-  it('reading x-app-secret without comparing it stays critical', () => {
-    expect(run('ingest-f', `const got = req.headers.get('x-app-secret'); console.log(got); ${WRITE}`)).toEqual(['critical']);
+  it('reading x-app-secret without comparing it is an unrecognized auth shape (warning, w3g)', () => {
+    expect(run('ingest-f', `const got = req.headers.get('x-app-secret'); console.log(got); ${WRITE}`)).toEqual(['warning']);
   });
   it('a verifier-looking word without a rejection is not a check', () => {
     expect(run('ingest-g', `const note = 'checkToken later'; ${WRITE}`)).toEqual(['critical']);

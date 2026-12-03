@@ -319,6 +319,9 @@ function bodyRefs(model: DbModel, f: FunctionState): BodyRef[] {
 }
 
 /** The body looks at who is calling: auth.uid(), auth.jwt(), auth.role(), current_user. */
+/** An internal guard helper called anywhere in the body (`_req_admin()`, `_require_staff()`, `x_assert_y()`, `is_admin()`, `has_role()`): the function was written with a caller check in mind. */
+const INTERNAL_GUARD_CALL_RE = /(?<![A-Za-z0-9])(?:\w+\.)?(?:_req_\w+|_require_\w+|\w*_assert_\w+|is_admin|has_role)\s*\(/i;
+
 function bodyChecksCaller(body: string): boolean {
   return (
     /\bauth\s*\.\s*(?:uid|jwt|role)\s*\(|\bcurrent_user\b|\bsession_user\b|\bcurrent_setting\s*\(\s*'request\.jwt/i.test(body) ||
@@ -579,12 +582,15 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
       const credCheck = !!credentialArg(f);
       // EXECUTE was revoked from PUBLIC and from authenticated on purpose (a server-only job); only the API's default `anon` grant is left to remove.
       const authenticatedOnly = !f.execute.has('public') && !f.execute.has('anon');
+      // Anon and authenticated were both revoked on purpose (only a server role is meant to call it), or the body calls an internal admin guard: review item, not an open function.
+      const lockedDown = !f.execute.has('anon') && !f.execute.has('authenticated');
+      const internalGuard = INTERNAL_GUARD_CALL_RE.test(f.body);
       const serverOnlyLockdown = !f.execute.has('public') && !f.execute.has('authenticated') && callers.every((r) => r === 'anon');
       out.push({
         rule: 'security-definer-rls-bypass',
         title: `RPC ${qn(f.schema, f.name)} ${worst.ref.write ? 'writes' : 'reads'} ${tname} as its owner, bypassing RLS`,
         // Critical needs proof: an anonymous caller can run it. EXECUTE revoked from PUBLIC / anon (granted to signed-in users or the server only) is a review item.
-        severity: isLeadCapture(f.body, hits) || credCheck || tinyReadHelper(f, hits, usedInPolicy(model, f)) || (worst.level !== 'sensitive' && !hits.some((h) => h.write) && /^(?:get|list|search|find|fetch|count|lookup|public|check)_|public/i.test(f.name)) || (soft && GATED_SOFT_RE.test(soft)) || serverOnlyLockdown ? 'info' : worst.level === 'sensitive' && !soft && !serverOnlyLockdown && !authenticatedOnly && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
+        severity: isLeadCapture(f.body, hits) || credCheck || tinyReadHelper(f, hits, usedInPolicy(model, f)) || (worst.level !== 'sensitive' && !hits.some((h) => h.write) && /^(?:get|list|search|find|fetch|count|lookup|public|check)_|public/i.test(f.name)) || (soft && GATED_SOFT_RE.test(soft)) || serverOnlyLockdown || lockedDown || internalGuard ? 'info' : worst.level === 'sensitive' && !soft && !serverOnlyLockdown && !authenticatedOnly && !(scalarOnly && !hits.some((h) => h.write)) ? 'critical' : 'warning',
         file: f.loc.file,
         line: f.loc.line,
         cwe: 'CWE-285',
@@ -596,6 +602,8 @@ function functionChecks(model: DbModel, cfg: RlsProjectConfig, exposed: Set<stri
           `EXECUTE is held by ${[...f.execute].filter((r) => r !== 'service_role').join(', ')} (Postgres grants it to PUBLIC by default and Supabase to anon and authenticated).` +
           (soft ? ` Rated ${GATED_SOFT_RE.test(soft) ? 'info' : 'warning'} because ${soft}; check that this is intended.` : '') +
           (authenticatedOnly && !serverOnlyLockdown ? ' Rated warning because EXECUTE is revoked from PUBLIC and anon, so only signed-in users can call it; make sure every signed-in user may do this.' : '') +
+          (internalGuard && !serverOnlyLockdown ? ' Rated info because the body calls an internal guard helper (_req_*, _require_*, *_assert_*, is_admin(), has_role()); check that it raises for callers who are not allowed.' : '') +
+          (lockedDown && !serverOnlyLockdown && !internalGuard ? ' Rated info because EXECUTE was revoked from anon and authenticated.' : '') +
           (serverOnlyLockdown ? ' Rated info because EXECUTE was already revoked from PUBLIC and authenticated, so this looks like a server-only function; revoke it from anon too (Supabase grants anon by default).' : ''),
         recommendation:
           `Make it security invoker so RLS applies (alter function ${sig} security invoker;), or keep it definer and filter by the caller inside it (where user_id = (select auth.uid())). ` +

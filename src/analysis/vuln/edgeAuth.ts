@@ -104,6 +104,53 @@ export function callsImportedGuard(source: string): boolean {
   return false;
 }
 
+
+const LOCAL_AUTH_IMPORT_NAME_RE = /auth|guard|verify|admin|caller|session|require|permission|role/i;
+const AUTH_LIKE_RE = new RegExp(
+  [
+    '\\.auth\\.\\w+\\s*\\(', // supabase.auth.getUser / getClaims / admin.*
+    '\\bgetUser\\s*\\(', '\\bjwtVerify\\s*\\(', '\\bjwt\\.verify\\s*\\(', '\\bverify\\s*\\(',
+    // the caller's Authorization header forwarded to a client (the database still applies the caller's policies)
+    'global\\s*:\\s*\\{\\s*headers\\s*:\\s*\\{[^}]*Authorization',
+    // a wrapper / handler factory with an auth option, or an auth wrapper around the handler
+    '\\bauth\\s*:\\s*(?!false\\b)[\\w\'"`{\\[]', '\\b(?:serve|Deno\\.serve|createHandler|withSupabase)\\s*\\(\\s*(?:\\{[^)]*?\\bauth\\b|with\\w*(?:Auth|Guard|User|Session|Role|Admin)\\w*\\s*\\()',
+    '\\bwith(?:Auth|Guard|User|Session|Role|Admin|Permission)\\w*\\s*\\(', '\\b(?:authenticated|authed|protected)\\w*\\s*\\(',
+    // a comparison of a header or bearer value with the service key
+    '(?:authorization|authHeader|bearer|token)\\w*[^;\\n]{0,80}(?:includes|===|!==|==|!=|startsWith|endsWith)\\s*\\(?[^;\\n]{0,80}(?:SERVICE|service)',
+    '(?:SERVICE|service)\\w*[^;\\n]{0,80}(?:===|!==|==|!=|includes)\\s*\\(?[^;\\n]{0,80}(?:authorization|authHeader|bearer|token)',
+    '`Bearer \\$\\{[^}]*(?:service|SERVICE)[^}]*\\}`',
+    '(?:includes|===|!==|==|!=)\\s*\\(?\\s*(?:Deno\\.env\\.get\\s*\\(\\s*[\'"`][^\'"`]*SERVICE|\\w*service\\w*key)',
+  ].join('|'),
+  'i',
+);
+const AUTH_HEADER_USED_RE = /headers\.get\(\s*['"`]authorization['"`]\s*\)/i;
+
+/**
+ * Any construct in the handler that looks like it checks or forwards the caller's identity, whether or not its shape is recognised as sufficient:
+ * an auth call, a forwarded Authorization header, an x-*secret / key / token header, a local helper named auth / guard / verify / admin / caller /
+ * session / require / permission / role, a wrapper with an auth option, or a comparison with the service key. Used to keep the verdict below
+ * critical ("unknown auth shape cannot be critical"). A header that is only tested for presence (authHeaderPresenceOnly) is not a construct.
+ */
+export function hasAuthLikeConstruct(source: string): boolean {
+  if (AUTH_LIKE_RE.test(source)) return true;
+  SECRET_HEADER_RE.lastIndex = 0;
+  if (SECRET_HEADER_RE.test(source)) return true;
+  SECRET_HEADER_RE.lastIndex = 0;
+  if (AUTH_HEADER_USED_RE.test(source) && !authHeaderPresenceOnly(source)) return true;
+  for (const m of source.matchAll(LOCAL_IMPORT_RE)) {
+    const names: string[] = [];
+    if (m[1]) names.push(m[1]);
+    for (const part of (m[2] ?? '').split(',')) {
+      const n = part.trim().split(/\s+as\s+/).pop()!.trim();
+      if (/^[A-Za-z_$][\w$]*$/.test(n)) names.push(n);
+    }
+    for (const n of names) {
+      if (LOCAL_AUTH_IMPORT_NAME_RE.test(n) && !NOT_GUARD_NAME_RE.test(n) && new RegExp(`(?<![\\w$.])${n.replace(/\$/g, '\\$')}\\s*\\(`).test(source)) return true;
+    }
+  }
+  return false;
+}
+
 const DISABLED_RE = /\b(?:410|501|503)\b|disabled|deprecated|\bgone\b|removed|not implemented|retired|no longer|temporarily unavailable/i;
 const isFnNode = (n: N): boolean => !!n && (n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression');
 
@@ -233,8 +280,10 @@ const UPSTREAM_WRITE_RE = /method\s*:\s*['"`](?:POST|PUT|PATCH|DELETE)['"`]/i;
 const BODY_RE = /\breq(?:uest)?\.(?:json|formData|text)\s*\(|searchParams\.get\(/;
 const DB_WRITE_RE = /\.(?:insert|update|delete|upsert)\s*\(|\.rpc\s*\(|auth\.admin\.|\.storage\b[\s\S]{0,60}\.(?:upload|remove)\s*\(/;
 /** The response hands back a credential obtained with the app's own secrets. */
-const RETURNS_TOKEN_RE = /(?:Response(?:\.json)?\s*\([\s\S]{0,200}?|return\s+[\s\S]{0,120}?|json\s*\([\s\S]{0,120}?)\b(?:access_?token|id_?token|refresh_?token|session_?token|api_?key|client_?secret|credentials?|bearer|sas_?token|signed_?token|jwt)\b/i;
-const MINTS_TOKEN_RE = /grant_type|client_credentials|\/oauth2?\/|\/token\b|\bSignJWT\b|\bjwt\.sign\s*\(|\bgenerate(?:Access)?Token\b|\bcreateSignedToken\b|\bgetAccessToken\s*\(/i;
+const TOKEN_KEYS = 'access_?token|id_?token|refresh_?token|session_?token|sas_?token|signed_?token|action_?link|hashed_?token|jwt';
+/** The response body carries an issued credential: a token key in the returned object, or a JWT / link built in the function (the word "token" in a message does not count). */
+const RETURNS_TOKEN_RE = new RegExp(`(?:Response(?:\\.json)?\\s*\\(|\\breturn\\s+|json\\s*\\()[\\s\\S]{0,240}?(?:\\b(?:${TOKEN_KEYS})\\b\\s*(?:[:,}]|\\))|\\.\\s*(?:${TOKEN_KEYS})\\b|\\b(?:client_?secret|api_?key)\\s*:)`, 'i');
+const MINTS_TOKEN_RE = /auth\.admin\.generateLink|\bgenerateLink\s*\(|auth\.admin\.createSession|\bcreateSession\s*\(|\bnew\s+SignJWT\b|grant_type|client_credentials|\/oauth2?\/|\/token\b|\bSignJWT\b|\bjwt\.sign\s*\(|\bgenerate(?:Access)?Token\b|\bcreateSignedToken\b|\bgetAccessToken\s*\(/i;
 /** Endpoints that are public by design (health checks, feeds, unsubscribe links, webhooks). */
 const PUBLIC_NAME_RE = /(?:webhook|health|ping|public|unsubscribe|redirect|pixel|og-|sitemap|rss|feed)/i;
 const GUEST_FLOW_NAME_RE = /(?:^|[-_])(?:coupon|promo|voucher|guest|checkout|order|cart|booking|quote|waitlist|subscribe|newsletter|contact)(?:$|[-_])/i;
@@ -354,7 +403,7 @@ export interface EdgeAuthVerdict {
   publicFlow?: boolean;
   /** Abuse controls found in the code (captcha, rate limit, origin allowlist, honeypot); the endpoint is probably public on purpose. */
   protections?: string[];
-  /** Why the severity stayed high or was raised: 'paid-api', 'destroy-all', 'client-keyed', 'mail-relay'. */
+  /** Why the severity stayed high or was raised: 'paid-api', 'destroy-all', 'client-keyed', 'mail-relay'; 'unrecognized-auth' when an auth-like construct exists that was not validated (warning at most). */
   reason?: string;
 }
 
@@ -377,10 +426,11 @@ export function edgeAuthVerdict(name: string, source: string, requireServe = tru
   const dbWrites = DB_WRITE_RE.test(source);
   const upstreamWrite = UPSTREAM_WRITE_RE.test(source);
   const writes = dbWrites || upstreamWrite;
-  const vends = secrets.length > 0 && MINTS_TOKEN_RE.test(source) && RETURNS_TOKEN_RE.test(source);
+  const vends = (secrets.length > 0 || (service && /generateLink|createSession|SignJWT/.test(source))) && MINTS_TOKEN_RE.test(source) && RETURNS_TOKEN_RE.test(source);
   const publicName = PUBLIC_NAME_RE.test(name);
   if (g.capabilityToken) return { kind: 'token-gated', severity: 'info', service, writes, secrets };
-  if (vends) return { kind: 'token-vending', severity: publicName && !/token|auth|session|login|credential/i.test(name) ? 'warning' : 'critical', service, writes, secrets };
+  const authLike = hasAuthLikeConstruct(source);
+  if (vends) return { kind: 'token-vending', severity: publicName && !/token|auth|session|login|credential/i.test(name) ? 'warning' : authLike ? 'warning' : 'critical', service, writes, secrets, ...(authLike ? { reason: 'unrecognized-auth' } : {}) };
   const publicFlow = PUBLIC_FLOW_NAME_RE.test(name) && (ONE_TIME_INPUT_RE.test(source) || RATE_LIMIT_RE.test(source));
   if (publicName) return { kind: 'no-auth', severity: 'info', service, writes, secrets, publicFlow };
   // A send-email / send-sms / send-notification function whose recipient and content come from the request is an open relay, whatever its sign-up-sounding name says.
@@ -417,6 +467,11 @@ export function edgeAuthVerdict(name: string, source: string, requireServe = tru
     severity = writes ? 'critical' : 'warning';
     if (clientDrivenDb(source)) reason = 'client-keyed';
   } else severity = dbWrites || (upstreamWrite && BODY_RE.test(source)) ? 'critical' : 'warning';
+  // Unknown auth shape cannot be critical: something that looks like a caller check exists but was not positively validated.
+  if (severity === 'critical' && authLike) {
+    severity = 'warning';
+    reason = 'unrecognized-auth';
+  }
   if (!reason && AUTH_HEADER_RE.test(source) && authHeaderPresenceOnly(source)) reason = 'presence-only';
   return { kind: 'no-auth', severity, service, writes, secrets, protections, reason };
 }
