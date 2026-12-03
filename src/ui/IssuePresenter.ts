@@ -30,6 +30,9 @@ export interface DisplayOptions {
   fixes?: boolean;
 }
 
+const DEP_COLLAPSE_OVER = 5;
+const DEP_LINES = 8;
+
 export class IssuePresenter {
   /** Stack context and options of the report being printed, so every finding picks the same fix variant. */
   private static ctx: ExplainContext = {};
@@ -57,7 +60,11 @@ export class IssuePresenter {
       const group = report.findings.filter((f) => f.severity === sev && !isNonScored(f) && !isGuessed(f));
       if (!group.length) continue;
       console.log(HEADER[sev](`${icon(sev)} ${sev.toUpperCase()} (${group.length})`));
-      group.forEach((f, i) => IssuePresenter.printFinding(f, i + 1));
+      // Dependency advisories come last and, when numerous, collapse to one line per package (the JSON report keeps every row).
+      const deps = group.filter((f) => f.rule === 'dependency-vulnerability');
+      const rest = deps.length > DEP_COLLAPSE_OVER ? group.filter((f) => f.rule !== 'dependency-vulnerability') : group;
+      rest.forEach((f, i) => IssuePresenter.printFinding(f, i + 1));
+      if (rest.length < group.length) IssuePresenter.printDependencySummary(deps);
       console.log('');
     }
 
@@ -91,6 +98,18 @@ export class IssuePresenter {
       }
       if (notes.length) console.log(chalk.gray(`${notes.length} notes (not scored)\n`));
     }
+  }
+
+  /** One line per vulnerable package instead of one block per advisory. */
+  private static printDependencySummary(deps: Finding[]): void {
+    const byPkg = new Map<string, Finding[]>();
+    for (const f of deps) {
+      const pkg = f.title.split(':')[0]!.trim();
+      byPkg.set(pkg, [...(byPkg.get(pkg) ?? []), f]);
+    }
+    console.log(`  ${deps.length} dependency advisories in ${byPkg.size} packages (full list: --json, --export or --html):`);
+    for (const [pkg, list] of [...byPkg].slice(0, DEP_LINES)) console.log(`    - ${pkg}: ${list.length} advisor${list.length === 1 ? 'y' : 'ies'}`);
+    if (byPkg.size > DEP_LINES) console.log(`    ... and ${byPkg.size - DEP_LINES} more packages`);
   }
 
   /** Areas that did not pass, with the reason: a skipped or crashed check is never shown as clean. */

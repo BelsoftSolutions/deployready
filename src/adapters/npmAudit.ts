@@ -5,7 +5,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import type { Finding } from '../types';
+import type { Finding, Severity } from '../types';
 import type { EngineAdapter, EngineCoverage, EngineResult, EngineRunOptions } from './types';
 import { execFailure, isObj, parseJson, runBinary, str } from './exec';
 import { depSeverity, detectBinary, emptyCoverage, engineFinding, failure, result, withKeys } from './common';
@@ -20,6 +20,41 @@ function lockedVersion(lock: unknown, name: string): string | undefined {
   if (!isObj(lock) || !isObj(lock.packages)) return undefined;
   const e = lock.packages[`node_modules/${name}`];
   return isObj(e) ? str(e.version) : undefined;
+}
+
+interface LockMeta { dev: boolean; osOnly?: string[] }
+/** devDependency / platform-specific facts for a package, from the lockfile entry. */
+function lockMeta(lock: unknown, name: string): LockMeta {
+  if (!isObj(lock) || !isObj(lock.packages)) return { dev: false };
+  const e = lock.packages[`node_modules/${name}`];
+  if (!isObj(e)) return { dev: false };
+  const os = Array.isArray(e.os) ? e.os.filter((x): x is string => typeof x === 'string' && !x.startsWith('!')) : [];
+  return { dev: e.dev === true, ...(os.length && !os.includes(process.platform) ? { osOnly: os } : {}) };
+}
+
+/** Number of installed packages the lockfile lists (excluding the root project); undefined for lockfile v1. */
+export function lockPackageCount(lock: unknown): number | undefined {
+  if (!isObj(lock) || !isObj(lock.packages)) return undefined;
+  return Object.keys(lock.packages).filter((k) => k !== '').length;
+}
+
+const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', '.next', 'coverage', 'vendor', '.turbo', '.cache']);
+/** Directories (relative, '' = root) holding a package-lock.json: the root and nested ones up to 3 levels (frontend/, backend/, apps/web/). */
+export function findNpmLockDirs(root: string, max = 8): string[] {
+  const out: string[] = [];
+  const walk = (rel: string, depth: number): void => {
+    if (out.length >= max) return;
+    const abs = path.join(root, rel);
+    if (fs.existsSync(path.join(abs, 'package-lock.json'))) out.push(rel);
+    if (depth >= 3) return;
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(abs, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.isDirectory() && !SKIP_DIRS.has(e.name) && !e.name.startsWith('.')) walk(rel ? path.posix.join(rel, e.name) : e.name, depth + 1);
+    }
+  };
+  walk('', 0);
+  return out;
 }
 
 function fixText(fix: unknown): { fixed?: string; command: string } {
@@ -97,7 +132,10 @@ export function parseNpmAudit(stdout: string, lock: unknown, lockFile: string, c
     // Only when no advisory is reachable at all does it stay a finding (the report would otherwise lose it).
     if (!advs.length && reachesAdvisory(name, vulns)) continue;
     const installed = lockedVersion(lock, name);
+    const meta = lockMeta(lock, name);
     const { fixed, command } = fixText(raw.fixAvailable);
+    const tag = [meta.dev ? 'dev dependency' : '', meta.osOnly ? `${meta.osOnly.join('/')}-only` : ''].filter(Boolean).join(', ');
+    const cap = (sev: Severity): Severity => (meta.dev || meta.osOnly ? 'info' : sev);
     const list: Advisory[] = advs.length
       ? advs
       : [{ id: `via-${name}`, title: `Depends on a vulnerable package`, severity: str(raw.severity) ?? 'low' }];
@@ -111,9 +149,9 @@ export function parseNpmAudit(stdout: string, lock: unknown, lockFile: string, c
       findings.push(withKeys(engineFinding(ID, {
         key: `${name}@${installed ?? '?'}:${a.id}`,
         rule: 'dependency-vulnerability',
-        title: `${name}${installed ? `@${installed}` : ''}: ${a.title}`.slice(0, 200),
-        severity: depSeverity(a.severity),
-        description: `${name}${installed ? ` ${installed}` : ''} (${direct}) has a known ${a.severity} advisory: ${a.title}.${a.range ? ` Affected range: ${a.range}.` : ''}${a.url ? ` Advisory: ${a.url}` : ''}${fixed ? ` Fixed in ${fixed}.` : ''}${pulled}`,
+        title: `${name}${installed ? `@${installed}` : ''}${tag ? ` [${tag}]` : ''}: ${a.title}`.slice(0, 200),
+        severity: cap(depSeverity(a.severity)),
+        description: `${name}${installed ? ` ${installed}` : ''} (${direct}${meta.dev ? ', devDependency: not shipped to production' : ''}${meta.osOnly ? `, only installed on ${meta.osOnly.join('/')}, not on this ${process.platform} machine` : ''}) has a known ${a.severity} advisory: ${a.title}.${a.range ? ` Affected range: ${a.range}.` : ''}${a.url ? ` Advisory: ${a.url}` : ''}${fixed ? ` Fixed in ${fixed}.` : ''}${pulled}`,
         recommendation: command,
         file: lockFile,
         cwe: a.cwe,
@@ -137,7 +175,7 @@ export const npmAuditAdapter: EngineAdapter = {
   capabilities: ['dependencies'],
   networked: true,
   detect: () => detectBinary('npm'),
-  applicable: (root) => fs.existsSync(path.join(root, 'package-lock.json')) || fs.existsSync(path.join(root, 'pnpm-lock.yaml')) || fs.existsSync(path.join(root, 'yarn.lock')),
+  applicable: (root) => findNpmLockDirs(root).length > 0 || fs.existsSync(path.join(root, 'package-lock.json')) || fs.existsSync(path.join(root, 'pnpm-lock.yaml')) || fs.existsSync(path.join(root, 'yarn.lock')),
   async run(root: string, opts: EngineRunOptions): Promise<EngineResult> {
     const started = Date.now();
     const coverage = emptyCoverage();
@@ -149,26 +187,42 @@ export const npmAuditAdapter: EngineAdapter = {
       coverage.skipped.push('yarn.lock: yarn audit is not supported; use OSV-Scanner (osv-scanner) to cover yarn lockfiles');
       return result([], coverage, started);
     }
-    if (has('package-lock.json')) {
-      const npm = (await detectBinary('npm')).path;
-      if (!npm) coverage.errors.push('package-lock.json: npm is not installed');
-      else {
-        let lock: unknown;
-        try { lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8')); } catch { /* version lookup is best effort */ }
-        const r = await runBinary(npm, ['audit', '--json', '--omit=dev'], { cwd: root, timeoutMs: opts.timeoutMs });
-        const fail = execFailure(r, 'npm audit');
-        if (fail) coverage.errors.push(fail);
-        else {
-          const parsed = parseNpmAudit(r.stdout, lock, 'package-lock.json', coverage);
-          if (parsed) {
-            findings.push(...parsed); coverage.checked.push('package-lock.json (production dependencies)');
-            const vj = parseJson(r.stdout);
-            const total = isObj(vj) && isObj(vj.vulnerabilities) ? Object.keys(vj.vulnerabilities).length : undefined;
-            summary = npmAuditSummary(parsed, total);
-          }
-        }
+    const lockDirs = findNpmLockDirs(root);
+    const npm = lockDirs.length ? (await detectBinary('npm')).path : undefined;
+    let totalAdv = 0;
+    const pkgSet = new Set<string>();
+    for (const dir of lockDirs) {
+      const lockRel = dir ? `${dir}/package-lock.json` : 'package-lock.json';
+      if (!npm) { coverage.errors.push(`${lockRel}: npm is not installed`); continue; }
+      const cwd = path.join(root, dir);
+      let lock: unknown;
+      try { lock = JSON.parse(fs.readFileSync(path.join(cwd, 'package-lock.json'), 'utf8')); } catch { /* version lookup is best effort */ }
+      let declared = 0;
+      try {
+        const pj = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')) as Record<string, unknown>;
+        declared = Object.keys(isObj(pj.dependencies) ? pj.dependencies : {}).length + Object.keys(isObj(pj.devDependencies) ? pj.devDependencies : {}).length;
+      } catch { /* no package.json next to the lockfile */ }
+      if (declared > 0 && lockPackageCount(lock) === 0) {
+        coverage.errors.push(`${lockRel}: the lockfile lists 0 packages although package.json declares ${declared}; nothing was audited (empty or out-of-sync lockfile, run npm install)`);
+        continue;
       }
+      const r = await runBinary(npm, ['audit', '--json'], { cwd, timeoutMs: opts.timeoutMs });
+      const fail = execFailure(r, `npm audit (${lockRel})`);
+      if (fail) { coverage.errors.push(fail); continue; }
+      const parsed = parseNpmAudit(r.stdout, lock, lockRel, coverage);
+      if (!parsed) continue;
+      const vj = parseJson(r.stdout);
+      const meta = isObj(vj) && isObj(vj.metadata) && isObj(vj.metadata.dependencies) ? vj.metadata.dependencies : undefined;
+      if (declared > 0 && meta && meta.total === 0) {
+        coverage.errors.push(`${lockRel}: npm audit ran on 0 packages although package.json declares ${declared}; the dependencies were NOT checked`);
+        continue;
+      }
+      findings.push(...parsed);
+      coverage.checked.push(`${lockRel} (all dependencies, devDependencies marked)`);
+      for (const f of parsed) pkgSet.add(`${lockRel}:${f.title.split(':')[0]}`);
+      totalAdv += parsed.length;
     }
+    if (lockDirs.length) summary = `${totalAdv} advisories in ${pkgSet.size} packages across ${coverage.checked.length} lockfile(s)`;
     if (has('pnpm-lock.yaml')) {
       const pnpm = (await detectBinary('pnpm')).path;
       if (!pnpm) coverage.skipped.push('pnpm-lock.yaml: pnpm is not installed');

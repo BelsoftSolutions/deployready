@@ -1,0 +1,280 @@
+/**
+ * Git-history secret scan. A secret that was committed and later deleted is still readable by anyone
+ * with the repository, so it must be rotated. We read `git log -p` (local, read-only, no shell) and
+ * apply the same secret-shape detectors as the working-tree scan to every ADDED line.
+ *
+ * Bounded: at most `maxCommits` commits (newest first), `maxBytes` of diff output and `timeoutMs`
+ * of wall time; lockfiles, minified bundles and vendored folders are excluded from the diff. Opt out
+ * with `--no-history` or DEPLOYREADY_HISTORY=0.
+ *
+ * No secret value is ever stored in a finding: evidence is the short commit hash, the file and the
+ * secret TYPE. Values live only in memory (as a hash) long enough to check whether the same secret is
+ * still in the working tree (then the normal scan already reports it).
+ */
+import { spawn } from 'child_process';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import { makeFinding, makeNote } from '../utils/finding';
+import { isEnvTemplate, isExamplePath, isTestPath } from '../utils/pathContext';
+import { isEnvTemplateName, isTestishFileName } from '../utils/fixtureNames';
+import type { Finding } from '../types';
+import { scanLine } from './scan';
+import { historySpanType, isPublicOrHarmless } from './secretTypes';
+
+export interface HistoryOptions {
+  /** Newest commits to read. Default 3000. */
+  maxCommits?: number;
+  /** Stop after this many bytes of diff output. Default 48 MB. */
+  maxBytes?: number;
+  /** Wall-clock cap. Default 45 s. */
+  timeoutMs?: number;
+}
+
+export interface HistoryResult {
+  findings: Finding[];
+  /** `scanned`, or why nothing was scanned (`no-git`, `disabled`, `error`). */
+  state: 'scanned' | 'no-git' | 'disabled' | 'error';
+  commits: number;
+  shallow: boolean;
+  /** A cap (commits, bytes, time) ended the scan before the oldest commit. */
+  truncated: boolean;
+  reason: string;
+}
+
+const MAX_LINE = 2000;
+const MAX_FINDINGS = 25;
+
+const EXCLUDES = [
+  ':(exclude)**/node_modules/**',
+  ':(exclude)**/vendor/**',
+  ':(exclude)**/dist/**',
+  ':(exclude)**/build/**',
+  ':(exclude)*package-lock.json',
+  ':(exclude)*yarn.lock',
+  ':(exclude)*pnpm-lock.yaml',
+  ':(exclude)*.lock',
+  ':(exclude)*.min.js',
+  ':(exclude)*.min.css',
+  ':(exclude)*.map',
+  ':(exclude)*.svg',
+  ':(exclude)*.ipynb',
+];
+
+const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
+const baseArgs = (root: string): string[] => ['-c', 'core.fsmonitor=false', '-C', root];
+
+function git(root: string, args: string[], timeoutMs = 8000): Promise<{ ok: boolean; out: string }> {
+  return new Promise((resolve) => {
+    let out = '';
+    let done = false;
+    const finish = (ok: boolean): void => {
+      if (done) return;
+      done = true;
+      resolve({ ok, out });
+    };
+    try {
+      const child = spawn('git', [...baseArgs(root), ...args], { env: GIT_ENV, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+      const t = setTimeout(() => {
+        child.kill();
+        finish(false);
+      }, timeoutMs);
+      child.stdout.on('data', (d: Buffer) => {
+        if (out.length < 100_000) out += d.toString('utf8');
+      });
+      child.on('error', () => {
+        clearTimeout(t);
+        finish(false);
+      });
+      child.on('close', (code) => {
+        clearTimeout(t);
+        finish(code === 0);
+      });
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+interface Hit {
+  type: string;
+  file: string;
+  commit: string;
+  digest: string;
+  /** Raw value, kept only in memory until the HEAD check. */
+  value: string;
+}
+
+const DATA_DIR_RE = /(?:^|\/)(?:traces?|fixtures?|samples?|snapshots?|testdata|mocks?|dumps?|recordings?|cassettes)\//i;
+const skipPath = (rel: string): boolean => DATA_DIR_RE.test(rel) || isTestPath(rel) || isExamplePath(rel) || isEnvTemplate(rel) || isEnvTemplateName(rel) || isTestishFileName(rel);
+
+/** Does the working tree still contain this exact secret in this file? Then the regular scan owns the finding. */
+function stillInHead(root: string, file: string, value: string): boolean {
+  try {
+    const abs = path.join(root, ...file.split('/'));
+    const st = fs.statSync(abs);
+    if (!st.isFile() || st.size > 4_000_000) return false;
+    return fs.readFileSync(abs, 'utf8').includes(value);
+  } catch {
+    return false;
+  }
+}
+
+export function historyDisabledByEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.DEPLOYREADY_HISTORY === '0';
+}
+
+/** Parse one `git log -p -U0` stream line by line (exported for tests). */
+export class HistoryParser {
+  private commit = '';
+  private file = '';
+  private skip = false;
+  commits = 0;
+  readonly hits: Hit[] = [];
+  private readonly seen = new Set<string>();
+
+  feed(line: string): void {
+    if (line.startsWith('\x01')) {
+      this.commit = line.slice(1).trim();
+      this.commits++;
+      this.file = '';
+      return;
+    }
+    if (line.startsWith('+++ ')) {
+      const p = line.slice(4);
+      this.file = p === '/dev/null' ? '' : p.replace(/^b\//, '').replace(/^"|"$/g, '');
+      this.skip = !this.file || skipPath(this.file);
+      return;
+    }
+    if (this.skip || !this.file || line.charCodeAt(0) !== 43 /* + */) return;
+    const text = line.length > MAX_LINE ? line.slice(1, MAX_LINE) : line.slice(1);
+    if (text.length < 8) return;
+    for (const s of scanLine(text)) {
+      if (s.kind === 'kv' && isPublicOrHarmless(s.key ?? '', s.value)) continue;
+      const type = historySpanType(s, text);
+      if (!type) continue;
+      const digest = crypto.createHash('sha256').update(s.value).digest('hex').slice(0, 16);
+      const k = `${this.file}|${digest}`;
+      if (this.seen.has(k)) continue;
+      this.seen.add(k);
+      this.hits.push({ type, file: this.file, commit: this.commit, digest, value: s.value });
+    }
+  }
+}
+
+/** Scan the history of the repository at `root`. Never throws. */
+export async function scanGitHistory(root: string, opts: HistoryOptions = {}): Promise<HistoryResult> {
+  const empty = (state: HistoryResult['state'], reason: string): HistoryResult => ({ findings: [], state, commits: 0, shallow: false, truncated: false, reason });
+  if (historyDisabledByEnv()) return empty('disabled', 'Git history scan disabled (DEPLOYREADY_HISTORY=0).');
+  const inside = await git(root, ['rev-parse', '--is-inside-work-tree']);
+  if (!inside.ok || inside.out.trim() !== 'true') return empty('no-git', 'No git repository, so history was not scanned.');
+  const head = await git(root, ['rev-parse', '--verify', 'HEAD']);
+  if (!head.ok) return empty('no-git', 'The repository has no commits yet.');
+  const shallow = (await git(root, ['rev-parse', '--is-shallow-repository'])).out.trim() === 'true';
+
+  const maxCommits = opts.maxCommits ?? 3000;
+  const maxBytes = opts.maxBytes ?? 48 * 1024 * 1024;
+  const timeoutMs = opts.timeoutMs ?? 45_000;
+  const parser = new HistoryParser();
+  let bytes = 0;
+  let truncated = false;
+  let failed = '';
+
+  await new Promise<void>((resolve) => {
+    let child;
+    try {
+      child = spawn(
+        'git',
+        [...baseArgs(root), 'log', '--all', '-p', '-U0', '--no-color', '--no-ext-diff', '--no-renames', '--diff-filter=AM', `--max-count=${maxCommits + 1}`, '--format=%x01%h', '--relative', '--', '.', ...EXCLUDES],
+        { env: GIT_ENV, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true },
+      );
+    } catch (e) {
+      failed = (e as Error).message;
+      resolve();
+      return;
+    }
+    let tail = '';
+    let settled = false;
+    const end = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const stop = (): void => {
+      truncated = true;
+      child.kill();
+      end();
+    };
+    const timer = setTimeout(stop, timeoutMs);
+    child.stdout.on('data', (d: Buffer) => {
+      bytes += d.length;
+      const chunk = tail + d.toString('utf8');
+      const lines = chunk.split('\n');
+      tail = lines.pop() ?? '';
+      for (const l of lines) parser.feed(l.endsWith('\r') ? l.slice(0, -1) : l);
+      if (parser.commits > maxCommits || bytes > maxBytes) stop();
+    });
+    child.on('error', (e) => {
+      failed = e.message;
+      end();
+    });
+    child.on('close', (code) => {
+      if (tail) parser.feed(tail);
+      if (code !== 0 && !truncated && !failed) failed = `git log exited with ${code}`;
+      end();
+    });
+  });
+
+  if (failed) return { ...empty('error', `Git history scan failed: ${failed}.`), shallow };
+  const commits = Math.min(parser.commits, maxCommits);
+  if (parser.commits > maxCommits) truncated = true;
+
+  const findings: Finding[] = [];
+  const stillHere = new Set<string>();
+  const gone = parser.hits.filter((h) => {
+    if (stillInHead(root, h.file, h.value)) {
+      stillHere.add(h.digest);
+      return false;
+    }
+    return true;
+  });
+  // One finding per (file, type); the newest commit that added it is the evidence, the count says how many more.
+  const groups = new Map<string, { hit: Hit; count: number }>();
+  for (const h of gone) {
+    const k = `${h.file}|${h.type}`;
+    const g = groups.get(k);
+    if (g) g.count++;
+    else groups.set(k, { hit: h, count: 1 });
+  }
+  let i = 0;
+  for (const { hit, count } of groups.values()) {
+    if (i++ >= MAX_FINDINGS) break;
+    findings.push(
+      makeFinding({
+        rule: 'secret-in-git-history',
+        title: `${hit.type.replace(/_/g, ' ')} found in git history (no longer in the working tree)`,
+        severity: 'critical',
+        category: 'security',
+        source: 'static',
+        file: hit.file,
+        owasp: 'A02:2025',
+        cwe: 'CWE-540',
+        description: `A ${hit.type} was committed to ${hit.file} in commit ${hit.commit}${count > 1 ? ` (and ${count - 1} more value(s) of the same kind)` : ''} and later removed from the files, but it is still readable in git history by anyone who can clone or has ever cloned this repository.`,
+        recommendation: 'Rotate the credential now (assume it is compromised), then purge it from history with git filter-repo or BFG and force-push; deleting the file in a new commit does not remove it.',
+        evidence: `commit ${hit.commit}  ${hit.file}  type=${hit.type}`,
+      }),
+    );
+  }
+  if (groups.size > MAX_FINDINGS) {
+    findings.push(makeNote({ rule: 'secret-in-git-history', title: `${groups.size - MAX_FINDINGS} more secret(s) in git history not listed`, category: 'security', source: 'static', description: `Only the first ${MAX_FINDINGS} are shown; rotate every credential that ever lived in this repository and purge its history.`, recommendation: 'Rotate every credential that ever lived in this repository, then purge its history.' }));
+  }
+  const parts: string[] = [`Git history: ${commits} commit(s) scanned`];
+  if (shallow) parts.push('SHALLOW clone: older history was NOT scanned (fetch full history, e.g. fetch-depth: 0, to cover it)');
+  if (truncated) parts.push(`stopped at the cap (${maxCommits} commits / ${Math.round(maxBytes / 1048576)} MB / ${Math.round(timeoutMs / 1000)} s); older history NOT scanned`);
+  const reason = parts.join('; ') + '.';
+  if (shallow || truncated) {
+    findings.push(makeNote({ rule: 'secret-history-partial', title: 'Git history was only partly scanned', category: 'security', source: 'static', description: reason, recommendation: 'Fetch the full history (CI: fetch-depth: 0) or raise the limit, and re-run, so older commits are scanned too.' }));
+  }
+  return { findings, state: 'scanned', commits, shallow, truncated, reason };
+}

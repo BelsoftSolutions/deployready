@@ -11,6 +11,7 @@ import inquirer from 'inquirer';
 import ora from 'ora';
 import { CodeParser } from '../parser/CodeParser';
 import { FileWalker } from '../utils/FileWalker';
+import { scanGitHistory, type HistoryResult } from '../secrets/history';
 import { VulnerabilityDetector, type StaticScanIssues } from '../analysis/VulnerabilityDetector';
 import { IssueAggregator } from '../analysis/IssueAggregator';
 import { LocalhostDetector } from '../dynamic/LocalhostDetector';
@@ -102,6 +103,8 @@ export interface AnalyzeOptions {
   releasePolicy?: Partial<ReleasePolicy>;
   /** `--firebase-emulator`: prove Firebase rules with the user-installed Firebase Emulator Suite (localhost only). */
   firebaseEmulator?: boolean;
+  /** `--no-history`: skip the git-history secret scan. */
+  noHistory?: boolean;
   /** External engine adapters (npm audit, OSV-Scanner, pip-audit, Semgrep); see docs/ENGINES.md. */
   engines?: EngineStepOptions;
 }
@@ -132,6 +135,12 @@ export class Orchestrator {
     const staticIssues: StaticScanIssues = { unreadable: [] };
     const staticFindings = await VulnerabilityDetector.scan(projectPath, staticIssues, graph.routes);
     Orchestrator.recordStaticIssues(cov, staticIssues);
+    if (!opts.noHistory) {
+      spinner.text = 'Scanning git history for secrets…';
+      const hist = await scanGitHistory(projectPath);
+      staticFindings.push(...hist.findings);
+      Orchestrator.recordHistory(cov, hist);
+    }
     const excludedCount = FileWalker.lastExcludedCount;
     if (excludedCount) graph.excludedCount = excludedCount;
     spinner.succeed(
@@ -254,6 +263,15 @@ export class Orchestrator {
     }
 
     return report;
+  }
+
+  /** Git history is part of the secrets area: say what it covered, and never let a shallow or capped scan read as a full one. */
+  private static recordHistory(cov: CoverageRecorder, hist: HistoryResult): void {
+    if (hist.state === 'no-git' || hist.state === 'disabled') return;
+    const prev = cov.get('secrets');
+    const base = prev?.reason ?? 'Secret detection ran on every scanned file.';
+    const state = hist.state === 'error' ? 'inconclusive' : (prev?.state ?? cov.get('static')?.state ?? 'passed');
+    cov.set('secrets', state, `${base} ${hist.reason}`);
   }
 
   /** Unreadable files or a failed route discovery make the static area (and secrets, for files) partial. */

@@ -1,0 +1,1 @@
+{"description":"shadcn chart style construction is not a request-fed HTML sink","expected":[{"rule":"xss-sink","present":false}]}
