@@ -9,7 +9,7 @@ import { detectionConfidence, scanLine, type SecretSpan } from './scan';
 import { entropy, isPasswordKey } from './placeholder';
 
 /** Folders and file names that hold sample / demo / stub data rather than deployed code. */
-const NON_PROD_PATH_RE = /(?:^|\/)(?:mocks?|__mocks__|fixtures?|__fixtures__|demos?|examples?|samples?|stubs?|seeds?|storybook|stories|playground|sandbox)(?:\/|$)|(?:^|\/)\.github\/(?:workflows|actions)\/|(?:^|\/)(?:[^/]*[._-])?(?:mock|mocks|fixture|fixtures|demo|stub|seed|seeds)(?:[._-][^/]*)?\.[a-z]+$/i;
+const NON_PROD_PATH_RE = /(?:^|\/)(?:mocks?|__mocks__|fixtures?|__fixtures__|demos?|examples?|samples?|stubs?|seeds?|storybook|stories|playground|sandbox)(?:\/|$)|(?:^|\/)\.github\/(?:workflows|actions)\/|(?:^|\/)(?:[^/]*[._-])?(?:mock|mocks|fixture|fixtures|demo|stub|seed|seeds)(?:[._-][^/]*)?\.[a-z]+$|(?:^|\/)(?:test|spec)[-_.][^/]*\.[a-z]+$|(?:^|\/)[a-z]*(?:Example|Sample|Demo|Mock|Fixture|Dummy)[A-Za-z]*\.[a-z]+$|(?:^|\/)(?:example|sample|dummy)[A-Z][^/]*\.[a-z]+$/i;
 /** Variable names that say the value is made up. */
 const NON_PROD_KEY_RE = /(?:^|[_.-]|(?<=[a-z0-9]))(?:demo|mock|fake|dummy|sample|example|test|testing|placeholder|stub|fixture)(?:[_.-]|(?=[A-Z])|$)/i;
 /** Words that mean the value is a placeholder, wherever they sit in it. */
@@ -18,6 +18,11 @@ const PLACEHOLDER_WORD_RE = /your[-_ ]|example|placeholder|dummy|fake|sample|rep
 const NAME_OF_KEY_RE = /(?:prefix|suffix|header|cookie_?name|storage_?key|query_?key|cache_?key|token_?key|session_?key|redis_?key|env(?:_?var)?|hash)$/i;
 /** Values that are identifiers, header names, hashes or public keys rather than secrets. */
 const IDENTIFIER_VALUE_RE = /^[a-z][\w]*(?:\.[A-Za-z][\w]*)+$|^[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+$|^__\w+__$|[:_.-]$|^[?&]|^\$(?:2[aby]|argon2|pbkdf2|scrypt)\$|(?:^|[?&=])(?:pk|pub)_[A-Za-z0-9]|^[A-Z]{2,}[:_-]/;
+/**
+ * Values that name something instead of being a secret: an npm script / task name (`build:prod`, `npm run seed`), a file path or file name,
+ * a kebab / snake identifier (`reset-password-token`, `session_cookie`) or an environment variable name (`SUPABASE_SERVICE_ROLE_KEY`).
+ */
+const NAME_VALUE_RE = /^(?:(?:npm|pnpm|yarn|bun|npx|node)\s+\S[\w :.\/-]*)$|^[a-z][a-z0-9]*(?:[-_:.][a-z]+)+$|^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$|^(?:\.{0,2}\/)?[\w@.-]+(?:\/[\w@.-]+)*\.[A-Za-z]{1,5}$|^(?:\.{1,2}\/|\/)[\w@.\-/]+$/;
 /** `sk_`, `sk_live_`, `pk-test-`, `Bearer `: the start of a key, not a key. */
 const PREFIX_ONLY_RE = /^(?:[A-Za-z]{1,8}[_-]){1,3}$|^(?:Bearer|Basic|Token)\s*$/;
 
@@ -48,6 +53,7 @@ export function looksLikeRealSecret(s: SecretSpan): boolean {
   if (PLACEHOLDER_WORD_RE.test(v) || IDENTIFIER_VALUE_RE.test(v)) return false;
   if (/\)\s*\[|\]\s*\?\.|\?\.|=>|&&|\|\|/.test(v)) return false; // a code fragment caught between two quotes, not a literal
   if (PREFIX_ONLY_RE.test(v)) return false;
+  if (NAME_VALUE_RE.test(v)) return false;
   // A sentence next to a secret-named key (`'API_SECRET': 'Required if SYNC=true'`): a description or hint, not a value.
   if (/^(?:[A-Za-z][\w'.,=-]*\s+){2,}\S+$/.test(v) && /\b(?:if|the|to|for|is|are|when|set|use|required|optional|your|must|see|only|not|will|can|enter|add)\b/i.test(v)) return false;
   if (isWordIdentifier(v) && !/^(?:password|passwd|pwd|pass|secret|token|api_?key|auth_?token)$/i.test(key)) return false; // a rename map, unless the key is the plain credential name

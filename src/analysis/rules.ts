@@ -224,7 +224,7 @@ function isSqlCallText(c: RuleContext): boolean {
   return SQL_CALL_BEFORE_RE.test(c.source.slice(Math.max(0, span.literalStart - 80), span.literalStart));
 }
 
-const SANITIZER_CALL_RE = /^(?:[\w$]+\.)*_*(?:sanitize\w*|escapeHtml|escapeHTML|xss|filterXSS)\s*\(/;
+const SANITIZER_CALL_RE = /^(?:[\w$]+\.)*_*(?:sanitize\w*|escape\w*|esc[A-Z_]\w*|esc|(?:html|attr|text)(?:Esc|Escape)\w*|xss|filterXSS)\s*\(/;
 /** Request-like source names only (used when the value's code part could not be separated from its markup text). */
 const STRICT_REQUESTISH_RE = /\b(?:req|request)\.|\blocation\b|document\.url/i;
 const REQUESTISH_RE = /\b(?:req|request)\.|params|query|\blocation\b|document\.url|body|message|input/i;
@@ -323,6 +323,9 @@ function requestish(x: string): boolean {
 /** Severity of an HTML sink by what is assigned to it; a backup / test copy of a file is at most info. */
 function xssRefinement(c: RuleContext): RuleRefinement | undefined {
   const r = xssRefinementInner(c);
+  if ((!r || (!r.skip && r.severity !== 'info')) && isBundledAssetFile(c.relPath, c.source, true)) {
+    return { ...(r ?? {}), severity: 'info', title: 'HTML sink inside a minified or vendored bundle (third-party library code, not your own call)' };
+  }
   if (r && !r.skip && COPY_PATH_RE.test(c.relPath.replace(/\\/g, '/')) && r.severity !== 'info') {
     return { ...r, severity: 'info', title: 'HTML sink in a backup / test copy of a file (not shipped; the live file is checked separately)' };
   }
@@ -516,7 +519,7 @@ function refineInsecureRandom(c: RuleContext): RuleRefinement | undefined {
 const BUNDLE_DIR_RE = /(?:^|\/)(?:public|dist|build|out|vendor|vendors|third[-_]?party|\.next|\.nuxt)\//i;
 const BUNDLE_PATH_RE = /(?:^|\/)(?:assets|static)\/|\.min\.[cm]?js$|[-.]bundle\.[cm]?js$|\.chunk\.[cm]?js$/i;
 /** Built, minified or vendored JavaScript: in a build-output folder / `.min.js`, or with a line so long no human wrote it. */
-function isBundledAssetFile(relPath: string, source: string): boolean {
+function isBundledAssetFile(relPath: string, source: string, strict = false): boolean {
   if (/\.min\.[cm]?js$/i.test(relPath)) return true;
   let longest = 0;
   let from = 0;
@@ -527,7 +530,7 @@ function isBundledAssetFile(relPath: string, source: string): boolean {
     from = end + 1;
   }
   if (longest > 2000) return true;
-  return BUNDLE_DIR_RE.test(relPath) || (BUNDLE_PATH_RE.test(relPath) && longest > 400);
+  return (!strict && BUNDLE_DIR_RE.test(relPath)) || (BUNDLE_PATH_RE.test(relPath) && longest > 400);
 }
 
 /** JavaScript / TypeScript rules. */

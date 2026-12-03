@@ -120,7 +120,8 @@ export function scanFirebaseRules(relPath: string, source: string): Finding[] {
         add(
           a,
           'firebase-rules-open',
-          createOnly && INTAKE_PATH_RE.test(at) ? 'warning' : 'critical',
+          // Proof-based critical (criticalTier): the rule text itself shows anyone can write. Only a clearly public content collection stays a warning.
+          (createOnly && INTAKE_PATH_RE.test(at)) || (!a.recursive && publicContentPath(a.path)) ? 'warning' : 'critical',
           a.recursive ? `${where} rules open to everyone on a recursive wildcard` : `${where} rules let anyone ${methods}`,
           `\`allow ${methods}\` on ${at} ${bare}, so anyone with your public Firebase config (it ships in every client) can ${methods} ${a.recursive ? 'every document/file under this path' : 'here'} without signing in.`,
           `Require sign-in and ownership instead of an open rule:\n${fix}`,

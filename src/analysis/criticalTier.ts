@@ -29,6 +29,7 @@ export const CRITICAL_ALLOWED: Readonly<Record<string, string>> = {
   'firebase-service-account-committed': 'proof: committed service-account private key',
   'rls-not-enabled': 'proof: table in the exposed schema with no RLS after replaying migrations',
   'payment-marking-rpc-open': 'proof: anon-callable function that marks an order paid',
+  'firebase-rules-open': 'proof: the rules text itself lets anyone write (or read everything via a recursive wildcard); clearly public content collections are emitted as warnings',
   'edge-function-no-auth': 'proof: public function that uses service/app secrets and checks no caller (includes token vending)',
 };
 
@@ -39,7 +40,7 @@ export const CRITICAL_ALLOWED: Readonly<Record<string, string>> = {
  */
 export const CRITICAL_CAPPED_REVIEWED: ReadonlySet<string> = new Set([
   'command-injection', 'cors-reflected-origin', 'cors-wildcard', 'debug-enabled', 'docker-secret-in-env', 'edge-function-token-gated', 'env-not-ignored', 'eval-usage',
-  'firebase-rules-open', 'flask-hardcoded-secret-key', 'gha-pull-request-target-checkout', 'gha-script-injection', 'grant-all-tables-anon',
+  'flask-hardcoded-secret-key', 'gha-pull-request-target-checkout', 'gha-script-injection', 'grant-all-tables-anon',
   'grant-sensitive-column', 'insecure-random', 'jwt-decode-as-auth', 'jwt-hardcoded-secret', 'jwt-none-alg', 'llm-output-to-sink',
   'log-injection', 'missing-auth-route', 'next-public-secret', 'nosql-injection', 'open-redirect', 'path-traversal',
   'payment-amount-from-client', 'payment-entitlement-on-redirect', 'prompt-injection-system-prompt', 'py-eval-exec', 'py-insecure-random',

@@ -336,6 +336,9 @@ function bodyChecksCaller(body: string): boolean {
     /\bif\b[^;]{0,160}?\b\w*role\w*\s*(?:=|<>|!=|(?:not\s+)?in\b)\s*\(?\s*'(?:admin|super_?admin|owner|staff|moderator|manager|service_role)'/i.test(body) ||
     // A named predicate used as a gate (`if not creative_lineage_owner_allowed(p_user_id) then raise ...`): the body refuses callers it does not approve.
     /\bif\s+(?:not\s+)?\(?\s*[\w.]*(?:owner|allow|permit|authori[sz]|access|member|staff|admin|role|entitle|ownership)(?!\w*exist)\w*\s*\([^;]{0,160}\)\s*\)?\s*(?:is\s+not\s+true\s*)?then\s+(?:raise|return)/i.test(body) ||
+    // A guard helper called as a statement (`perform require_doctor();`, `perform admin_guard();`, `select assert_caller()`), a `*_guard()` / `require_*()` call anywhere, or a staff predicate in another spelling (`e_staff()`, `es_admin()`).
+    /(?<![A-Za-z0-9])(?:perform|select)\s+(?:\w+\.)?_*(?:require|assert|ensure|check|verify|guard|authorize|authorise)\w*\s*\(/i.test(body) ||
+    /(?<![A-Za-z0-9])(?:\w+\.)?_*(?:\w+_guard|require_(?!\w*(?:exist|creat|default|seed|init|bootstrap))\w+|(?:e|es|is)_(?:staff|admin|doctor|medico|owner|manager|superadmin)\w*|auth_\w*_id)\s*\(/i.test(body) ||
     // The body rejects unauthorised callers explicitly.
     /\braise\s+exception\s+'[^']*\b(?:not\s+(?:authori[sz]ed|allowed)|unauthori[sz]ed|forbidden|permission\s+denied|access\s+denied|insufficient\s+privileges?)\b/i.test(body)
   );

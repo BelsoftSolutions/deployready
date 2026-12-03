@@ -1,0 +1,1 @@
+{"description":"Edge function imports a caller helper but never calls it, then writes with the service role","strict":true,"expected":[{"rule":"edge-function-no-auth","present":true,"severity":"critical","file":"supabase/functions/promote-account/index.ts"}]}

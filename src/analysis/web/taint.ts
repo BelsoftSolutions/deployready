@@ -771,10 +771,20 @@ export function guardStrength(sinkNode: N, args: N[], ancestors: N[], program: N
   for (let i = ancestors.length - 1; i >= 0; i--) if (isFunctionNode(ancestors[i])) scanRoots.push(ancestors[i]);
   if (scanRoots.length === 0) scanRoots.push(program.program ?? program);
   const seenNodes = new Set<N>();
-  for (const root of scanRoots) {
+  // A guard written inside the sink's own argument: `'Access-Control-Allow-Origin': isAllowed(origin) ? origin : fallback`.
+  const inlineTests: N[] = [];
+  for (const a of args) {
+    const x = unwrap(a);
+    if (x.type === 'ConditionalExpression') inlineTests.push(x.test);
+    else if (x.type === 'LogicalExpression' && x.operator === '&&') inlineTests.push(x.left);
+  }
+  const inlineSet = new Set<N>();
+  for (const t of inlineTests) walk(t, (n) => void inlineSet.add(n));
+  const rootsToScan = [...scanRoots, ...inlineTests];
+  for (const root of rootsToScan) {
     walk(root, (n) => {
       if (n === sinkNode || seenNodes.has(n)) return n === sinkNode ? false : undefined;
-      if (n.start != null && sinkNode.start != null && n.start >= sinkNode.start) return undefined;
+      if (!inlineSet.has(n) && n.start != null && sinkNode.start != null && n.start >= sinkNode.start) return undefined;
       seenNodes.add(n);
       if (n.type === 'BinaryExpression' && /^(?:===|==|!==|!=)$/.test(n.operator)) {
         const lt = touchesKeys(n.left, keys);
@@ -799,7 +809,9 @@ export function guardStrength(sinkNode: N, args: N[], ancestors: N[], program: N
         const callee = unwrap(n.callee);
         const name = calleeName(n) ?? '';
         const isMember = callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression';
-        const objectTouches = isMember && touchesKeys(callee.object, keys);
+        // `ALLOWED_ORIGINS.includes(origin)`: the receiver is a named constant / allowlist, even when the same constant is also the fallback value in the sink argument.
+        const allowlistReceiver = isMember && callee.object.type === 'Identifier' && (/^[A-Z][A-Z0-9_]{2,}$/.test(callee.object.name) || /allow|trusted|whitelist|permitted|origins$/i.test(callee.object.name));
+        const objectTouches = isMember && !allowlistReceiver && touchesKeys(callee.object, keys);
         const argTouches = n.arguments.some((a: N) => touchesKeys(a, keys));
         if (isMember && /^(?:includes|has|indexOf|some|every|find|findIndex|get|test|match|exec)$/.test(name)) {
           if (name === 'test' || name === 'match' || name === 'exec') {

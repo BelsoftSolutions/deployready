@@ -72,9 +72,34 @@ export function comparesSecretHeader(source: string): boolean {
   return false;
 }
 
+const GUARD_HELPER_NAME_RE = /^(?:(?:require|assert|ensure|guard|exigir|verify|authori[sz]e|authenticate)(?:[A-Z_]\w*)?|\w*[_]guard|\w*Guard|is\w*Caller|get\w*Caller|getCaller)$/;
+const NOT_GUARD_NAME_RE = /rate|limit|quota|throttle|env|body|input|schema|param|valid(?:ate)?input|field|config|payload|json|string|number/i;
+const LOCAL_IMPORT_RE = /import\s+(?:type\s+)?(?:([A-Za-z_$][\w$]*)\s*,?\s*)?(?:\{([^}]*)\})?\s*from\s*['"`](\.{1,2}\/[^'"`]*)['"`]/g;
+
+/**
+ * An auth helper imported from a local module (`import { requireStaff, isInternalCaller } from '../_shared/auth.ts'`) and actually called.
+ * Its body is in another file, but the name says it checks the caller (`require*`, `assert*`, `ensure*`, `guard*`, `exigir*`, `verify*`, `*_guard`, `is*Caller`, `get*Caller`).
+ */
+export function callsImportedGuard(source: string): boolean {
+  for (const m of source.matchAll(LOCAL_IMPORT_RE)) {
+    const names: string[] = [];
+    if (m[1]) names.push(m[1]);
+    for (const part of (m[2] ?? '').split(',')) {
+      const n = part.trim().split(/\s+as\s+/).pop()!.trim();
+      if (/^[A-Za-z_$][\w$]*$/.test(n)) names.push(n);
+    }
+    for (const n of names) {
+      if (!GUARD_HELPER_NAME_RE.test(n) || NOT_GUARD_NAME_RE.test(n)) continue;
+      const calls = [...source.matchAll(new RegExp(`(?<![\\w$.])${n.replace(/\$/g, '\\$')}\\s*\\(`, 'g'))];
+      if (calls.length > 0) return true;
+    }
+  }
+  return false;
+}
+
 /** Which kinds of caller check a function's code contains. */
 export function detectGuards(source: string): Guards {
-  const user = USER_RE.test(source);
+  const user = USER_RE.test(source) || callsImportedGuard(source);
   const signature = SIGNATURE_RE.test(source) || VERIFIER_CALL_RE.test(source) && /hmac|signature|sig\b/i.test(source);
   const secretCompare = comparesSecretEnv(source) || comparesSecretHeader(source) || (VERIFIER_CALL_RE.test(source) && REJECT_RE.test(source));
   const capabilityToken = isTokenGated(source);

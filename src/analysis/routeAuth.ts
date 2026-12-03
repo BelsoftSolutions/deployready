@@ -308,7 +308,24 @@ function plainMiddlewareGuards(sources: Map<string, string>): RegExp[] {
     if (!authLib) {
       if (!LAYOUT_ENFORCES_RE.test(src) || !LAYOUT_IDENTITY_RE.test(src)) continue;
       // Maintenance / locale / rewrite middleware is not an auth check: it must read a token, session or user.
-      if (!/\bgetToken\b|\bsession\b|\bauth\s*\(|\bgetUser\b|\bjwtVerify\b|\bverify\w*\s*\(|cookies\.get\(\s*['"`][\w-]*(?:token|session|auth|jwt)/i.test(src)) continue;
+      if (!/\bgetToken\b|\bsession\b|\bauth\s*\(|\bgetUser\b|\bjwtVerify\b|\bverify\w*\s*\(|\bcookies(?:\(\))?\.get\(\s*['"`][\w.-]*(?:token|session|auth|jwt|sb-)|\bheaders\.get\(\s*['"`]authorization/i.test(src)) continue;
+    }
+    // `const protectedRoutes = ['/admin', '/account']` checked with `.some((p) => pathname.startsWith(p))`.
+    for (const arr of src.matchAll(/\b(?:const|let|var)\s+\w*(?:protect|private|secure|restrict|guard|admin|auth|member|dashboard)\w*\s*(?::[^=]+)?=\s*\[([^\]]{0,600})\]/gi)) {
+      for (const lit of arr[1]!.matchAll(/['"`](\/[\w\-/:*()]{0,200})['"`]/g)) {
+        if (lit[1] === '/') continue;
+        const re = matcherPattern(`${lit[1]!.replace(/\/$/, '')}(.*)`);
+        if (re) out.push(re);
+      }
+    }
+    // `pathname.includes('/admin')`, `/^\/admin/.test(pathname)`.
+    for (const m of src.matchAll(/\b(?:pathname|path|url\.pathname|nextUrl\.pathname)\.includes\(\s*['"`](\/[\w\-/]*)['"`]\s*\)/g)) {
+      const re = matcherPattern(`${m[1]!.replace(/\/$/, '')}(.*)`);
+      if (re) out.push(re);
+    }
+    for (const m of src.matchAll(/\/\^\\\/([\w-]+)[^/\n]{0,30}\/[gimsuy]*\s*\.test\(\s*(?:pathname|path|url\.pathname|nextUrl\.pathname)\s*\)/g)) {
+      const re = matcherPattern(`/${m[1]!}(.*)`);
+      if (re) out.push(re);
     }
     for (const m of src.matchAll(/\b(?:pathname|path|url\.pathname|nextUrl\.pathname)\.startsWith\(\s*['"`](\/[\w\-/]*)['"`]\s*\)/g)) {
       const re = matcherPattern(`${m[1]!.replace(/\/$/, '')}(.*)`);

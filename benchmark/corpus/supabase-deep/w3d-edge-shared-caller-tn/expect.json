@@ -1,0 +1,1 @@
+{"description":"Edge function guarded by an imported _shared caller check (isInternalCaller)","strict":true,"expected":[{"rule":"edge-function-no-auth","present":false}]}
