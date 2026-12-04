@@ -1,4 +1,5 @@
 import type { RuleTemplate } from './types';
+import { HOSTED_EXPLAIN } from '../../supabase/hostedExplain';
 
 const RLS_SNIPPET = [
   '```sql',
@@ -19,6 +20,7 @@ const DEFINER_SNIPPET = [
 ].join('\n');
 
 export const SUPABASE_RULES: Record<string, RuleTemplate> = {
+  ...HOSTED_EXPLAIN,
   'rls-not-enabled': {
     what: 'Anyone with your public anon key (it ships in every browser) can read, change and delete every row in this table.',
     fix: {
