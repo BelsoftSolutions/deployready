@@ -23,7 +23,7 @@
  * RLS somewhere else, so plain Postgres projects are not nagged.
  */
 import type { Role } from './postgres/expr';
-import { replayMigrations, type DbModel, type PolicyCommand } from './postgres/model';
+import { replayMigrations, SNAPSHOT_FILE_RE, type DbModel, type PolicyCommand } from './postgres/model';
 import { apiReachable, DEFAULT_EXPOSED, onlyNonApiRoles, openings, type Opening } from './postgres/access';
 import { analyzeSupabaseObjects, type DeepIssue } from './postgres/deep';
 
@@ -80,6 +80,8 @@ export interface RlsIssue {
   signedInOnly?: boolean;
   /** Why the table looks public by design (the severity was lowered one level; the finding stays visible). */
   publicByDesign?: string;
+  /** `missing` only: the table is created by a schema dump / snapshot file that holds no RLS statements at all (RLS is configured elsewhere), so its RLS state is unknown. */
+  dumpOnly?: boolean;
 }
 
 /** `-- ...` and block comments on the 3 lines up to and including `line`. */
@@ -95,8 +97,28 @@ function commentIndex(files: SqlFile[]): (file: string, line: number) => string 
   };
 }
 
+const DUMP_NAME_RE = /dump|snapshot|backup|\.bak\b|structure\.sql$|(?:^|[/_-])current[_-]?schema\.sql$/i;
+/** What `pg_dump --schema-only` writes at the top of its output (and per object). */
+const PG_DUMP_MARKER_RE = /PostgreSQL database dump|pg_catalog\.set_config\(\s*'search_path'|^SET statement_timeout\b|\bOWNER TO\b/im;
+/** A schema dump / snapshot file: named like one, or written by pg_dump. A hand-written `schema.sql` is a real schema and stays judged as one. */
+function looksLikeDump(f: SqlFile): boolean {
+  return SNAPSHOT_FILE_RE.test(f.relPath.replace(/\\/g, '/')) && (DUMP_NAME_RE.test(f.relPath.replace(/\\/g, '/')) || PG_DUMP_MARKER_RE.test(f.source.slice(0, 20000)));
+}
+
+/**
+ * A table that only a schema dump (`current-schema.sql`, `schema.sql`, `dump.sql`, `structure.sql`) creates, where that dump holds no
+ * `ENABLE ROW LEVEL SECURITY` statement anywhere: pg_dump output of a database whose RLS was configured elsewhere (the dashboard, other migrations).
+ * Its RLS state is unknown, not "never enabled", so the finding is a note.
+ */
+export function softenDumpIssues(files: SqlFile[], issues: RlsIssue[]): RlsIssue[] {
+  const dumpHasRls = new Map<string, boolean>();
+  for (const f of files) if (looksLikeDump(f)) dumpHasRls.set(f.relPath, /row\s+level\s+security/i.test(f.source));
+  if (dumpHasRls.size === 0) return issues;
+  return issues.map((i) => (i.kind === 'missing' && dumpHasRls.get(i.file) === false && i.severity !== 'info' ? { ...i, severity: 'info', dumpOnly: true } : i));
+}
+
 export function analyzeRls(files: SqlFile[], opts: RlsOptions = {}): RlsIssue[] {
-  return analyzeRlsModel(replayMigrations(files), { commentsNear: commentIndex(files), ...opts });
+  return softenDumpIssues(files, analyzeRlsModel(replayMigrations(files), { commentsNear: commentIndex(files), ...opts }));
 }
 
 export interface SqlAnalysis {
@@ -111,7 +133,7 @@ export interface SqlAnalysis {
 /** Replay once, then run the RLS checks and the Supabase object checks on the same final state. */
 export function analyzeSql(files: SqlFile[], opts: RlsOptions = {}): SqlAnalysis {
   const model = replayMigrations(files);
-  const rls = analyzeRlsModel(model, { commentsNear: commentIndex(files), ...opts });
+  const rls = softenDumpIssues(files, analyzeRlsModel(model, { commentsNear: commentIndex(files), ...opts }));
   try {
     return { model, rls, objects: analyzeSupabaseObjects(model, { config: opts.config, supabase: opts.supabase }) };
   } catch (err) {

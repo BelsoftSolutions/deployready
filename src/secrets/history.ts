@@ -17,9 +17,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { makeFinding, makeNote } from '../utils/finding';
 import { isEnvTemplate, isExamplePath, isTestPath } from '../utils/pathContext';
+import { isNonProdPath } from './precision';
+import { verifySpan } from './verifiedShape';
 import { isEnvTemplateName, isTestishFileName } from '../utils/fixtureNames';
 import type { Finding } from '../types';
-import { scanLine } from './scan';
+import { detectionConfidence, scanLine } from './scan';
 import { historySpanType, isPublicOrHarmless } from './secretTypes';
 import { isPublicByDesignKey } from './publicByDesign';
 
@@ -104,6 +106,8 @@ interface Hit {
   digest: string;
   /** Raw value, kept only in memory until the HEAD check. */
   value: string;
+  /** The value has the verified shape of a live credential (provider prefix and length, service-role JWT, private key with a body, connection string with a real password). */
+  verified: boolean;
   /** Found in committed build output (.next, .nuxt, ...) or is a framework dev-preview key: regenerated on every build, not a deploy credential. */
   generated: boolean;
 }
@@ -114,18 +118,69 @@ const BUILD_OUTPUT_RE = /(?:^|\/)(?:\.next|\.nuxt|\.output|\.svelte-kit|\.turbo|
 /** Next.js generates these per build / per dev run (preview mode, server action encryption): not credentials for any service. */
 const FRAMEWORK_DEV_KEY_RE = /previewMode(?:Id|SigningKey|EncryptionKey)|serverActions?EncryptionKey|NEXT_SERVER_ACTIONS_ENCRYPTION_KEY|"encryptionKey"/;
 export const isBuildOutputPath = (rel: string): boolean => BUILD_OUTPUT_RE.test(rel);
-const skipPath = (rel: string): boolean => DATA_DIR_RE.test(rel) || isTestPath(rel) || isExamplePath(rel) || isEnvTemplate(rel) || isEnvTemplateName(rel) || isTestishFileName(rel);
+const skipPath = (rel: string): boolean => DATA_DIR_RE.test(rel) || isNonProdPath(rel) || isTestPath(rel) || isExamplePath(rel) || isEnvTemplate(rel) || isEnvTemplateName(rel) || isTestishFileName(rel);
 
-/** Does the working tree still contain this exact secret in this file? Then the regular scan owns the finding. */
-function stillInHead(root: string, file: string, value: string): boolean {
-  try {
-    const abs = path.join(root, ...file.split('/'));
-    const st = fs.statSync(abs);
-    if (!st.isFile() || st.size > 4_000_000) return false;
-    return fs.readFileSync(abs, 'utf8').includes(value);
-  } catch {
-    return false;
+/** Files tracked at HEAD (bounded). Empty when git cannot list them. */
+function trackedFiles(root: string, timeoutMs = 8000): Promise<string[]> {
+  return new Promise((resolve) => {
+    let out = '';
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      resolve(out.split('\0').filter(Boolean).slice(0, 6000));
+    };
+    try {
+      const child = spawn('git', [...baseArgs(root), 'ls-files', '-z'], { env: GIT_ENV, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+      const t = setTimeout(() => {
+        child.kill();
+        finish();
+      }, timeoutMs);
+      child.stdout.on('data', (d: Buffer) => {
+        if (out.length < 4_000_000) out += d.toString('utf8');
+      });
+      child.on('error', () => {
+        clearTimeout(t);
+        out = '';
+        finish();
+      });
+      child.on('close', () => {
+        clearTimeout(t);
+        finish();
+      });
+    } catch {
+      finish();
+    }
+  });
+}
+
+/** Which of `values` are still in a file committed at HEAD (any file, not only the one the history hit came from)? Those belong to the working-tree rule. */
+async function valuesStillCommitted(root: string, hits: Hit[]): Promise<Set<string>> {
+  const left = new Set(hits.map((h) => h.value));
+  const found = new Set<string>();
+  if (left.size === 0) return found;
+  // Same file first (cheap and by far the most common), then the rest of the tracked tree.
+  const sameFile = new Map<string, Hit[]>();
+  for (const h of hits) sameFile.set(h.file, [...(sameFile.get(h.file) ?? []), h]);
+  const files = [...new Set([...sameFile.keys(), ...(await trackedFiles(root))])];
+  for (const file of files) {
+    if (left.size === 0) break;
+    try {
+      const abs = path.join(root, ...file.split('/'));
+      const st = fs.statSync(abs);
+      if (!st.isFile() || st.size > 2_000_000) continue;
+      const text = fs.readFileSync(abs, 'utf8');
+      for (const v of left) {
+        if (text.includes(v)) {
+          found.add(v);
+          left.delete(v);
+        }
+      }
+    } catch {
+      /* unreadable or deleted */
+    }
   }
+  return found;
 }
 
 export function historyDisabledByEnv(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -149,6 +204,8 @@ export class HistoryParser {
   private commit = '';
   private file = '';
   private skip = false;
+  /** A PEM header seen at the end of an added line: confirmed once the following added lines carry a key body. */
+  private pem: { body: number; sample: string } | null = null;
   commits = 0;
   readonly hits: Hit[] = [];
   private readonly seen = new Set<string>();
@@ -158,17 +215,32 @@ export class HistoryParser {
       this.commit = line.slice(1).trim();
       this.commits++;
       this.file = '';
+      this.pem = null;
       return;
     }
     if (line.startsWith('+++ ')) {
       const p = line.slice(4);
       this.file = p === '/dev/null' ? '' : p.replace(/^b\//, '').replace(/^"|"$/g, '');
+      this.pem = null;
       this.skip = !this.file || skipPath(this.file);
       return;
     }
     if (this.skip || !this.file || line.charCodeAt(0) !== 43 /* + */) return;
     const text = line.length > MAX_LINE ? line.slice(1, MAX_LINE) : line.slice(1);
     if (text.length < 8) return;
+    if (this.pem) {
+      const t = text.trim();
+      if (/^[A-Za-z0-9+/=]{32,}$/.test(t)) {
+        this.pem.body += t.length;
+        this.pem.sample += t;
+        if (this.pem.body >= 64 && new Set(this.pem.sample).size >= 12) {
+          this.add('private_key', this.pem.sample, true, text);
+          this.pem = null;
+        }
+        return;
+      }
+      this.pem = null;
+    }
     const pemCode = pemMarkerIsCode(text);
     for (const s of scanLine(text)) {
       if (pemCode && s.id === 'private-key') continue;
@@ -176,12 +248,25 @@ export class HistoryParser {
       if (isPublicByDesignKey(this.file, text, s.value, s.key ?? '')) continue;
       const type = historySpanType(s, text);
       if (!type) continue;
-      const digest = crypto.createHash('sha256').update(s.value).digest('hex').slice(0, 16);
-      const k = `${this.file}|${digest}`;
-      if (this.seen.has(k)) continue;
-      this.seen.add(k);
-      this.hits.push({ type, file: this.file, commit: this.commit, digest, value: s.value, generated: isBuildOutputPath(this.file) || FRAMEWORK_DEV_KEY_RE.test(text) });
+      // A secret-named high-entropy literal has no provider shape: it is kept as an unverified (warning) hit.
+      const high = detectionConfidence(s) === 'high';
+      if (s.id === 'private-key') {
+        if (verifySpan(this.file, [text], 0, s) === null) this.add(type, s.value, true, text);
+        else if (/-----BEGIN[^\n]*-----\s*["'`,]?\s*$/.test(text)) this.pem = { body: 0, sample: '' };
+        continue;
+      }
+      const verified = high && verifySpan(this.file, [text], 0, s) === null;
+      if (high && !verified) continue;
+      this.add(type, s.value, verified, text);
     }
+  }
+
+  private add(type: string, value: string, verified: boolean, text: string): void {
+    const digest = crypto.createHash('sha256').update(value).digest('hex').slice(0, 16);
+    const k = `${this.file}|${digest}`;
+    if (this.seen.has(k)) return;
+    this.seen.add(k);
+    this.hits.push({ type, file: this.file, commit: this.commit, digest, value, verified, generated: isBuildOutputPath(this.file) || FRAMEWORK_DEV_KEY_RE.test(text) });
   }
 }
 
@@ -254,26 +339,25 @@ export async function scanGitHistory(root: string, opts: HistoryOptions = {}): P
   if (parser.commits > maxCommits) truncated = true;
 
   const findings: Finding[] = [];
-  const stillHere = new Set<string>();
-  const gone = parser.hits.filter((h) => {
-    if (stillInHead(root, h.file, h.value)) {
-      stillHere.add(h.digest);
-      return false;
-    }
-    return true;
-  });
+  // A value that is still in a committed file at HEAD is the working-tree rule's finding (hardcoded-secret): report it once there, not again as history.
+  const still = await valuesStillCommitted(root, parser.hits);
+  const gone = parser.hits.filter((h) => !still.has(h.value));
   // One finding per (file, type); the newest commit that added it is the evidence, the count says how many more.
-  const groups = new Map<string, { hit: Hit; count: number; real: boolean }>();
+  const groups = new Map<string, { hit: Hit; count: number; real: boolean; verified: boolean }>();
   for (const h of gone) {
     const k = `${h.file}|${h.type}`;
     const g = groups.get(k);
     if (g) {
       g.count++;
       g.real ||= !h.generated;
-    } else groups.set(k, { hit: h, count: 1, real: !h.generated });
+      if (h.verified && !g.verified) {
+        g.verified = true;
+        g.hit = h;
+      }
+    } else groups.set(k, { hit: h, count: 1, real: !h.generated, verified: h.verified });
   }
   let i = 0;
-  for (const { hit, count, real } of groups.values()) {
+  for (const { hit, count, real, verified } of groups.values()) {
     if (i++ >= MAX_FINDINGS) break;
     if (!real) {
       findings.push(
@@ -296,14 +380,14 @@ export async function scanGitHistory(root: string, opts: HistoryOptions = {}): P
     findings.push(
       makeFinding({
         rule: 'secret-in-git-history',
-        title: `${hit.type.replace(/_/g, ' ')} found in git history (no longer in the working tree)`,
-        severity: 'critical',
+        title: `${hit.type.replace(/_/g, ' ')} found in git history (no longer in the working tree)${verified ? '' : ' (shape not verified)'}`,
+        severity: verified ? 'critical' : 'warning',
         category: 'security',
         source: 'static',
         file: hit.file,
         owasp: 'A02:2025',
         cwe: 'CWE-540',
-        description: `A ${hit.type} was committed to ${hit.file} in commit ${hit.commit}${count > 1 ? ` (and ${count - 1} more value(s) of the same kind)` : ''} and later removed from the files, but it is still readable in git history by anyone who can clone or has ever cloned this repository.`,
+        description: `A ${hit.type} was committed to ${hit.file} in commit ${hit.commit}${count > 1 ? ` (and ${count - 1} more value(s) of the same kind)` : ''} and later removed from the files, but it is still readable in git history by anyone who can clone or has ever cloned this repository.${verified ? '' : ' The value is secret-named but has no verified provider shape, so confirm by hand whether it is a real credential.'}`,
         recommendation: 'Rotate the credential now (assume it is compromised), then purge it from history with git filter-repo or BFG and force-push; deleting the file in a new commit does not remove it.',
         evidence: `commit ${hit.commit}  ${hit.file}  type=${hit.type}`,
       }),

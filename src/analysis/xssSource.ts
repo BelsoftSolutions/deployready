@@ -130,6 +130,62 @@ function rootKind(name: string, cx: Ctx): Kind {
   return importedNames(cx.program).has(name) ? 'static' : name === 'undefined' || name === 'Infinity' || name === 'NaN' ? 'static' : 'dynamic';
 }
 
+/** A function declared in this file (`const li = (t) => ...` or `function li(t) {...}`) that `name` refers to, or null (an import, a global, a parameter, anything else). */
+function localFunction(name: string, cx: Ctx): N | null {
+  for (const sc of cx.chain) {
+    const inits = sc.bindings.get(name);
+    if (inits) {
+      const fns = inits.map((i: N) => unwrap(i)).filter((i: N) => isFunctionNode(i));
+      return fns.length === 1 && fns.length === inits.length ? fns[0] : null;
+    }
+    if (sc.params.has(name)) return null;
+  }
+  let found: N = null;
+  walk(cx.program.program ?? cx.program, (n) => {
+    if (found) return false;
+    if (n.type === 'FunctionDeclaration' && n.id?.name === name) found = n;
+    return undefined;
+  });
+  return found;
+}
+
+/** `name` is bound (destructured or assigned) from a call that is handed an HTML escaper: `const { body } = makeReport({ esc, fmt })`. */
+function injectedEscaper(name: string, cx: Ctx): boolean {
+  for (const sc of cx.chain) {
+    const inits = sc.bindings.get(name);
+    if (!inits) continue;
+    return inits.some((i: N) => {
+      const c = unwrap(i);
+      if (c.type !== 'CallExpression') return false;
+      const names: string[] = [];
+      for (const a of c.arguments) {
+        const x = unwrap(a);
+        if (x.type === 'Identifier') names.push(x.name);
+        else if (x.type === 'ObjectExpression') for (const pr of x.properties) if (pr.type === 'ObjectProperty' && pr.key?.type === 'Identifier') names.push(pr.key.name);
+      }
+      return names.some((nm) => /^(?:esc|escape|escHtml|escHTML|escapeHtml|escapeHTML|sanitize|sanitizeHtml|escapeText|h)$/.test(nm));
+    });
+  }
+  return false;
+}
+
+/** Kind of the value a local function returns when its parameters carry `argKinds` (closure variables are read from the enclosing scopes). */
+function callLocal(fn: N, argKinds: Kind[], cx: Ctx): Kind | null {
+  if (cx.depth > 5 || cx.seen.has(fn)) return null;
+  const o = new Map(cx.override);
+  fn.params.forEach((p: N, i: number) => {
+    const names: string[] = [];
+    collectNames(p, names);
+    for (const nm of names) o.set(nm, argKinds[i] ?? 'static');
+  });
+  const body = fn.body;
+  const exprs = body.type === 'BlockStatement' ? returnsOf(body) : [body];
+  cx.seen.add(fn);
+  const k = kindsOf(exprs, { ...cx, chain: [scopeOf(fn), ...cx.chain], override: o, depth: cx.depth + 1 });
+  cx.seen.delete(fn);
+  return k;
+}
+
 const importCache = new WeakMap<object, Set<string>>();
 function importedNames(ast: N): Set<string> {
   const hit = importCache.get(ast);
@@ -215,8 +271,10 @@ function kindOf(raw: N, cx: Ctx): Kind {
         const exprs = f.body.type === 'BlockStatement' ? returnsOf(f.body) : [f.body];
         return kindsOf(exprs, { ...cx, chain: [scopeOf(f), ...cx.chain], depth: cx.depth + 1 });
       }
-      const fn = n.arguments.filter((a: N) => isFunctionNode(unwrap(a)));
-      const plain = n.arguments.filter((a: N) => !isFunctionNode(unwrap(a)));
+      // `list.map(li)`: a function declared in this file passed by name is a callback like an inline one.
+      const isFnRef = (a: N): boolean => unwrap(a).type === 'Identifier' && (name === 'map' || name === 'flatMap' || name === 'forEach' || name === 'filter' || name === 'reduce') && localFunction(unwrap(a).name, cx) !== null;
+      const fn = n.arguments.filter((a: N) => isFunctionNode(unwrap(a))).concat(n.arguments.filter(isFnRef).map((a: N) => localFunction(unwrap(a).name, cx)));
+      const plain = n.arguments.filter((a: N) => !isFunctionNode(unwrap(a)) && !isFnRef(a));
       const recv = callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression' ? kindOf(callee.object, cx) : null;
       const args = kindsOf(plain, cx);
       const calleeChain = chainOf(callee)?.join('.') ?? '';
@@ -227,6 +285,8 @@ function kindOf(raw: N, cx: Ctx): Kind {
       // Callbacks (`.map(([t, p]) => ...)`): their parameters carry what the receiver carries.
       let cb: Kind = 'static';
       for (const f of fn) {
+        if (cx.seen.has(unwrap(f))) { cb = 'dynamic'; continue; } // a callback that (indirectly) maps itself: unknown
+        if (cx.depth > 8) { cb = 'dynamic'; continue; }
         const o = new Map(cx.override);
         const pk = recv ?? args;
         const names: string[] = [];
@@ -234,13 +294,23 @@ function kindOf(raw: N, cx: Ctx): Kind {
         for (const nm of names) o.set(nm, pk);
         const body = unwrap(f).body;
         const exprs = body.type === 'BlockStatement' ? returnsOf(body) : [body];
+        cx.seen.add(unwrap(f));
         cb = union(cb, kindsOf(exprs, { ...cx, chain: [scopeOf(unwrap(f)), ...cx.chain], override: o, depth: cx.depth + 1 }));
+        cx.seen.delete(unwrap(f));
       }
       if (recv !== null) {
         // `list.map((x) => '<li>' + escapeHtml(x) + '</li>')`: the result is made of what the callback returns, which already reflects its parameters
         if ((name === 'map' || name === 'flatMap') && fn.length > 0) return union(args, cb);
         if (NEUTRAL_CALLS.has(name) || recv !== 'dynamic') return union(recv, args, cb);
         return 'dynamic';
+      }
+      // A function of this file called directly: what it returns, with its parameters bound to what the call passes (an escaping helper makes a dynamic argument safe).
+      if (callee.type === 'Identifier') {
+        const local = localFunction(callee.name, cx);
+        if (local && !cx.override.has(callee.name)) {
+          const lk = callLocal(local, n.arguments.map((a: N) => kindOf(a, cx)), cx);
+          if (lk !== null) return lk;
+        } else if (!local && injectedEscaper(callee.name, cx)) return 'static';
       }
       // A plain call: a function of constants / own input is as safe as its arguments (it cannot read request data or the network by itself).
       if (callee.type === 'Identifier' && cx.depth < 6 && !FETCHY_RE.test(name)) return union(args, cb);

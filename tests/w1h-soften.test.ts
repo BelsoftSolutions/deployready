@@ -25,7 +25,7 @@ describe('w1h: expired tokens and local-dev credentials', () => {
   it('postgres:postgres@localhost in a Dockerfile / compose file is info; a real password stays critical', async () => {
     const f = await scanFiles({
       Dockerfile: 'FROM node:20\nENV DATABASE_URL=postgresql://postgres:postgres@localhost:5432/app\n',
-      'docker-compose.yml': 'services:\n  api:\n    environment:\n      DATABASE_URL: postgresql://app:Zq8vK2mXr9TpLw4Hn7Bc@db.internal.example.com:5432/app\n',
+      'docker-compose.yml': 'services:\n  api:\n    environment:\n      DATABASE_URL: postgresql://app:Zq8vK2mXr9TpLw4Hn7Bc@db.internal.acme-prod.net:5432/app\n',
     });
     const all = f.filter((x) => x.rule === 'hardcoded-secret' || x.rule === 'docker-secret-in-env');
     expect(all.filter((x) => x.file === 'Dockerfile').every((x) => x.severity === 'info')).toBe(true);

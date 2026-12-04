@@ -217,7 +217,7 @@ describe('hardcoded-secret markers', () => {
   it('a localhost database URL in dev config is info, a remote one stays critical', async () => {
     const pw = 'Zk3' + 'pQ9vL2xW';
     expect(await run('alembic.ini', `sqlalchemy.url = postgresql://app:${pw}@localhost:5432/app\n`)).toEqual(['info']);
-    expect(await run('alembic.ini', `sqlalchemy.url = postgresql://app:${pw}@db.internal.example.org:5432/app\n`)).toEqual(['critical']);
+    expect(await run('alembic.ini', `sqlalchemy.url = postgresql://app:${pw}@db.internal.acme-prod.net:5432/app\n`)).toEqual(['critical']);
   });
   it('a Bearer header parameter is not a token', async () => {
     expect(await run('src/e.ts', 'const h = `Bearer resource_metadata="${url()}"`;\n')).toEqual([]);

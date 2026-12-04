@@ -15,6 +15,7 @@
 import type { Route } from '../types';
 import { comparesSecretEnv } from './vuln/secretCompare';
 import { callsImportedGate } from './gateNames';
+import { destructiveAdminWrite } from './vuln/routeDestructive';
 import { EARLY_EXIT_RE, IDENTITY_SOURCE_RE, blankStrings, hasBeforeRequestGuard, hasEarlierGuardUse, helperGuardKind, mountGuarded } from './guardResolve';
 
 export interface UnauthRoute {
@@ -31,6 +32,8 @@ export interface UnauthRoute {
   unresolvedGuard?: boolean;
   /** Warning only: no guard was found in this handler, but an auth model exists elsewhere, so a wrapper, middleware or layout may guard it. */
   guardUnseen?: boolean;
+  /** Proof: a service-role / admin client deletes or changes rows picked by a request-supplied id and nothing looks at the caller. Critical. */
+  destructiveAdmin?: boolean;
 }
 
 export interface RouteAuthOptions {
@@ -423,7 +426,9 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     // Flask's bare @app.route is GET-only, but the parser reports it as ALL; Express app.all is real.
     const mutating = MUTATING.has(method) || (method === 'ALL' && !/\.py$/i.test(r.file));
     if (!admin && !mutating) continue;
-    if (!admin && method !== 'DELETE' && (!projectUsesAuth || PUBLIC_POST_RE.test(r.path))) continue;
+    const fileBasedRoute = /(?:^|\/)route\.[jt]sx?$/.test(r.file) || /(?:^|\/)pages\/api\//.test(r.file);
+    const destructive = !opts.noAuthLocalApp && fileBasedRoute && !!sources.get(r.file) && destructiveAdminWrite(sources.get(r.file)!) !== null;
+    if (!admin && method !== 'DELETE' && !destructive && (!projectUsesAuth || PUBLIC_POST_RE.test(r.path))) continue;
     if (handlerHasGuard(r, sources.get(r.file), aliases)) continue;
     // A retired endpoint: the handler only answers 410 / 404 / 501 ("gone", "not implemented"), nothing runs.
     if (sources.get(r.file) && isGoneStub(handlerText(r, sources.get(r.file)!))) continue;
@@ -462,6 +467,11 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     if (seen.has(key)) continue;
     seen.add(key);
     const reason = admin ? 'admin' : method === 'DELETE' ? 'delete' : 'mutating';
+    // A service-role / admin client changes rows picked by a request id and nothing checks the caller: the database cannot refuse it either.
+    if (destructive && !signedIn) {
+      out.push({ route: r, severity: 'critical', reason, destructiveAdmin: true });
+      continue;
+    }
     // Only touches tables whose RLS policies are all admin-only: a non-admin caller gets no rows / no writes from the database.
     const admins = opts.adminOnlyTables;
     if (admins && admins.size > 0 && /(?:^|\/)route\.[jt]sx?$/.test(r.file)) {

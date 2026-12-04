@@ -11,7 +11,7 @@ import { parseCached, unwrap, walk, type N } from '../web/taint';
 
 export const SERVICE_RE = /SERVICE_ROLE|serviceRole|service_role|SUPABASE_SERVICE_KEY|SUPABASE_SECRET_KEY|\bsb_secret_|supabaseAdmin\b|createAdminClient/;
 export const AUTH_CHECK_RE =
-  /\.auth\.getUser\s*\(|\.auth\.getClaims\s*\(|\bgetUser\s*\(\s*(?:token|jwt)|\bjwtVerify\s*\(|\bjwt\.verify\s*\(|\bverify\s*\(\s*(?:token|jwt)|constructEvent(?:Async)?\s*\(|\bwebhooks?\.|timingSafeEqual|svix|\bverifySignature|crypto\.subtle\.(?:verify|sign)|\bhmac\b|createHmac|x-webhook-secret|webhook[-_]?secret|cron[-_]?secret|CRON_SECRET|x-cron|x-signature|stripe-signature|x-hub-signature|x-supabase-signature|x-shopify-hmac|WEBHOOK_SECRET|INTERNAL_SECRET|API_SECRET|\bgetSession\s*\(|auth\.admin\.getUserById|verifyAuth|requireAuth|authenticate\w*\s*\(|checkAuth|assertUser|getAuthUser|requireUser|\brequire(?:Admin|Moderator|Staff|Auth|User|Role|Mobile|Service|Session|Client|Caller|Org)\w*\s*\(|(?:Admin|Auth|Role|Permission)Guard|\bverif(?:y|icar)\w*(?:token|jwt|auth)\w*\s*\(|\b(?:protect|authorize|authorise)\w*\s*\(|isAuthenticated|ensureLoggedIn|withAuth|checkPermission|assertAdmin/i;
+  /\.auth\.getUser\s*\(|\.auth\.getClaims\s*\(|\bgetUser\s*\(\s*(?:token|jwt)|\bjwtVerify\s*\(|\bjwt\.verify\s*\(|\bverify\s*\(\s*(?:token|jwt)|constructEvent(?:Async)?\s*\(|\bwebhooks?\.|timingSafeEqual|svix|\bverifySignature|crypto\.subtle\.(?:verify|sign)|\bhmac\b|createHmac|x-signature|stripe-signature|x-hub-signature|x-supabase-signature|x-shopify-hmac|\bgetSession\s*\(|auth\.admin\.getUserById|verifyAuth|requireAuth|authenticate\w*\s*\(|checkAuth|assertUser|getAuthUser|requireUser|\brequire(?:Admin|Moderator|Staff|Auth|User|Role|Mobile|Service|Session|Client|Caller|Org)\w*\s*\(|(?:Admin|Auth|Role|Permission)Guard|\bverif(?:y|icar)\w*(?:token|jwt|auth)\w*\s*\(|\b(?:protect|authorize|authorise)\w*\s*\(|isAuthenticated|ensureLoggedIn|withAuth|checkPermission|assertAdmin/i;
 /** The caller's Authorization header is read at all: the function does some check of its own (a service-key compare, a custom token). */
 export const AUTH_HEADER_RE = /headers\.get\(\s*['"]authorization['"]\s*\)|headers\.get\(\s*['"]x-(?:api|service|internal)[-\w]*key['"]\s*\)|\.headers\s*\[\s*['"]authorization['"]\s*\]/i;
 
@@ -65,9 +65,9 @@ export function comparesSecretHeader(source: string): boolean {
     const after = source.slice(m.index!, m.index! + 400);
     const before = source.slice(Math.max(0, m.index! - 120), m.index!);
     const inline = /^[^;\n]{0,80}?(?:[!=]==?|\bincludes\s*\(|\b(?:equal|compare|verify|validate|check|safe)\w*\s*\()/i.test(m[0] + after.slice(m[0].length));
-    const v = /(?:const|let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:\(?\s*)?(?:await\s+)?(?:\w+\.)*$/.exec(before);
+    const v = /(?:(?:const|let|var)\s+|,\s*)(\w+)\s*(?::[^=\n]+)?=\s*(?:\(?\s*)?(?:await\s+)?(?:\w+\.)*$/.exec(before);
     const name = v?.[1];
-    const viaVar = !!name && new RegExp(`[!=]==?\\s*${name}\\b|\\b${name}\\s*[!=]==?|\\b(?:\\w*(?:equal|compare|verify|validate|check|safe)\\w*)\\s*\\([^)]*\\b${name}\\b`, 'i').test(source);
+    const viaVar = !!name && new RegExp(`[!=]==?\\s*${name}\\b|\\b${name}\\s*[!=]==?|\\b(?:\\w*(?:equal|compare|match|verify|validate|check|safe)\\w*)\\s*\\([^)]*\\b${name}\\b`, 'i').test(source);
     if (inline || viaVar) return true;
   }
   return false;
@@ -105,7 +105,21 @@ export function callsImportedGuard(source: string): boolean {
 }
 
 
-const LOCAL_AUTH_IMPORT_NAME_RE = /auth|guard|verify|admin|caller|session|require|permission|role|device|token|member|staff|owner|tenant/i;
+const AUTH_WORDS = new Set(['auth', 'authenticate', 'authenticated', 'authorize', 'authorise', 'authorized', 'guard', 'verify', 'admin', 'caller', 'session', 'require', 'permission', 'permissions', 'role', 'roles', 'device', 'token', 'member', 'staff', 'owner', 'tenant']);
+/** Whole words of an identifier (`requireStaff` -> require, staff; `get_user_role` -> get, user, role): `controller`, `renderDocTemplate`, `remember` hold no auth word. */
+export function nameHasAuthWord(name: string): boolean {
+  return name.split(/[_$]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/).some((w) => AUTH_WORDS.has(w.toLowerCase()));
+}
+
+/** The header read at `at` (matched text `text`) is compared where it is read, or through the variable it is stored in. */
+function headerValueCompared(source: string, at: number, text: string): boolean {
+  const after = source.slice(at + text.length, at + text.length + 200);
+  if (/^\s*(?:\)\s*)?(?:[!=]==?|\.includes\s*\()/.test(after) || /^[^;\n]{0,60}?(?:timingSafeEqual|safeEqual|compare\w*)\s*\(/i.test(after)) return true;
+  const before = source.slice(Math.max(0, at - 120), at);
+  const name = /(?:const|let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:\(?\s*)?(?:await\s+)?(?:\w+\.)*$/.exec(before)?.[1];
+  if (/(?:[!=]==?|timingSafeEqual\s*\(|safeEqual\s*\(|\bcompare\w*\s*\()\s*$/.test(before)) return true;
+  return !!name && new RegExp(`[!=]==?\\s*${name}\\b|\\b${name}\\s*[!=]==?|\\b(?:\\w*(?:equal|compare|verify|validate|check|safe)\\w*)\\s*\\([^)]*\\b${name}\\b`, 'i').test(source);
+}
 const AUTH_LIKE_RE = new RegExp(
   [
     '\\.auth\\.\\w+\\s*\\(', // supabase.auth.getUser / getClaims / admin.*
@@ -113,11 +127,11 @@ const AUTH_LIKE_RE = new RegExp(
     // the caller's Authorization header forwarded to a client (the database still applies the caller's policies)
     'global\\s*:\\s*\\{\\s*headers\\s*:\\s*\\{[^}]*Authorization',
     // a wrapper / handler factory with an auth option, or an auth wrapper around the handler
-    '\\bauth\\s*:\\s*(?!false\\b)[\\w\'"`{\\[]', '\\b(?:serve|Deno\\.serve|createHandler|withSupabase)\\s*\\(\\s*(?:\\{[^)]*?\\bauth\\b|with\\w*(?:Auth|Guard|User|Session|Role|Admin)\\w*\\s*\\()',
+    '\\bauth\\s*:\\s*(?!false\\b)(?!\\{\\s*(?:persistSession|autoRefreshToken|detectSessionInUrl|storage|flowType|storageKey|debug)\\b)[\\w\'"`{\\[]', '\\b(?:serve|Deno\\.serve|createHandler|withSupabase)\\s*\\(\\s*(?:\\{[^)]*?\\bauth\\b|with\\w*(?:Auth|Guard|User|Session|Role|Admin)\\w*\\s*\\()',
     '\\bwith(?:Auth|Guard|User|Session|Role|Admin|Permission)\\w*\\s*\\(', '\\b(?:authenticated|authed|protected)\\w*\\s*\\(',
     // a comparison of a header or bearer value with the service key
-    '(?:authorization|authHeader|bearer|token)\\w*[^;\\n]{0,80}(?:includes|===|!==|==|!=|startsWith|endsWith)\\s*\\(?[^;\\n]{0,80}(?:SERVICE|service)',
-    '(?:SERVICE|service)\\w*[^;\\n]{0,80}(?:===|!==|==|!=|includes)\\s*\\(?[^;\\n]{0,80}(?:authorization|authHeader|bearer|token)',
+    '(?:authorization|authHeader|bearer|token)\\w*[^;\\n]{0,80}(?:includes|===|!==|==|!=|startsWith|endsWith)\\s*\\(?[^;\\n]{0,80}(?:SERVICE_ROLE|SERVICE_KEY|serviceRole|serviceKey|service_role|service_key)',
+    '(?:SERVICE_ROLE|SERVICE_KEY|serviceRole|serviceKey|service_role|service_key)\\w*[^;\\n]{0,80}(?:===|!==|==|!=|includes)\\s*\\(?[^;\\n]{0,80}(?:authorization|authHeader|bearer|token)',
     '`Bearer \\$\\{[^}]*(?:service|SERVICE)[^}]*\\}`',
     '(?:includes|===|!==|==|!=)\\s*\\(?\\s*(?:Deno\\.env\\.get\\s*\\(\\s*[\'"`][^\'"`]*SERVICE|\\w*service\\w*key)',
   ].join('|'),
@@ -133,8 +147,8 @@ const AUTH_HEADER_USED_RE = /headers\.get\(\s*['"`]authorization['"`]\s*\)/i;
  */
 export function hasAuthLikeConstruct(source: string): boolean {
   if (AUTH_LIKE_RE.test(source)) return true;
-  SECRET_HEADER_RE.lastIndex = 0;
-  if (SECRET_HEADER_RE.test(source)) return true;
+  // A secret-like header only counts when its value is compared (inline or through the variable it was read into); merely reading it is not a check.
+  for (const m of source.matchAll(SECRET_HEADER_RE)) if (headerValueCompared(source, m.index!, m[0])) return true;
   SECRET_HEADER_RE.lastIndex = 0;
   if (AUTH_HEADER_USED_RE.test(source) && !authHeaderPresenceOnly(source)) return true;
   for (const m of source.matchAll(LOCAL_IMPORT_RE)) {
@@ -145,7 +159,7 @@ export function hasAuthLikeConstruct(source: string): boolean {
       if (/^[A-Za-z_$][\w$]*$/.test(n)) names.push(n);
     }
     for (const n of names) {
-      if (LOCAL_AUTH_IMPORT_NAME_RE.test(n) && !NOT_GUARD_NAME_RE.test(n) && new RegExp(`(?<![\\w$.])${n.replace(/\$/g, '\\$')}\\s*\\(`).test(source)) return true;
+      if (nameHasAuthWord(n) && !NOT_GUARD_NAME_RE.test(n) && new RegExp(`(?<![\\w$.])${n.replace(/\$/g, '\\$')}\\s*\\(`).test(source)) return true;
     }
   }
   return false;
@@ -251,13 +265,30 @@ export function authHeaderPresenceOnly(source: string): boolean {
   return true;
 }
 
+/** A cron / webhook / internal secret (by header or env name) that is COMPARED with something in the same statement: reading the env var to call an upstream API does not make the caller authenticated. */
+const NAMED_SECRET_RE = /x-webhook-secret|webhook[-_]?secret|cron[-_]?secret|x-cron[-\w]*|INTERNAL_SECRET|INTERNAL_API_KEY|API_SECRET|SERVICE_SECRET/gi;
+const COMPARE_RE = /[!=]==?|\btimingSafeEqual\s*\(|\.includes\s*\(|\b(?:safe|constantTime|timingSafe)\w*\s*\(|\b(?:equal|compare|verify|validate|check)\w*\s*\(/i;
+export function namedSecretCompared(source: string): boolean {
+  NAMED_SECRET_RE.lastIndex = 0;
+  for (const m of source.matchAll(NAMED_SECRET_RE)) {
+    const from = source.lastIndexOf('\n', m.index!) + 1;
+    const end = source.indexOf('\n', m.index! + m[0].length);
+    const stmt = source.slice(from, end < 0 ? undefined : end);
+    // `const expected = Deno.env.get('CRON_SECRET')` then `if (hdr !== expected)`: the name's variable is compared on a later line.
+    const decl = /(?:const|let|var)\s+(\w+)\s*(?::[^=\n]+)?=/.exec(stmt)?.[1];
+    if (COMPARE_RE.test(stmt.replace(/^\s*(?:const|let|var)\s+\w+\s*(?::[^=\n]+)?=/, ''))) return true;
+    if (decl && new RegExp(`[!=]==?\\s*${decl}\\b|\\b${decl}\\s*[!=]==?|(?:timingSafeEqual|equal|compare|safe\\w*)\\s*\\([^)]*\\b${decl}\\b`, 'i').test(source)) return true;
+  }
+  return false;
+}
+
 /** Which kinds of caller check a function's code contains. */
 export function detectGuards(source: string): Guards {
   const user = USER_RE.test(source) || callsImportedGuard(source);
   const signature = SIGNATURE_RE.test(source) || VERIFIER_CALL_RE.test(source) && /hmac|signature|sig\b/i.test(source);
   const secretCompare = comparesSecretEnv(source) || comparesSecretHeader(source) || (VERIFIER_CALL_RE.test(source) && REJECT_RE.test(source));
   const capabilityToken = isTokenGated(source);
-  const any = user || signature || secretCompare || AUTH_CHECK_RE.test(source) || (AUTH_HEADER_RE.test(source) && !authHeaderPresenceOnly(source));
+  const any = user || signature || secretCompare || AUTH_CHECK_RE.test(source) || namedSecretCompared(source) || (AUTH_HEADER_RE.test(source) && !authHeaderPresenceOnly(source));
   return { user, signature, secretCompare, capabilityToken, any };
 }
 
@@ -281,8 +312,8 @@ const BODY_RE = /\breq(?:uest)?\.(?:json|formData|text)\s*\(|searchParams\.get\(
 const DB_WRITE_RE = /\.(?:insert|update|delete|upsert)\s*\(|\.rpc\s*\(|auth\.admin\.|\.storage\b[\s\S]{0,60}\.(?:upload|remove)\s*\(/;
 /** The response hands back a credential obtained with the app's own secrets. */
 const TOKEN_KEYS = 'access_?token|id_?token|refresh_?token|session_?token|sas_?token|signed_?token|action_?link|hashed_?token|jwt';
-/** The response body carries an issued credential: a token key in the returned object, or a JWT / link built in the function (the word "token" in a message does not count). */
-const RETURNS_TOKEN_RE = new RegExp(`(?:Response(?:\\.json)?\\s*\\(|\\breturn\\s+|json\\s*\\()[\\s\\S]{0,240}?(?:\\b(?:${TOKEN_KEYS})\\b\\s*(?:[:,}]|\\))|\\.\\s*(?:${TOKEN_KEYS})\\b|\\b(?:client_?secret|api_?key)\\s*:)`, 'i');
+/** The response body carries an issued credential: a token key INSIDE the response (Response / Response.json / json(...) / res.json(...)); a helper's own `return data.access_token` is not a response, or a JWT / link built in the function (the word "token" in a message does not count). */
+const RETURNS_TOKEN_RE = new RegExp(`(?:\\bResponse(?:\\.json)?\\s*\\(|\\b\\w*[jJ]son\\w*\\s*\\(|\\b\\w*[rR]esponse\\w*\\s*\\(|\\bres(?:ponse)?\\s*\\.\\s*(?:json|send|end)\\s*\\(|\\bc\\.json\\s*\\()[^;]{0,240}?(?:\\b(?:${TOKEN_KEYS})\\b\\s*(?:[:,}]|\\))|\\.\\s*(?:${TOKEN_KEYS})\\b|\\b(?:client_?secret|api_?key)\\s*:)`, 'i');
 const MINTS_TOKEN_RE = /auth\.admin\.generateLink|\bgenerateLink\s*\(|auth\.admin\.createSession|\bcreateSession\s*\(|\bnew\s+SignJWT\b|grant_type|client_credentials|\/oauth2?\/|\/token\b|\bSignJWT\b|\bjwt\.sign\s*\(|\bgenerate(?:Access)?Token\b|\bcreateSignedToken\b|\bgetAccessToken\s*\(/i;
 /** Endpoints that are public by design (health checks, feeds, unsubscribe links, webhooks). */
 // whole name parts only: `admin-replay-feedback` is not a feed, `mapping-tool` is not a ping, `blog-sync` is not an og- image
@@ -292,7 +323,7 @@ const GUEST_FLOW_NAME_RE = /(?:^|[-_])(?:coupon|promo|voucher|guest|checkout|ord
 /** Flows that must work without a session: sign-up, password reset, OAuth callback, unsubscribe link, email confirm. */
 const PUBLIC_FLOW_NAME_RE = /(?:^|[-_])(?:sign-?up|register|login|sign-?in|password|reset|forgot|unsubscribe|verify|confirm|oauth|callback|magic-?link|invite|accept|coupon|promo|voucher|guest|checkout|order|cart|booking|quote|waitlist|subscribe|newsletter|contact)(?:$|[-_])/i;
 /** ... that read the one-time value the flow is built on (OAuth state/code, an emailed token, an OTP, the email). */
-const ONE_TIME_INPUT_RE = /searchParams\.get\(\s*['"`](?:state|token|code|otp|email)['"`]|\{[^}]*\b(?:state|token|code|otp|email)\b[^}]*\}\s*=\s*(?:await\s+)?(?:req|request)\.json\s*\(/;
+const ONE_TIME_INPUT_RE = /searchParams\.get\(\s*['"`](?:state|token|code|otp|email)['"`]|\{[^}]*\b(?:state|token|code|otp|email)\b[^}]*\}\s*=\s*(?:await\s+)?(?:req|request)\.json\s*\(|\b(?:body|payload|input)\??\.(?:state|token|code|otp|email)\b/;
 const HARD_PUBLIC_NAME_RE = /(?:^|[-_])(?:unsubscribe|webhook|webhooks|public)(?:$|[-_])/i;
 const OPAQUE_TOKEN_INPUT_RE = /searchParams\.get\(\s*['"`](?:state|token|code|otp)['"`]/;
 const RATE_LIMIT_RE = /rate[-_ ]?limit|ratelimit|too many requests|\b429\b|\bthrottle|\.rpc\s*\(\s*['"`][\w.]*(?:rate|throttle)\w*['"`]/i;

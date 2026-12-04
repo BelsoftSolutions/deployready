@@ -10,7 +10,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { Finding } from '../types';
-import { isTestPath } from '../utils/pathContext';
+import { isExamplePath, isTestPath } from '../utils/pathContext';
+import { SCANNER_FIXTURE_PATH_RE, isSecurityToolRepo, verifySecretLine } from '../secrets/verifiedShape';
 import { isTestishFileName } from '../utils/fixtureNames';
 
 const JWT_RE = /\beyJ[\w-]{5,}\.(eyJ[\w-]{5,})\.[\w-]{10,}/g;
@@ -147,7 +148,7 @@ function softenSecretByContext(f: Finding, line: string, nextLine: string): bool
     note(f, 'info', 'a private-key header followed by an ellipsis is documentation text, not a key.');
     return true;
   }
-  if (isTestPath(file) || isTestishFileName(file) || TEST_ENV_RE.test(file) || QA_MOCK_SCRIPT_DIR_RE.test(file) || SEED_DEMO_PATH_RE.test(file)) {
+  if (isTestPath(file) || isExamplePath(file) || isTestishFileName(file) || TEST_ENV_RE.test(file) || QA_MOCK_SCRIPT_DIR_RE.test(file) || SEED_DEMO_PATH_RE.test(file)) {
     // A value shaped like a live provider key (valid length and variety) is still worth a look here (a real key pasted into a test is leaked), but never critical:
     // test, fixture, mock, seed and demo code is not deployed.
     if (liveShapedKey(line)) {
@@ -170,6 +171,8 @@ function softenSecretByContext(f: Finding, line: string, nextLine: string): bool
 
 export function softenFindings(projectPath: string, sources: Map<string, string>, findings: Finding[]): void {
   let docs: string | undefined;
+  let toolRepo: boolean | undefined;
+  const securityTool = (): boolean => (toolRepo ??= isSecurityToolRepo(projectPath, readDocs(projectPath)));
   const lineOf = (f: Finding): string => sources.get(f.file ?? '')?.split('\n')[(f.line ?? 1) - 1] ?? '';
   for (const f of findings) {
     if (!f.file || f.severity === 'info') continue;
@@ -177,6 +180,17 @@ export function softenFindings(projectPath: string, sources: Map<string, string>
       const line = lineOf(f);
       const nextLine = sources.get(f.file)?.split('\n')[f.line ?? 1] ?? '';
       if (softenSecretByContext(f, line, nextLine)) continue;
+      // A security tool's own fixtures and contract cases hold sample secrets on purpose.
+      if (securityTool() && SCANNER_FIXTURE_PATH_RE.test(f.file.replace(/\\/g, '/'))) {
+        note(f, 'info', 'this repository is itself a security / scanner / pentest tool and the value sits in a fixture, contract case or pattern file: sample secrets are expected there. Check it is not a real credential.');
+        continue;
+      }
+      // Critical needs a verified live-credential shape (provider prefix and length, a service-role JWT, a private key with a body, a connection string with a real password).
+      const verdict = verifySecretLine(f.file, (sources.get(f.file) ?? '').split('\n'), (f.line ?? 1) - 1);
+      if (verdict.hadHigh && !verdict.verified) {
+        note(f, 'warning', `the value does not have the verified shape of a live credential (${verdict.reason ?? 'unverified'}), so it is reported as a warning. If it is a real secret, rotate it and move it out of source.`);
+        continue;
+      }
       if (allJwtsExpired(line) && !(line.replace(JWT_STRIP_RE, ' ').match(/\b(?:sk_live|AKIA[0-9A-Z]{12}|gh[pousr]_\w{20})/))) {
         note(f, 'info', 'the token\'s expiry (exp) is in the past, so it no longer authenticates anyone (typical of a committed database dump or an old fixture). Delete the file if it is not needed.');
         continue;

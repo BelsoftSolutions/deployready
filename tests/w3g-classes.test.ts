@@ -31,8 +31,9 @@ describe('w3g: unknown auth shape cannot be critical (edge-function-no-auth)', (
   it('a forwarded caller Authorization header is not critical', () => {
     expect(sev('job-e', `const c = createClient('u', 'k', { global: { headers: { Authorization: req.headers.get('Authorization')! } } }); ${WRITE}`)).not.toContain('critical');
   });
-  it('an x-*-token header read is not critical', () => {
-    expect(sev('job-f', `const t = req.headers.get('x-job-token'); log(t); ${WRITE}`)).toEqual(['warning']);
+  it('an x-*-token header that is only read (never compared) is not a caller check: critical (w3i)', () => {
+    expect(sev('job-f', `const t = req.headers.get('x-job-token'); log(t); ${WRITE}`)).toEqual(['critical']);
+    expect(sev('job-f2', `const t = req.headers.get('x-job-token'); if (t !== expectedToken) return new Response('no', { status: 401 }); ${WRITE}`)).toEqual([]);
   });
   it('a bare Authorization presence test is still not a construct: stays critical', () => {
     expect(sev('job-g', `if (!req.headers.get('Authorization')) return new Response('no', { status: 401 }); ${WRITE}`)).toEqual(['critical']);

@@ -229,7 +229,11 @@ function isSqlCallText(c: RuleContext): boolean {
 const SANITIZER_CALL_RE = /^(?:[\w$]+\.)*_*(?:sanitize\w*|escape\w*|esc[A-Z_]\w*|esc|(?:html|attr|text)(?:Esc|Escape)\w*|xss|filterXSS)\s*\(/;
 /** Request-like source names only (used when the value's code part could not be separated from its markup text). */
 const STRICT_REQUESTISH_RE = /\b(?:req|request)\.|\blocation\b|document\.url/i;
-const REQUESTISH_RE = /\b(?:req|request)\.|params|query|\blocation\b|document\.url|body|message|input/i;
+/**
+ * Names that carry request / URL / cross-window data into the page: `req.query.x`, `location.hash`, `document.referrer`, `searchParams`,
+ * a bare `params` handler argument, `router.query`, `event.data`. A plain `body`, `message`, `input` or `d.query` is a variable name, not proof of a source.
+ */
+const REQUESTISH_RE = /\b(?:req|request|ctx)\.(?:query|params|body|headers|cookies|url|originalUrl)\b|\b(?:req|request)\.|\blocation\b|document\.(?:url|referrer|cookie|documenturi|baseuri)|\bwindow\.name\b|\bsearchParams\b|\buseSearchParams\b|\bURLSearchParams\b|\brouter\.(?:query|asPath)\b|(?<![.\w$])params\b|\b(?:event|evt|ev|e|msg|message)\.data\b|\bformData\b|\b(?:message|msg|m)s?\.(?:content|text|html|body)\b|\buserInput\b|(?<![.\w$])input\b/i;
 
 /** Index just past the `)` that closes the `(` at `open`, or -1. Strings are skipped. */
 function closeParen(s: string, open: number): number {

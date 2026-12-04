@@ -191,7 +191,14 @@ describe('w3e 5: secret-in-git-history ignores PEM marker strings in code', () =
     expect(hits("const re = /-----BEGIN PRIVATE KEY-----([\\s\\S]+)-----END PRIVATE KEY-----/;")).toBe(0);
   });
   it('a real key header is still found', () => {
-    expect(hits('-----BEGIN PRIVATE KEY-----')).toBe(1);
-    expect(hits('"private_key": "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC"')).toBe(1);
+    const body = 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC'; // a base64 body line (not a real key)
+    const withBody = (header: string): number => {
+      const p = new HistoryParser();
+      for (const l of ['\x01abc1234', '+++ b/src/pem.ts', '+' + header, '+' + body, '+' + body]) p.feed(l);
+      return p.hits.length;
+    };
+    expect(withBody('-----BEGIN PRIVATE KEY-----')).toBe(1);
+    expect(hits('-----BEGIN PRIVATE KEY-----')).toBe(0); // a header with no key body behind it is not a leaked key
+    expect(hits('"private_key": "-----BEGIN PRIVATE KEY-----\\n' + body + body.slice(0, 20) + '\\n"')).toBe(1);
   });
 });

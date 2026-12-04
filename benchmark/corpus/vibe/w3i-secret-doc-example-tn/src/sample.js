@@ -1,0 +1,2 @@
+const sampleToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkZW1vLXVzZXItMSIsIm5hbWUiOiJTYW1wbGUgVXNlciIsImlhdCI6MTUxNjIzOTAyMiwiZXhwIjo0MTAyNDQ0ODAwfQ.q3Zr8Lm1Vx6Tn0Hs4Kd9Pb2Wf7Yc5Ga8Ue1Jo3Ri6Nk';
+module.exports = { sampleToken };

@@ -1,0 +1,10 @@
+{
+  "description": "w3i hard negative: innerHTML built with an escape helper passed to .map by name, escaped conditional parts and numeric ids/counts",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "xss-sink",
+      "present": false
+    }
+  ]
+}

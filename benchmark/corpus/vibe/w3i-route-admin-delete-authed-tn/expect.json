@@ -1,0 +1,9 @@
+{
+  "description": "w3i hard negative: the same route behind a session check",
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": false
+    }
+  ]
+}

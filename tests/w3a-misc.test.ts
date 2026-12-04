@@ -79,7 +79,7 @@ describe('w3a: generated keys in committed build output (history)', () => {
     expect(feed('app/cache.json', l).every((h) => h.generated)).toBe(true);
   });
   it('a real credential in a source file is not generated', () => {
-    const hits = feed('src/config.js', `+const apiSecret = "${'s' + 'k_' + 'live_' + 'Ab1'.repeat(10)}";`);
+    const hits = feed('src/config.js', `+const apiSecret = "${'s' + 'k_' + 'live_' + 'aB3dE5gH7jK9mN2pR4tV6xZ8'}";`);
     expect(hits.length).toBeGreaterThan(0);
     expect(hits.some((h) => !h.generated)).toBe(true);
   });
