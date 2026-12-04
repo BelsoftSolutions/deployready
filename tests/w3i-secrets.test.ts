@@ -6,6 +6,9 @@ import { scanFiles, byRule } from './w2-helpers';
 import { scanGitHistory } from '../src/secrets/history';
 import { verifySecretLine } from '../src/secrets/verifiedShape';
 
+// These tests spawn git repeatedly; Windows runners are slow.
+jest.setTimeout(60000);
+
 // Provider-shaped values are built at run time so no key-shaped literal sits in the repository.
 const P = {
   stripe: 'sk_' + 'live_' + 'aB3dE5gH7jK9mN2pR4tV6xZ8cF',
