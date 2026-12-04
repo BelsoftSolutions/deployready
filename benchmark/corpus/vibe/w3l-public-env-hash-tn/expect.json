@@ -1,0 +1,1 @@
+{"description":"A hash and public identifiers behind a VITE_ prefix are not secrets","expected":[{"rule":"next-public-secret","present":false}]}

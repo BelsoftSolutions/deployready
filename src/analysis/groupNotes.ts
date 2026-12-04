@@ -36,6 +36,8 @@ export function groupRepeatedNotes(findings: Finding[]): void {
 }
 
 const CAP_EXEMPT = new Set(['hardcoded-secret', 'possible-hardcoded-secret', 'secret-in-git-history', 'env-not-ignored', 'firebase-service-account-committed']);
+/** Each Edge Function that skips the caller check is its own endpoint to fix: below the dominance cap an app with many open functions lists every one of them. */
+const PER_ENDPOINT = new Set(['edge-function-no-auth', 'edge-function-token-vending']);
 const CAP_AFTER = 5;
 const CAP_SHOWN = 3;
 const CAP_TOTAL = 25;
@@ -55,6 +57,7 @@ export function capRepeatedCriticals(findings: Finding[]): void {
   const dirOf = (f: Finding): string => (f.file ?? '').replace(/\\/g, '/').split('/').slice(0, -1).join('/');
   for (const f of findings) {
     if (f.severity !== 'critical' || f.note) continue;
+    if (PER_ENDPOINT.has(f.rule) && !dominated) continue;
     const exempt = CAP_EXEMPT.has(f.rule);
     // secrets in source code stay one finding each; only repeated hits in data / config files (SQL migrations, dumps, JSON, YAML) are grouped
     if (exempt && (!dominated || !DATA_FILE_RE.test(f.file ?? ''))) continue;

@@ -134,7 +134,7 @@ const CORS_COOKIE_AUTH_RE = /\b(?:req|request)\.cookies\b|\bres\.cookie\s*\(|\bc
 
 
 /** Names that are public by design even with a NEXT_PUBLIC_/VITE_ prefix (checked after the prefix). */
-const PUBLIC_BY_DESIGN_RE = /PUBLISHABLE|ANON_KEY|PUBLIC_KEY|SITE_KEY|MEASUREMENT_ID|(?:^|_)GA_ID|GTM_ID|POSTHOG_KEY|SENTRY_DSN|MAPBOX_TOKEN|USERBACK_(?:ACCESS_)?TOKEN/;
+const PUBLIC_BY_DESIGN_RE = /PUBLISHABLE|ANON_KEY|PUBLIC_KEY|SITE_KEY|_HASH(?:ED)?$|^HASH(?:ED)?_|CLIENT_ID|MEASUREMENT_ID|(?:^|_)GA_ID|GTM_ID|POSTHOG_KEY|SENTRY_DSN|MAPBOX_TOKEN|USERBACK_(?:ACCESS_)?TOKEN/;
 const CLIENT_PREFIX_RE = /^(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC)_/;
 
 /** Paths that never ship to a browser even when they hold no `server` segment: edge/cron/worker/migration code and CLIs. */

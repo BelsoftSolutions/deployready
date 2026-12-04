@@ -350,7 +350,7 @@ export function analyzeJs(relPath: string, source: string): RawHit[] {
 
   // 3. Entitlement on the success redirect --------------------------------------------------------
   const redirectish = /(?:^|[\\/._-])(?:success|thank|thanks|thankyou|return)/i.test(relPath) || /session_id/.test(words);
-  if (redirectish && !webhookFile && !/webhook/i.test(relPath) && /stripe|checkout|session_id/i.test(source)) {
+  if (redirectish && !webhookFile && !/webhook/i.test(relPath) && /stripe|checkout/i.test(`${relPath}\n${source}`)) {
     const verified = /\bretrieve\b/.test(words) && /payment_status/.test(words);
     if (!verified) {
       for (const { node } of c.dbWrites) {

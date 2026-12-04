@@ -126,12 +126,17 @@ describe('w3g: security-definer-rls-bypass guards', () => {
   });
 });
 
-describe('w3g: concentration cap applies to edge-function-no-auth', () => {
-  it('more than five criticals keep three and group the rest', () => {
-    const mk = (i: number): Finding => ({ rule: 'edge-function-no-auth', title: `f${i}`, severity: 'critical', category: 'security', source: 'static', file: `supabase/functions/f${i}/index.ts`, line: 3, description: 'd', recommendation: 'r' } as Finding);
+describe('w3g: concentration cap applies to edge-function-no-auth only in a dominated app', () => {
+  const mk = (i: number): Finding => ({ rule: 'edge-function-no-auth', title: `f${i}`, severity: 'critical', category: 'security', source: 'static', file: `supabase/functions/f${i}/index.ts`, line: 3, description: 'd', recommendation: 'r' } as Finding);
+  it('below 26 criticals in the app every open function stays listed', () => {
     const fs = Array.from({ length: 8 }, (_, i) => mk(i));
     capRepeatedCriticals(fs);
+    expect(fs.filter((f) => f.severity === 'critical' && f.rule === 'edge-function-no-auth')).toHaveLength(8);
+  });
+  it('more than 25 criticals keep three and group the rest', () => {
+    const fs = Array.from({ length: 26 }, (_, i) => mk(i));
+    capRepeatedCriticals(fs);
     expect(fs.filter((f) => f.severity === 'critical' && f.rule === 'edge-function-no-auth')).toHaveLength(3);
-    expect(fs.some((f) => f.severity === 'info' && /5 more "edge-function-no-auth"/.test(f.title))).toBe(true);
+    expect(fs.some((f) => f.severity === 'info' && /23 more "edge-function-no-auth"/.test(f.title))).toBe(true);
   });
 });
