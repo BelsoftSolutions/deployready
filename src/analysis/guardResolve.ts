@@ -254,6 +254,11 @@ const WEAK_CALL_RE =
 const ENFORCE_RE = /\bthrow\b|status\s*[:(]\s*40[13]\b|\b40[13]\b|unauthori[sz]ed|forbidden|\bredirect\s*\(|raise\s+HTTPException|\babort\s*\(\s*40[13]/i;
 const IDENTITY_RE = /session|\buser\b|token|\bauth\b|auth\(|cookie|header|jwt|principal|getUser|currentUser|customer|bearer|authorization/i;
 
+const GATE_CALL_RE = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g;
+const GATE_WORD_RE = /gate|guard|owned|owner|allowed|permit|authoriz|authoris|authent|session|member|tenant|access/i;
+const GATE_NOT_RE = /^(?:create|delete|update|remove|insert|add|list|fetch|send|set|save|upsert|register|invite|count|render|format|build|make|parse|map|load|seed|import|export|sync|reset|clear|destroy|revoke)|(?:Storage|Guardrail)/;
+const GATE_FIRST_WORK_RE = /\.(?:from|insert|update|delete|upsert|create|createMany|updateMany|deleteMany|destroy|remove|save|execute|query|rpc)\s*\(|\b(?:prisma|db|supabaseAdmin|sql)\s*[.`(]|\bfetch\s*\(/;
+
 function definitionBody(name: string, file: string, sources: Map<string, string>): string[] {
   const out: string[] = [];
   const esc = name.replace(/\$/g, '\\$');
@@ -295,6 +300,17 @@ export function helperGuardKind(handler: string, file: string, sources: Map<stri
     if (resolvedNo.has(m[1]!)) continue;
     if (checkName(m[1]!, false)) return 'guard';
     if (!resolvedNo.has(m[1]!)) weak = true;
+  }
+  // A locally named gate (`trainerGate(req)`, `ownedProject(id)`, `requireMember()`, `isAllowed(user)`) called before the handler's first data operation.
+  if (!weak) {
+    const work = text.search(GATE_FIRST_WORK_RE);
+    const head = work < 0 ? text : text.slice(0, work);
+    const named = new RegExp(GATE_CALL_RE.source, 'g');
+    while ((m = named.exec(head)) !== null) {
+      if (!GATE_WORD_RE.test(m[1]!) || resolvedNo.has(m[1]!) || GATE_NOT_RE.test(m[1]!)) continue;
+      if (checkName(m[1]!, false)) return 'guard';
+      weak = true;
+    }
   }
   // an unresolved strong-looking call (helper defined elsewhere / in a package) is a hint, not proof
   return weak ? 'weak' : null;

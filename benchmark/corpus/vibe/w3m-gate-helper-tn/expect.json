@@ -1,0 +1,6 @@
+{
+  "description": "A local ownedProject() gate is called before any data access: not a missing-auth-route.",
+  "expected": [
+    { "rule": "missing-auth-route", "present": false, "file": "server.js" }
+  ]
+}

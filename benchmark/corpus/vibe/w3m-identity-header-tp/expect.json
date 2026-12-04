@@ -1,0 +1,6 @@
+{
+  "description": "A route takes the caller identity from a client-set x-user-id header with no verification: critical, proven.",
+  "expected": [
+    { "rule": "missing-auth-route", "present": true, "file": "server.js", "severity": "critical" }
+  ]
+}

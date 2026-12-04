@@ -1659,7 +1659,13 @@ const GENERIC_RULES: LineRule[] = [
       isNameString(line, index, match) ||
       isServerEnvRead(relPath, source, line, index),
     // Proof is a name that says secret / private key / service role / password / a vendor API key; a bare `..._ACCESS_TOKEN` may be a public client token.
-    refine: ({ match }) => (/SECRET|PRIVATE_KEY|SERVICE_ROLE|PASSWORD|API_KEY|_KEY$/.test(match) ? { proven: true } : undefined),
+    // A Mapbox access token (`pk.` public token) is public by design, restricted by URL in the Mapbox dashboard: info, unless the name says secret.
+    refine: ({ match }) =>
+      /MAPBOX/.test(match) && !/SECRET|PRIVATE|PASSWORD|(?:^|_)SK(?:_|$)/.test(match)
+        ? { severity: 'info', title: 'Mapbox access token in a public environment variable (public by design: restrict it by URL in the Mapbox dashboard)' }
+        : /SECRET|PRIVATE_KEY|SERVICE_ROLE|PASSWORD|API_KEY|_KEY$/.test(match)
+        ? { proven: true }
+        : undefined,
     owasp: 'A02:2025',
     cwe: 'CWE-200',
     recommendation:

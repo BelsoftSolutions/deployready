@@ -91,11 +91,25 @@ export function isPublicOrHarmless(key: string, value: string): boolean {
 }
 
 /**
+ * A PEM private key with a real body: header, footer and at least 100 base64 characters between them. Handles real newlines and the
+ * JSON / dotenv-escaped `\\n` form (`FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\\nMII...\\n-----END PRIVATE KEY-----\\n"`).
+ */
+export function hasPemPrivateKey(text: string): boolean {
+  for (const m of text.matchAll(/-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----([\s\S]{100,8000}?)-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----/g)) {
+    const body = m[1]!.replace(/\\[nrt]/g, '').replace(/\s+/g, '');
+    if (/^[A-Za-z0-9+/=]{100,}$/.test(body) && !/^(.)\1+$/.test(body)) return true;
+  }
+  return false;
+}
+
+/**
  * Secret types present in the text of a .env-style file, sorted and de-duplicated. Publishable keys
  * (`NEXT_PUBLIC_*`, anon, `pk_`), placeholders and plain settings are skipped.
  */
 export function classifyEnvSecrets(text: string): string[] {
   const types = new Set<string>();
+  if (hasPemPrivateKey(text)) types.add('private_key');
+  if (/"client_email"\s*:/.test(text) && /"private_key"\s*:\s*"-----BEGIN/.test(text)) types.add('gcp_service_account');
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;

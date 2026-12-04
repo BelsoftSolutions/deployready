@@ -1820,7 +1820,7 @@ function lineAt(src: string, offset: number): number {
 }
 
 /** A schema snapshot / dump / backup: a copy of the database state, not a migration. */
-export const SNAPSHOT_FILE_RE = /snapshot|dump|backup|\.bak\b|(^|\/)\.temp\/|(^|\/)(?:(?:full|db|current|latest)[_-]?)?schema\.sql$|(^|\/)structure\.sql$/i;
+export const SNAPSHOT_FILE_RE = /snapshot|dump|backup|[\w-]reference[\w-]*\.sql$|[\w-]structure[\w-]*\.sql$|(?:^|\/)reference[\w-]*\.sql$|\.bak\b|(^|\/)\.temp\/|(^|\/)(?:(?:full|db|current|latest)[_-]?)?schema\.sql$|(^|\/)structure\.sql$/i;
 
 /**
  * When real migrations exist, snapshot / dump files outside the migrations directory are not replayed: they recreate tables

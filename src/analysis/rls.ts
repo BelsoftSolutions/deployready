@@ -97,7 +97,7 @@ function commentIndex(files: SqlFile[]): (file: string, line: number) => string 
   };
 }
 
-const DUMP_NAME_RE = /dump|snapshot|backup|\.bak\b|structure\.sql$|(?:^|[/_-])current[_-]?schema\.sql$/i;
+const DUMP_NAME_RE = /dump|snapshot|backup|\.bak\b|reference[\w-]*\.sql$|structure[\w-]*\.sql$|(?:^|[/_-])current[_-]?schema\.sql$/i;
 /** What `pg_dump --schema-only` writes at the top of its output (and per object). */
 const PG_DUMP_MARKER_RE = /PostgreSQL database dump|pg_catalog\.set_config\(\s*'search_path'|^SET statement_timeout\b|\bOWNER TO\b/im;
 /** A schema dump / snapshot file: named like one, or written by pg_dump. A hand-written `schema.sql` is a real schema and stays judged as one. */

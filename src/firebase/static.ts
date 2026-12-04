@@ -12,6 +12,7 @@ import { isIgnored, parseGitignore, type IgnoreScope } from '../utils/GitIgnore'
 import { scanFirebaseRules, scanRtdbRules } from './rules';
 import { parseJsonLoose } from './rtdbParser';
 import type { Finding } from '../types';
+import { hasPemPrivateKey } from '../secrets/secretTypes';
 
 export interface SourceFile {
   relPath: string;
@@ -28,6 +29,7 @@ export interface FirebaseScan {
 
 const RTDB_NAME_RE = /(?:^|[.-])database[.-]rules\.json$/i;
 const SERVICE_ACCOUNT_RE = /"type"\s*:\s*"service_account"/;
+const SERVICE_ACCOUNT_FILE_RE = /service[-_]?account|firebase[-_]?adminsdk/i;
 const PRIVATE_KEY_LINE_RE = /"private_key"\s*:\s*"[^"]*BEGIN [A-Z ]*PRIVATE KEY/;
 
 export function isRulesFile(relPath: string): boolean {
@@ -67,7 +69,9 @@ export function scanFirebaseFiles(files: SourceFile[], ignored: (relPath: string
       findings.push(...scanRtdbRules(f.relPath, f.source));
       continue;
     }
-    if (SERVICE_ACCOUNT_RE.test(f.source) && PRIVATE_KEY_LINE_RE.test(f.source) && !ignored(f.relPath)) {
+    // A key file named like a service account (`*service-account*.json`, `*firebase-adminsdk*.json`) with an email and a real PEM body counts even when its "type" line was edited out.
+    const namedAsKey = SERVICE_ACCOUNT_FILE_RE.test(base) && /"client_email"\s*:/.test(f.source) && hasPemPrivateKey(f.source);
+    if ((SERVICE_ACCOUNT_RE.test(f.source) || namedAsKey) && PRIVATE_KEY_LINE_RE.test(f.source) && !ignored(f.relPath)) {
       const line = f.source.split('\n').findIndex((l) => /"private_key"/.test(l)) + 1 || 1;
       findings.push(
         makeFinding({

@@ -36,6 +36,10 @@ export interface UnauthRoute {
   destructiveAdmin?: boolean;
   /** The handler reads the session / account cookie itself and rejects callers without it: info (its own check, a shape we do not model). */
   cookieSession?: boolean;
+  /** Proof: the handler takes the caller's identity from a request header any client can set (`x-user-id`) and nothing verifies it. Critical. */
+  identityHeader?: string;
+  /** A logout / sign-out route: it only ends the caller's own session, so no sign-in check is needed (info). */
+  logout?: boolean;
 }
 
 export interface RouteAuthOptions {
@@ -414,6 +418,53 @@ const SESSION_COOKIE_RE = /\bcookies\s*(?:\(\s*\))?\s*\??\.\s*get\s*\(\s*(?:(['"
 /** What the handler does when that cookie is missing: 401 / 403, a redirect, notFound, or an early return on the empty value. */
 const COOKIE_ABSENT_RE = /\bstatus\s*:\s*40[13]\b|\b40[13]\b|unauthori[sz]ed|forbidden|\bredirect\s*\(|NextResponse\.redirect|\bif\s*\(\s*!\s*[\w$.?]+\s*\)\s*(?:\{\s*)?(?:return|throw)\b/i;
 
+const LOGOUT_PATH_RE = /(?:^|\/)(?:log-?out|sign-?out)(?:$|[/_.-])/i;
+
+/** Headers a client can set freely that handlers sometimes treat as "who is calling". */
+const IDENTITY_HEADER_NAMES = 'x-user-id|x-userid|x-user|x-uid|x-account-id|x-accountid';
+const IDENTITY_HEADER_LIT_RE = new RegExp(`['"\`](${IDENTITY_HEADER_NAMES})['"\`]`, 'i');
+const HEADER_WORD_RE = /\bheaders?\b/i;
+/** A trusted proxy / middleware writes the header itself after verifying the caller (`requestHeaders.set('x-user-id', claims.sub)`). */
+const IDENTITY_HEADER_SET_RE = new RegExp(`(?:\\.\\s*(?:set|append)\\s*\\(|\\bsetHeader\\s*\\()\\s*['"\`](?:${IDENTITY_HEADER_NAMES})['"\`]`, 'i');
+
+/** Project-wide: some server-side module (middleware, API code) sets the identity header itself, so reading it downstream can be sound. */
+function serverSetsIdentityHeader(sources: Map<string, string>): boolean {
+  for (const [file, src] of sources) {
+    if (/\.[jt]sx$/.test(file) && !MIDDLEWARE_FILE_RE.test(file)) continue;
+    if (IDENTITY_HEADER_SET_RE.test(src)) return true;
+  }
+  return false;
+}
+
+/** Names of functions (in any file) whose body reads an identity header: a handler that calls one takes its identity from the header. */
+function identityHeaderHelpers(sources: Map<string, string>): Set<string> {
+  const out = new Set<string>();
+  for (const src of sources.values()) {
+    if (!IDENTITY_HEADER_LIT_RE.test(src)) continue;
+    const re = new RegExp(IDENTITY_HEADER_LIT_RE.source, 'gi');
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(src)) !== null) {
+      const before = src.slice(Math.max(0, m.index - 600), m.index);
+      const decls = [...before.matchAll(/(?:function\s+([A-Za-z_$][\w$]*)|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|[A-Za-z_$][\w$]*\s*=>))/g)];
+      const last = decls[decls.length - 1];
+      const name = last?.[1] ?? last?.[2];
+      // an exported helper (not a route handler method) that reads the header
+      if (name && !/^(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD|handler)$/.test(name)) out.add(name);
+    }
+  }
+  return out;
+}
+
+/** The identity header this handler takes as the caller, or null: read in the handler's own file, or through a helper that reads it. */
+function identityHeaderRead(htext: string, helpers: Set<string>): string | null {
+  const lit = IDENTITY_HEADER_LIT_RE.exec(htext);
+  if (lit && HEADER_WORD_RE.test(htext)) return lit[1]!.toLowerCase();
+  for (const h of helpers) {
+    if (new RegExp(`(?<![\\w$.])${h.replace(/\$/g, '\\$')}\\s*\\(`).test(htext)) return 'x-user-id';
+  }
+  return null;
+}
+
 export function unauthenticatedRoutes(routes: Route[], sources: Map<string, string>, opts: RouteAuthOptions = {}): UnauthRoute[] {
   const code = routes.filter((r) => r.source !== 'openapi');
   const projectUsesAuth = code.some((r) => r.guarded) || [...sources.values()].some((s) => GUARD_RE.test(s) || AUTH_MODEL_RE.test(s));
@@ -424,12 +475,28 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
   const out: UnauthRoute[] = [];
   const seen = new Set<string>();
   const mountMemo = new Map<string, boolean>();
+  const headerSetServerSide = serverSetsIdentityHeader(sources);
+  const headerHelpers = headerSetServerSide ? new Set<string>() : identityHeaderHelpers(sources);
 
   for (const r of code) {
     if (r.guarded) continue;
     if (isHttpClientFile(r.file, sources.get(r.file))) continue;
     const method = r.method.toUpperCase();
     const admin = ADMIN_PATH_RE.test(r.path);
+    // The caller's identity comes from a header the client sets (`x-user-id`) and no real check sits in the handler: anyone can act as anyone. Any method.
+    {
+      const hSrc = sources.get(r.file);
+      const hText = hSrc ? handlerText(r, hSrc) : '';
+      const hdr = !headerSetServerSide && hText && /\.[cm]?[jt]sx?$|\.py$/.test(r.file) ? identityHeaderRead(hText, headerHelpers) : null;
+      if (hdr && hSrc && !handlerHasGuard(r, hSrc, aliases) && handlerIsSensitive(r, hSrc) && !isGoneStub(hText)) {
+        const hkey = `${method} ${r.path} ${r.file}`;
+        if (!seen.has(hkey)) {
+          seen.add(hkey);
+          out.push({ route: r, severity: 'critical', reason: admin ? 'admin' : method === 'DELETE' ? 'delete' : 'mutating', identityHeader: hdr });
+        }
+        continue;
+      }
+    }
     // Flask's bare @app.route is GET-only, but the parser reports it as ALL; Express app.all is real.
     const mutating = MUTATING.has(method) || (method === 'ALL' && !/\.py$/i.test(r.file));
     if (!admin && !mutating) continue;
@@ -479,6 +546,10 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     const key = `${method} ${r.path} ${r.file}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    if (LOGOUT_PATH_RE.test(r.path) && (method === 'GET' || method === 'POST')) {
+      out.push({ route: r, severity: 'info', reason: admin ? 'admin' : 'mutating', logout: true });
+      continue;
+    }
     const reason = admin ? 'admin' : method === 'DELETE' ? 'delete' : 'mutating';
     // A service-role / admin client changes rows picked by a request id and nothing checks the caller: the database cannot refuse it either.
     if (destructive && !signedIn) {
