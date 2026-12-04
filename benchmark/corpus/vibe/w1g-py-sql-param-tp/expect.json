@@ -1,0 +1,11 @@
+{
+  "description": "f-string SQL with a function parameter and a request value interpolated into the text",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "py-sql-fstring",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+project_id = "demo"
+
+[functions.github-callback]
+verify_jwt = false

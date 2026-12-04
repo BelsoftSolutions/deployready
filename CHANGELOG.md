@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.8.0
+
+**BREAKING:** CI now fails on critical findings by default. `--ci`, `--json` and `--sarif` runs use `--fail-on critical` (exit code 2, `passed: false`); pass `--fail-on none` to keep the old report-only behaviour. A plain interactive `analyze` still exits 0 but prints a `Gate` line. See docs/CI.md.
+
+A daily-driver release: quieter output you can trust, a fast default scan, plain-English findings, and tools for the places you actually work (PRs, pre-commit, your AI agent). No new runtime dependencies.
+
+### Quiet by default, critical means proven
+- Critical is now reserved for proven evidence: untrusted input reaching a dangerous sink, or a proven exposure of sensitive data or actions. "No guard found" findings are warnings, and findings behind a guard the scanner can follow are not reported.
+- Hand-reviewed on public AI-built apps the rules had never seen: many false alarms removed across secrets, SQL injection, XSS, SSRF, open redirect, `missing-auth-route`, Supabase RLS / `SECURITY DEFINER` / views / storage, Firebase rules, TLS / eval / exec and env-file findings. Examples: execute revoked in a later migration (including `DO` loops), superseded or dropped policies, schema snapshot files, org-scoped views, expired JWTs in committed dumps, local dev database URLs, placeholder `?` lists, constant dollar-quoted SQL, router-level and cross-file auth guards, `requireAdmin*` / `*Guard` / `withAuth` helpers, Next.js layout and `middleware` matchers, Python `Depends` / decorators.
+- Public-by-design reads (catalog tables, lead-capture inserts, caller-only role helpers) are warnings or info with the reason in the message.
+
+### Gate, fixes and secrets you can trust
+- `--ci` preset and a `critical` default gate for machine-readable runs; docs/CI.md covers exit codes, SARIF and a GitHub Action example.
+- `--fix` is honest: it untracks and ignores `.env` files, re-scans, and prints "Fixed" only for findings the re-scan no longer reports. Source rewrites need `--fix-source`.
+- Git-history secret scan (`secret-in-git-history`; `--no-history` or `DEPLOYREADY_HISTORY=0` to skip), secret types named in `env-not-ignored`, `secret-prefix-leak`, and reflected XSS.
+- Supabase Edge Functions callable with the anon key (`edge-function-no-auth`), token vending, token-gated public functions (info), and `--deployed-functions` drift against the deployed `verify_jwt` flags (docs/SUPABASE-JWT-DRIFT.md).
+- Proven-only critical tier: heuristic static criticals are reported as warnings with `wouldBe: "critical"` (docs/CRITICAL-TIER.md).
+- An evaluation recall suite (`tests/gate-corpus`) with one app per issue class and clean apps that must produce zero criticals; docs/WHAT-WE-DONT-CHECK.md lists the limits.
+
+### Hosted Supabase advisories and OpenAI-compatible AI
+- `--supabase-hosted` (read-only, token never printed): leaked-password protection, OTP expiry, password policy, email confirmation, Postgres upgrade availability and the project's security advisors, as warnings; one info note when skipped. Rules `supabase-hosted-*`; docs/SUPABASE-HOSTED-CHECKS.md.
+- AI: any OpenAI-compatible endpoint (`--ai-base-url`, `--ai-api-key-env`, `--ai-model`), a configurable Ollama host (`--ollama-host`, `OLLAMA_HOST`), and an opt-in `--ai-review-snippets` that sends one redacted flagged line per finding (default stays metadata only). The prompt now forbids clearing static findings and ranks authorization issues ahead of dev-only advisories. docs/AI-PRIVACY.md.
+
+### Quick mode by default
+- `deployready` (or `deployready quick`) runs a fast static scan with a short summary (p95 under 10 seconds on real apps); `--deep` runs everything and `--ci` is for pipelines. A parse cache speeds up repeat scans.
+
+### Plain-English findings
+- Every finding carries what can happen, how to fix it, and how to verify the fix, in plain language.
+
+### Diff mode, pre-commit hook, PR mode
+- `--diff [base]` reports only findings in files changed since a base ref (`--staged` for the next commit). `deployready hook install` adds a pre-commit hook that blocks new critical findings. The GitHub Action has a `pr-mode` input. See docs/DIFF-MODE.md and docs/HOOK.md.
+
+### Agent setup
+- `deployready init --agent` (alias `agent-init`) adds a short DeployReady section to your agent rule files (AGENTS.md, CLAUDE.md, Cursor, Copilot, Windsurf). New MCP tools: `explain`, `plan_fixes`, `verify_all`; `deployready verify <finding-id-or-rule>` re-checks one fix. See docs/AGENT-SETUP.md.
+
+### Fix writes a regression test, policy init
+- Fixes can come with a regression test that fails before the fix and passes after (docs/FIX-TESTS.md). `deployready policy init` drafts an authorization policy from the discovered routes into `.deployready.json`, marked as a draft to review (docs/POLICY-INIT.md).
+
+### New checks
+- `path-traversal` (JS/TS and Python), `supabase-filter-injection`, command injection through `promisify(exec)` wrappers, IDOR on server actions, and better Supabase Edge Function auth detection.
+
+### Feedback and optional usage ping
+- Issue templates for bugs, false positives and missed issues, and `deployready feedback` builds a redacted issue and prints it; it sends nothing.
+- An opt-in usage ping is available and **off by default**. It sends a fixed, documented set of anonymous fields, never code, paths or findings, and is disabled in CI, `--json`, `--offline` and MCP. See docs/PRIVACY.md and docs/TELEMETRY.md. `DO_NOT_TRACK=1` always wins.
+
+### Fixes
+- Diff mode on Windows when the temp directory uses 8.3 short names.
+
 ## 0.7.1
 
 A trust release: fewer false alarms on real AI-built apps, one level of cross-file data flow, and a hardened CLI. No new runtime dependencies.

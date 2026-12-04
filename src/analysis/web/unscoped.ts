@@ -27,15 +27,71 @@ function singular(t: string): string[] {
   return [...out];
 }
 
-/** Does some file define/mention this model or table together with an owner-ish column? */
+const AUDIT_ONLY_WORD = /^(?:createdBy|created_by)$/;
+const AUDIT_SIBLING = /\b(?:updatedBy|updated_by|modifiedBy|modified_by|lastModifiedBy|last_modified_by)\b/;
+const BLOCK_END = /\n(?=class\s|model\s|CREATE\s+TABLE|export\s+(?:const|class|default)|const\s+\w+\s*=\s*(?:pgTable|sqliteTable|mysqlTable|new\s)|@Entity|def\s|module\.exports)/g;
+
+/** The text of one model definition (class / model / table / schema), or null when `re` does not anchor a definition in `s`. */
+function definitionBlocks(s: string, variants: string): string[] {
+  const anchors = [
+    `class\\s+(?:${variants})\\b[^\\n]*`,
+    `model\\s+(?:${variants})\\s*\\{`,
+    `(?:pgTable|sqliteTable|mysqlTable|mongoose\\.model|model|define|createTable|collection|defineTable)\\s*\\(\\s*['"\`](?:${variants})['"\`]`,
+    `CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:["\`\\[]?\\w+["\`\\]]?\\.)?["\`\\[]?(?:${variants})\\b`,
+    `\\b(?:${variants})(?:Schema|Table|Model)?\\s*=\\s*[^;\\n]{0,40}(?:Schema|pgTable|sqliteTable|mysqlTable|defineTable)\\b`,
+    `__tablename__\\s*=\\s*['"](?:${variants})['"]`,
+  ];
+  const out: string[] = [];
+  for (const a of anchors) {
+    const re = new RegExp(a, 'ig');
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(s)) !== null) {
+      // a python __tablename__ sits inside its class: start at the class line above
+      let from = m.index;
+      if (/__tablename__/.test(m[0])) from = Math.max(0, s.lastIndexOf('\nclass ', m.index));
+      BLOCK_END.lastIndex = Math.max(from + 1, m.index + m[0].length);
+      const next = BLOCK_END.exec(s);
+      out.push(s.slice(from, Math.min(next ? next.index : s.length, from + 3000)));
+      if (out.length > 12) return out;
+    }
+  }
+  return out;
+}
+
+function blockHasOwner(block: string): boolean {
+  const found = block.match(new RegExp(OWNER_WORD.source, 'g')) ?? [];
+  if (found.length === 0) return false;
+  // `created_by` next to `updated_by` is an audit trail (ERP / admin tables), not row ownership.
+  if (found.every((w) => AUDIT_ONLY_WORD.test(w)) && AUDIT_SIBLING.test(block)) return false;
+  return true;
+}
+
+/** Python bases of a class header: `class Note(Base, OwnedMixin):` -> Base, OwnedMixin. */
+function pyBases(block: string): string[] {
+  const m = /^\s*class\s+\w+\s*\(([^)]*)\)/.exec(block);
+  return m ? m[1]!.split(',').map((b) => b.trim().replace(/^.*\./, '')).filter((b) => /^[A-Za-z_]\w*$/.test(b) && !/^(?:Model|Base|SQLModel|BaseModel|object|Document|Schema|DeclarativeBase)$/.test(b)) : [];
+}
+
+/** Does the model / table behind this token have an owner column: its definition has one, or the project filters it by one elsewhere? */
 function ownerFieldNear(token: string, ctx: UnscopedContext, selfPath: string): boolean {
-  const variants = singular(token).map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const re = new RegExp(`\\b(?:${variants.join('|')})(?:schema|model|table|s?)\\b`, 'i');
-  const define = /(?:model|schema|table|pgTable|sqliteTable|mysqlTable|createTable|CREATE\s+TABLE|collection|class\s+\w+\(|define\(|@Entity|new\s+Schema)/i;
+  const variants = singular(token).map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const ownerWord = OWNER_WORD.source;
+  // `Note.find({ userId })`, `eq(notes.userId, id)`, `prisma.note.findMany({ where: { userId } })`: the project itself filters this model by an owner.
+  // Case-sensitive on purpose: a local variable named `item` is not the `Item` model.
+  const exact = [token, `${token}s`, `${token}es`, token.replace(/s$/, ''), token.replace(/ies$/, 'y')].filter(Boolean).map((v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const usedWithOwner = new RegExp(`\\b(?:${exact})\\s*\\.\\s*(?:${ownerWord})\\b|\\b(?:${exact})\\s*\\.\\s*(?:find\\w*|filter\\w*|query|count|delete\\w*|aggregate)\\s*\\([^)]{0,160}\\b(?:${ownerWord})\\b`);
+  const seen = new Set<string>();
   for (const [p, s] of ctx.sources) {
     if (isTestPath(p) && p !== selfPath) continue;
-    if (!re.test(s) || !OWNER_WORD.test(s)) continue;
-    if (p === selfPath ? true : define.test(s)) return true;
+    for (const block of definitionBlocks(s, variants)) {
+      if (blockHasOwner(block)) return true;
+      for (const base of pyBases(block)) {
+        if (seen.has(base)) continue;
+        seen.add(base);
+        for (const [, s2] of ctx.sources) if (definitionBlocks(s2, base).some(blockHasOwner)) return true;
+      }
+    }
+    if (usedWithOwner.test(s)) return true;
   }
   return false;
 }
@@ -239,7 +295,7 @@ export function unscopedPython(relPath: string, source: string, lines: string[],
       let m: RegExpExecArray | null;
       if ((m = /\b(?:session|db|s)\.query\(\s*(\w+)\s*\)([^\n]*)/.exec(code)) && !/\.(?:filter|filter_by|where)\b/.test(m[2]!) && /\.(?:all|limit|order_by|offset)\b/.test(m[2]!)) hits.push({ line: i, token: m[1]!, what: code.trim() });
       else if ((m = /\b(\w+)\.query\.(?:all|order_by|limit)\b([^\n]*)/.exec(code)) && !/\.(?:filter|filter_by|where)\b/.test(code) && /^[A-Z]/.test(m[1]!)) hits.push({ line: i, token: m[1]!, what: code.trim() });
-      else if ((m = /\bselect\(\s*([A-Z]\w*)\s*\)([^\n]*)/.exec(code)) && !/\.where\b/.test(m[2]!) && !/\.where\b/.test(body)) hits.push({ line: i, token: m[1]!, what: code.trim() });
+      else if ((m = /\bselect\(\s*([A-Z]\w*)\s*\)([^\n]*)/.exec(code)) && !/\.where\b/.test(m[2]!) && !/\.where\b/.test(body) && !/\.(?:filter_by|filter)\s*\(/.test(lines.slice(i, i + 6).map(pyCode).join(' '))) hits.push({ line: i, token: m[1]!, what: code.trim() });
       else if ((m = /\b([A-Z]\w*)\.objects\.all\(\)/.exec(code))) hits.push({ line: i, token: m[1]!, what: code.trim() });
       else if ((m = /["'`]\s*(select\b[^"'`]*)["'`]/i.exec(code))) {
         const t = bareSelect(m[1]!);

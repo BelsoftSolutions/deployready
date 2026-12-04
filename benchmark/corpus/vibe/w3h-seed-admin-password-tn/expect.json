@@ -1,0 +1,10 @@
+{
+  "description": "A seed script that generates the admin password at run time: no finding",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "seed-account-password",
+      "present": false
+    }
+  ]
+}

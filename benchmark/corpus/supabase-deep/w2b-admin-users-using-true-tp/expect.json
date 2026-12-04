@@ -1,0 +1,6 @@
+{
+  "description": "USING (true) / WITH CHECK (true) on admin_users stays flagged (guard-aware precision must not hide it)",
+  "expected": [
+    { "rule": "rls-permissive-policy", "present": true, "severity": "critical", "file": "supabase/migrations/001.sql" }
+  ]
+}

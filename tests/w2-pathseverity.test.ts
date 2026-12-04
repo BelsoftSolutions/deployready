@@ -21,10 +21,10 @@ describe('w2: tests and examples are not shipped', () => {
     expect(byRule(f, 'eval-usage')[0]!.severity).toBe('warning');
   });
 
-  it('a high-confidence provider key stays critical even in tests', async () => {
+  it('a high-confidence provider key in tests is a warning, never critical', async () => {
     const f = await scanFiles({ 'tests/fixtures/k.js': `const k = "${SECRET}";\n` });
     const s = byRule(f, 'hardcoded-secret')[0];
-    expect(s?.severity).toBe('critical');
+    expect(s?.severity).toBe('warning');
   });
 });
 

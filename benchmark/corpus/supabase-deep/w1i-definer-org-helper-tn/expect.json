@@ -1,0 +1,20 @@
+{
+  "description": "The definer function resolves the caller through an org membership helper before reading",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": false
+    },
+    {
+      "rule": "security-definer-search-path",
+      "present": false
+    },
+    {
+      "rule": "security-definer-exposed",
+      "present": true,
+      "file": "supabase/migrations/20240101000000_init.sql",
+      "severity": "info"
+    }
+  ]
+}

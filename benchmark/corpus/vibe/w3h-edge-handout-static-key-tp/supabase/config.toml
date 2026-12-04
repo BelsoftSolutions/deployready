@@ -1,0 +1,2 @@
+[functions.migrate-helper]
+verify_jwt = false

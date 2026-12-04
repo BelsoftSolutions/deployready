@@ -1,0 +1,11 @@
+{
+  "description": "No gate at all on an admin route in an app that has auth elsewhere: still a warning",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

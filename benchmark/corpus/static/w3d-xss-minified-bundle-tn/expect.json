@@ -1,0 +1,1 @@
+{"description":"A minified vendor bundle is third-party code: no xss-sink above info","expected":[{"rule":"xss-sink","present":false,"severity":"warning"},{"rule":"xss-sink","present":false,"severity":"critical"}]}

@@ -1,0 +1,9 @@
+{
+  "description": "Names that count LLM tokens are not credentials",
+  "expected": [
+    {
+      "rule": "possible-hardcoded-secret",
+      "present": false
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "description": "pg_dump quoting twin of w1b-public-jobs-board-tn",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-permissive-policy",
+      "present": true,
+      "severity": "info"
+    },
+    {
+      "rule": "rls-permissive-policy",
+      "present": false,
+      "severity": "warning"
+    },
+    {
+      "rule": "rls-permissive-policy",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

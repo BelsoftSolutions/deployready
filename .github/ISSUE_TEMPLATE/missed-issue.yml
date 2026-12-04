@@ -1,0 +1,52 @@
+name: Missed issue
+description: DeployReady did not flag a real problem
+title: "Missed issue: "
+labels: ["missed-issue"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping. **Do not paste secrets, tokens or private code.** Replace real values with fake ones. `deployready feedback` can prepare a redacted report for you.
+  - type: input
+    id: version
+    attributes:
+      label: DeployReady version
+      description: Output of `deployready --version`
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command used
+      description: For example `deployready`, `deployready --deep`, `deployready analyze --json`
+    validations:
+      required: true
+  - type: input
+    id: rule_id
+    attributes:
+      label: Rule id
+      description: The rule you expected, if you know it (otherwise leave blank)
+    validations:
+      required: false
+  - type: textarea
+    id: sample
+    attributes:
+      label: Minimal code sample
+      description: The smallest code that shows it. No secrets, no private code.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: What DeployReady should have reported
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+      description: What it reported (or nothing)
+    validations:
+      required: true

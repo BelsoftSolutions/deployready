@@ -1,0 +1,17 @@
+{
+  "description": "A SECURITY DEFINER RPC that returns only per-group counts is an aggregate, not row access",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": false,
+      "severity": "critical"
+    },
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": true,
+      "severity": "warning",
+      "file": "supabase/migrations/20240101000000_init.sql"
+    }
+  ]
+}

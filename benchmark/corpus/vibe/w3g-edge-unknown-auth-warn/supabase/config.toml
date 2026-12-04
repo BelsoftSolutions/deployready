@@ -1,0 +1,2 @@
+[functions.set-status]
+verify_jwt = false

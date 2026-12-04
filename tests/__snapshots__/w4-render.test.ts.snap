@@ -1,0 +1,38 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`w4 terminal output snapshot: three sample findings (critical shows the fix, others one Why line) 1`] = `
+"
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  DeployReady Scan Results
+  Production Readiness Score: 60/100
+  A score of 100 means no confirmed findings in the areas tested, not that the app is secure.
+  Stack: nextjs (typescript)  ·  Files: 3  ·  Routes: 0
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔴 CRITICAL (1)
+  1. Table "orders" has no row level security  — supabase/migrations/001.sql:3
+     fix: sanitize it
+     Why it matters: Anyone with your public anon key (it ships in every browser) can read, change and delete every row in this table.
+     How to fix:
+       Turn on row level security and add one policy per action that ties rows to their owner:
+           alter table public.<table> enable row level security;
+           create policy "owner can read" on public.<table> for select to authenticated using (auth.uid() = user_id);
+           create policy "owner can insert" on public.<table> for insert to authenticated with check (auth.uid() = user_id);
+           create policy "owner can update" on public.<table> for update to authenticated using (auth.uid() = user_id) with check (auth.uid() = user_id);
+           create policy "owner can delete" on public.<table> for delete to authenticated using (auth.uid() = user_id);
+       Put it in a new migration so the database and your repo stay in step.
+     Verify: Run \`deployready verify <hash>\`; it re-scans the code and confirms this finding is gone.
+
+🟡 WARNING (1)
+  1. CORS allows any origin  — src/server.ts:12
+     fix: sanitize it
+     Why it matters: Any website can call this API from a visitor's browser, so a malicious page can read data or act on behalf of a logged-in user.
+
+🔵 INFO (1)
+  1. Stripe call without idempotency key  — src/pay.ts:4
+     fix: sanitize it
+     Why it matters: Stripe calls are made without an idempotency key, so a retry or double click can charge a customer twice.
+
+Summary: 1 critical, 1 warnings, 1 info
+"
+`;

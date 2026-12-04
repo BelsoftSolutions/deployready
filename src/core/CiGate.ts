@@ -15,6 +15,8 @@ import { ScoreCalculator, isNonScored, isUnverified } from '../analysis/ScoreCal
 import type { Finding, ReleaseAssessment, ReleaseState, ScanReport } from '../types';
 import { SCORE_DISCLAIMER, releaseAtOrWorse } from './releaseState';
 import { buildFixPrompt } from '../agent/fixPrompt';
+import { contextFromReport, explainFinding } from '../analysis/explain';
+import type { ExplainContext } from '../analysis/explain';
 import { fingerprintAll, normalizePath } from './baselineFingerprint';
 import { COMMON_PATH_TITLE, guessedFindings, normalFindings } from '../ui/commonPathSection';
 
@@ -39,6 +41,26 @@ export function parseFailOn(value: string): FailOn {
   const v = value.toLowerCase();
   if ((FAIL_ON_VALUES as string[]).includes(v)) return v as FailOn;
   throw new Error(`Invalid --fail-on "${value}". Use one of: ${FAIL_ON_VALUES.join(', ')}.`);
+}
+
+/**
+ * The effective --fail-on. An explicit value always wins (including `none`, the opt-out). Without one,
+ * machine output (--json, --sarif) and --ci default to `critical`: a pipeline that reads `passed` or the
+ * exit code must not ship an app with a confirmed critical. Plain interactive runs stay at `none`.
+ */
+export function resolveFailOn(
+  explicit: string | undefined,
+  ctx: { json?: boolean; sarif?: boolean; ci?: boolean },
+): { failOn: FailOn; explicit: boolean } {
+  if (explicit !== undefined) return { failOn: parseFailOn(explicit), explicit: true };
+  return { failOn: ctx.json || ctx.sarif || ctx.ci ? 'critical' : 'none', explicit: false };
+}
+
+/** One clear gate line for human (interactive) runs, where the exit code stays 0. */
+export function gateLine(summary: ScanReport['summary']): string {
+  return summary.critical > 0
+    ? `Gate: FAIL (${summary.critical} critical). This interactive run exits 0; in CI use \`deployready --ci\` or \`--fail-on critical\` to exit non-zero.`
+    : 'Gate: PASS (no critical findings).';
 }
 
 /** True if the report should fail the build under the given threshold. */
@@ -299,7 +321,7 @@ export function toCiJson(
           releaseGatePassed: releaseExitCode(report.release, opts.failOnReleaseState) === EXIT.OK,
         }
       : {}),
-    findings: normalFindings(report.findings).map(ciFinding),
+    findings: normalFindings(report.findings).map((f) => ciFinding(f, contextFromReport(report))),
   };
   if (cmp) {
     const ids = (fs: Finding[]) => fs.map((f) => ({ rule: f.rule, severity: f.severity, file: f.file, line: f.line }));
@@ -319,13 +341,14 @@ export function toCiJson(
       title: COMMON_PATH_TITLE,
       countedInSummary: true,
       ...cp,
-      findings: guessedFindings(report.findings).map((f) => ({ ...ciFinding(f), guessed: true, evidence: f.evidence })),
+      findings: guessedFindings(report.findings).map((f) => ({ ...ciFinding(f, contextFromReport(report)), guessed: true, evidence: f.evidence })),
     };
   }
   return out;
 }
 
-function ciFinding(f: Finding): Record<string, unknown> {
+function ciFinding(f: Finding, ctx: ExplainContext): Record<string, unknown> {
+  const x = explainFinding(f, ctx);
   return {
     rule: f.rule,
     title: f.title,
@@ -342,9 +365,14 @@ function ciFinding(f: Finding): Record<string, unknown> {
     cwe: f.cwe,
     // Paste-ready instruction for a coding agent (metadata only, no source code).
     fixPrompt: buildFixPrompt(f),
+    // Plain-English layer (0.8.0): templated per rule, deterministic.
+    whatCanHappen: x.whatCanHappen,
+    fix: x.fix,
+    verify: x.verify,
     // Reproducible evidence for live findings (redacted when it was built).
     ...(f.proof ? { proof: f.proof } : {}),
     // One level of cross-file data flow (0.7.1): the call site is file/line, the sink is in `related`.
     ...(f.crossFile ? { crossFile: true, related: f.related } : {}),
+    ...(f.wouldBe ? { wouldBe: f.wouldBe } : {}),
   };
 }

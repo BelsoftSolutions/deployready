@@ -30,6 +30,25 @@ export function isUserOwnedPath(fullPath: string): boolean {
   return segs.some((s, i) => OWNER_COLLECTION_RE.test(s) && /^\{[A-Za-z_]\w*\}$/.test(segs[i + 1] ?? ''));
 }
 
+/** Collections that hold content shown to every visitor. */
+const PUBLIC_CONTENT_RE = /^(?:threats?|posts?|articles?|catalog(?:ue)?s?|products?|public\w*|feeds?|news|blogs?|stories|categories|tags?|faqs?|features?|feature_?flags?|flags?|configs?|settings|announcements?|changelogs?|docs|listings?|courses|lessons|recipes|events)$/i;
+/** Names that say the collection holds a user's own data: never public by design. */
+const USER_DATA_RE = /user|profile|message|order|payment|private|account|chat|invoice|customer|member|token|secret|billing|email|device|notification|subscription/i;
+
+/** True when the last collection in the path looks like public content (and no segment names user data). */
+/** Collections a public site writes to on every visit (events, analytics, contact forms, spins, waitlists). */
+const INTAKE_PATH_RE = /(?:^|\/)[\w-]*(?:analytic|event|pageview|page_view|click|telemetry|metric|contact|feedback|waitlist|newsletter|subscriber|lead|inquir|enquir|spin|visit|impression|tracking)[\w-]*(?:\/|$)/i;
+
+export function publicContentPath(fullPath: string): boolean {
+  const segs = fullPath
+    .replace(/^\/databases\/\{[^}]*\}\/documents/, '')
+    .replace(/^\/b\/\{[^}]*\}\/o/, '')
+    .split('/')
+    .filter((x) => x && !/^\{/.test(x));
+  if (segs.length === 0 || segs.some((x) => USER_DATA_RE.test(x))) return false;
+  return PUBLIC_CONTENT_RE.test(segs[segs.length - 1]!);
+}
+
 const FS_FIX = `match /users/{userId} {
   allow read, write: if request.auth != null && request.auth.uid == userId;
 }
@@ -72,6 +91,16 @@ export function scanFirebaseRules(relPath: string, source: string): Finding[] {
     );
   };
 
+  // Cloud Storage that is publicly readable on a recursive wildcard while every write is gated (site images, avatars, downloads) and no path names user data:
+  // public assets by design, so a warning to confirm, not an open bucket.
+  const publicStorageAssets = (a: AllowStatement): boolean =>
+    storage &&
+    a.recursive &&
+    a.methods.length > 0 &&
+    a.methods.every((m) => !WRITE_METHODS.has(m)) &&
+    !parsed.allows.some((o) => USER_DATA_RE.test(o.path.replace(/^\/b\/\{[^}]*\}\/o/, ''))) &&
+    !parsed.allows.some((o) => o.methods.some((m) => WRITE_METHODS.has(m)) && classifyCondition(o.condition === undefined ? undefined : inlineFunctions(o.condition, parsed.functions)).kind === 'open');
+
   for (const a of parsed.allows) {
     const cond = a.condition === undefined ? undefined : inlineFunctions(a.condition, parsed.functions);
     const cls = classifyCondition(cond);
@@ -96,10 +125,13 @@ export function scanFirebaseRules(relPath: string, source: string): Finding[] {
     } else if (cls.kind === 'open') {
       const bare = cond === undefined ? 'has no condition' : 'is `if true`';
       if (writes || a.recursive) {
+        // Anonymous create-only on an events / analytics / contact-form style collection is how a public site collects data; nobody can read or change what is there.
+        const createOnly = !a.recursive && a.methods.length > 0 && a.methods.every((m) => m === 'create');
         add(
           a,
           'firebase-rules-open',
-          'critical',
+          // Proof-based critical (criticalTier): the rule text itself shows anyone can write. Only a clearly public content collection stays a warning.
+          (createOnly && INTAKE_PATH_RE.test(at)) || (!a.recursive && publicContentPath(a.path)) || publicStorageAssets(a) ? 'warning' : 'critical',
           a.recursive ? `${where} rules open to everyone on a recursive wildcard` : `${where} rules let anyone ${methods}`,
           `\`allow ${methods}\` on ${at} ${bare}, so anyone with your public Firebase config (it ships in every client) can ${methods} ${a.recursive ? 'every document/file under this path' : 'here'} without signing in.`,
           `Require sign-in and ownership instead of an open rule:\n${fix}`,
@@ -108,7 +140,7 @@ export function scanFirebaseRules(relPath: string, source: string): Finding[] {
         add(
           a,
           'firebase-rules-open-read',
-          'warning',
+          publicContentPath(a.path) ? 'info' : 'warning',
           `${where} path ${at} is publicly readable`,
           `\`allow ${methods}\` on ${at} ${bare}: anyone can read it without signing in. That is fine for intentionally public content and a data leak for anything else.`,
           `If this data is not meant to be public, require ownership:\n${fix}`,

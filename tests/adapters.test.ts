@@ -105,7 +105,7 @@ describe('runEngines with fake binaries', () => {
     const run = r.runs.find((x) => x.id === 'npm-audit')!;
     expect(run.status).toBe('ran');
     expect(r.findings.length).toBeGreaterThan(0);
-    expect(fs.readFileSync(path.join(bin, 'npm.args'), 'utf8').trim()).toBe('audit --json --omit=dev');
+    expect(fs.readFileSync(path.join(bin, 'npm.args'), 'utf8').trim()).toBe('audit --json');
     expect(fs.realpathSync(fs.readFileSync(path.join(bin, 'npm.cwd'), 'utf8').trim())).toBe(fs.realpathSync(proj));
   });
   it('reports a failing engine as an error with no findings', async () => {

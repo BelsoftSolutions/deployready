@@ -1,0 +1,12 @@
+{
+  "description": "A no-argument SECURITY DEFINER RPC returns every user's id with their payment totals",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": true,
+      "severity": "warning",
+      "file": "supabase/migrations/20240101000000_init.sql"
+    }
+  ]
+}

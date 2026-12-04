@@ -1,0 +1,10 @@
+{
+  "description": "Table and columns come from literal mappings",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "py-sql-fstring",
+      "present": false
+    }
+  ]
+}

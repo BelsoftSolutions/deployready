@@ -5,6 +5,7 @@ import axios from 'axios';
 import { parseAiResponse } from './parseAiResponse';
 import { describeHttpError } from './ClaudeHandler';
 import type { BuiltPrompt } from './PromptBuilder';
+import { chatCompletionsUrl } from './aiSettings';
 import type { AiAnalysis } from '../types';
 
 const API_URL = 'https://api.openai.com/v1/chat/completions';
@@ -16,6 +17,8 @@ export class OpenAIHandler {
   constructor(
     private readonly apiKey: string,
     private readonly model: string = DEFAULT_MODEL,
+    /** OpenAI-compatible base URL (https://host/v1); default is api.openai.com. */
+    private readonly baseUrl?: string | null,
   ) {}
 
   async analyze(prompt: BuiltPrompt): Promise<AiAnalysis> {
@@ -25,8 +28,9 @@ export class OpenAIHandler {
   /** Raw text completion. `jsonMode` requests a JSON object response. */
   async complete(prompt: BuiltPrompt, jsonMode = false): Promise<string> {
     try {
+      const url = this.baseUrl ? chatCompletionsUrl(this.baseUrl) : API_URL;
       const res = await axios.post(
-        API_URL,
+        url,
         {
           model: this.model,
           messages: [
@@ -38,14 +42,15 @@ export class OpenAIHandler {
         {
           timeout: 60_000,
           headers: {
-            Authorization: `Bearer ${this.apiKey}`,
+            // A local OpenAI-compatible server may need no key: then no Authorization header is sent.
+            ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
             'content-type': 'application/json',
           },
         },
       );
       return res.data?.choices?.[0]?.message?.content ?? '';
     } catch (err) {
-      throw new Error(`OpenAI API request failed: ${describeHttpError(err)}`);
+      throw new Error(`${this.baseUrl ? 'OpenAI-compatible' : 'OpenAI'} API request failed: ${describeHttpError(err)}`);
     }
   }
 }

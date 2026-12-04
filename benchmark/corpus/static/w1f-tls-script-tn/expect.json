@@ -1,0 +1,10 @@
+{
+  "description": "A one-off ops script that connects to a managed database is not deployed code",
+  "expected": [
+    {
+      "rule": "tls-verification-disabled",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

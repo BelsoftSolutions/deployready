@@ -1,0 +1,4 @@
+{
+  "description": "Signed-in list returns every Document; the owner column comes from a mixin base class",
+  "expected": [{ "rule": "unscoped-list-query", "present": true, "file": "app/views.py" }]
+}

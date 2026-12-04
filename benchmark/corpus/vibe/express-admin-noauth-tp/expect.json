@@ -19,7 +19,7 @@
       "rule": "missing-auth-route",
       "present": true,
       "file": "server.js",
-      "severity": "critical"
+      "severity": "warning"
     }
   ]
 }

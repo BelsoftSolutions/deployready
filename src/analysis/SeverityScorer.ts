@@ -5,6 +5,7 @@
  */
 import type { Finding, Severity } from '../types';
 import { isNote, isUnverified } from './ScoreCalculator';
+import { tierFinding } from './criticalTier';
 
 // sql-injection / command-injection are critical by default in their rules; they are NOT forced here, because the
 // detectors lower them on purpose (test code is not deployed, a build script is not a request handler).
@@ -19,8 +20,10 @@ export class SeverityScorer {
           ? f
           : { ...f, severity: 'info', unverified: true, suggestedSeverity: f.suggestedSeverity ?? f.severity };
       }
-      const severity: Severity = ALWAYS_CRITICAL.has(f.rule) ? 'critical' : f.severity;
-      return severity === f.severity ? f : { ...f, severity };
+      // A detector or softenFindings that rated a hardcoded-secret match info or warning on purpose (a dummy value in test code, a value without a verified
+      // live-credential shape) keeps that; only a finding with no such verdict (an engine hit at another severity) is raised.
+      const severity: Severity = ALWAYS_CRITICAL.has(f.rule) && f.severity !== 'info' && f.severity !== 'warning' ? 'critical' : f.severity;
+      return tierFinding(severity === f.severity ? f : { ...f, severity });
     });
   }
 

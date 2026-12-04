@@ -1,0 +1,1 @@
+{"description": "Edge function returns the OpenAI key to any signed-in user", "expected": [{"rule": "secret-handout", "present": true, "severity": "critical", "file": "supabase/functions/get-key/index.ts"}]}

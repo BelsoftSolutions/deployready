@@ -1,0 +1,18 @@
+{
+  "description": "A DO loop revokes EXECUTE on the exported RPCs (name pattern + list) from public, anon and authenticated in a later migration",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": false
+    },
+    {
+      "rule": "security-definer-exposed",
+      "present": false
+    },
+    {
+      "rule": "security-definer-search-path",
+      "present": false
+    }
+  ]
+}

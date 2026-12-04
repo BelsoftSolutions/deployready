@@ -1,0 +1,1 @@
+{"description":"Tailwind colour tokens named token/secret are design tokens, not credentials","expected":[{"rule":"possible-hardcoded-secret","present":false}]}

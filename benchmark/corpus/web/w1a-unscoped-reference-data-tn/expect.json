@@ -1,0 +1,5 @@
+{
+  "description": "Safe twin: a catalogue table (audit columns only) listed to any signed-in user is shared reference data",
+  "strict": true,
+  "expected": [{ "rule": "unscoped-list-query", "present": false }]
+}

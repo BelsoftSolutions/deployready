@@ -14,8 +14,8 @@ async function sev(file: string): Promise<string[]> {
 }
 
 describe('cors-wildcard on Supabase Edge Functions', () => {
-  it('is info in supabase/functions, a warning elsewhere', async () => {
+  it('is info in supabase/functions and on an API without credentials', async () => {
     expect(await sev('supabase/functions/_shared/cors.ts')).toEqual(['info']);
-    expect(await sev('server/cors.ts')).toEqual(['warning']);
+    expect(await sev('server/cors.ts')).toEqual(['info']);
   });
 });

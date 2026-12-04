@@ -1,0 +1,9 @@
+{
+  "description": "sendFile with a root option confines the path",
+  "expected": [
+    {
+      "rule": "path-traversal",
+      "present": false
+    }
+  ]
+}

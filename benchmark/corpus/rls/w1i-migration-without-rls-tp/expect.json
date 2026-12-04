@@ -1,0 +1,12 @@
+{
+  "description": "The same table in a real migration with no RLS anywhere",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-not-enabled",
+      "present": true,
+      "file": "supabase/migrations/20240101000000_init.sql",
+      "severity": "critical"
+    }
+  ]
+}

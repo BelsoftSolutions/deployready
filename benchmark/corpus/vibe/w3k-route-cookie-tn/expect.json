@@ -1,0 +1,1 @@
+{"description":"Route reads the account cookie itself and answers 401 without it: info at most, never a warning","expected":[{"rule":"missing-auth-route","present":true,"severity":"info"}]}

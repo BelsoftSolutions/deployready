@@ -138,7 +138,7 @@ export function parseRules(source: string): ParsedRules {
           }
         }
         const path = isMatch ? squish(stmt).replace(/^match\s+/, '').replace(/\s+/g, '') : '';
-        stack.push({ match: isMatch, path, recursive: isMatch && /=\*\*\}/.test(path) });
+        stack.push({ match: isMatch, path, recursive: isMatch && /=\*\*\}\/?$/.test(path) });
         stmt = '';
         continue;
       }

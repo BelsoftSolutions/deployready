@@ -1,0 +1,10 @@
+{
+  "description": "A download route that checks the joined path with a same-file containment helper before sending the file",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "path-traversal",
+      "present": false
+    }
+  ]
+}

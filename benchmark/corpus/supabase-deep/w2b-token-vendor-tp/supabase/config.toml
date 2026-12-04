@@ -1,0 +1,4 @@
+project_id = "demo"
+
+[functions.issue-access-token]
+verify_jwt = false

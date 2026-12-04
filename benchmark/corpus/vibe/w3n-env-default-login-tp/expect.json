@@ -1,0 +1,6 @@
+{
+  "description": "Login route compares the request password with an env value that falls back to a literal default",
+  "expected": [
+    { "rule": "hardcoded-secret", "present": true, "file": "app/api/login/route.ts", "severity": "critical" }
+  ]
+}

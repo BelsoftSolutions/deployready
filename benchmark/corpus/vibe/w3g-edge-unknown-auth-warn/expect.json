@@ -1,0 +1,7 @@
+{
+  "description": "A handler wrapper with an auth option is an unrecognized auth shape: warning, never critical",
+  "strict": true,
+  "expected": [
+    { "rule": "edge-function-no-auth", "present": true, "severity": "warning" }
+  ]
+}

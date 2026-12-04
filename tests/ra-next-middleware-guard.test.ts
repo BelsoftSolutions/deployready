@@ -49,7 +49,7 @@ describe('Clerk protect-all-but-public middleware', () => {
       ['src/middleware.ts', mw2],
       ['src/app/api/notes/[id]/route.ts', 'export async function DELETE() { return new Response(null) }'],
       ['src/app/api/admin/images/route.ts', 'export async function GET() { return Response.json([]) }'],
-      ['src/app/api/blogs/[id]/route.ts', 'export async function DELETE() { return new Response(null) }'],
+      ['src/app/api/blogs/[id]/route.ts', 'export async function DELETE(req, { params }) { await db.blogs.delete(params.id); return new Response(null) }'],
     ]);
     const out = unauthenticatedRoutes(
       [r('/api/notes/:id', 'src/app/api/notes/[id]/route.ts', 'DELETE'), r('/api/admin/images', 'src/app/api/admin/images/route.ts'), r('/api/blogs/:id', 'src/app/api/blogs/[id]/route.ts', 'DELETE')],
@@ -57,7 +57,7 @@ describe('Clerk protect-all-but-public middleware', () => {
     );
     expect(out.map((u) => [u.route.path, u.severity, u.signedInOnly ?? false])).toEqual([
       ['/api/admin/images', 'warning', true],
-      ['/api/blogs/:id', 'critical', false],
+      ['/api/blogs/:id', 'warning', false],
     ]);
   });
 });

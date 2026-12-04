@@ -1,0 +1,7 @@
+{
+  "description": "eval in a qa/ developer script runs with the developer's own argument: info, not a finding to act on",
+  "strict": true,
+  "expected": [
+    { "rule": "eval-usage", "present": true, "severity": "info" }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "A settings singleton with no per-user column and an open read policy (writes admin-only) is a warning at most",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-permissive-policy",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

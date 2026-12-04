@@ -34,6 +34,11 @@ export interface ReplacePreview {
 export class FileEditor {
   constructor(private readonly projectRoot: string) {}
 
+  /** The absolute project root this editor is confined to. */
+  get root(): string {
+    return this.projectRoot;
+  }
+
   /** Read a file within the project root. */
   async read(relPath: string): Promise<string> {
     return fsp.readFile(this.resolveSafe(relPath), 'utf8');

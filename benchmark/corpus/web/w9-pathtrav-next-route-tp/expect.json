@@ -1,0 +1,10 @@
+{
+  "description": "Next route handler reads a file named by a search param",
+  "expected": [
+    {
+      "rule": "path-traversal",
+      "present": true,
+      "file": "app/api/file/route.ts"
+    }
+  ]
+}

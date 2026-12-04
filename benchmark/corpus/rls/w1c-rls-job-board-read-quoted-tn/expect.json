@@ -1,0 +1,11 @@
+{
+  "description": "Public job-board tables readable by everyone (pg_dump quoted): not a critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-permissive-policy",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

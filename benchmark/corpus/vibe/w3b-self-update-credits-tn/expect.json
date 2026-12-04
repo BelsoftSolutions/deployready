@@ -1,0 +1,10 @@
+{
+  "description": "Same table with a column-level grant that leaves credits to the server",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-self-update-privileged-column",
+      "present": false
+    }
+  ]
+}

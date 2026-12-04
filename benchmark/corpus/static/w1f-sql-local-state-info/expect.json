@@ -1,0 +1,10 @@
+{
+  "description": "A value computed from the program own state, no request or parameter involved: not critical (a warning to use bound parameters)",
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

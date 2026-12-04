@@ -1,5 +1,5 @@
 /** Small AST helpers shared by the AI-app rules (Babel AST, untyped on purpose: nodes are walked structurally). */
-import { parse } from '@babel/parser';
+import { parseSourceCached } from '../../utils/astCache';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type N = any;
@@ -17,12 +17,8 @@ export function parseJs(relPath: string, source: string): ParsedJs | null {
   if (hit && hit.source === source) return hit.parsed;
   let parsed: ParsedJs | null = null;
   try {
-    const file = parse(source, {
-      sourceType: 'unambiguous',
-      errorRecovery: true,
-      plugins: ['typescript', 'jsx', 'decorators-legacy', 'classProperties', 'topLevelAwait', 'importAssertions'],
-    });
-    parsed = { ast: file.program, source };
+    const file = parseSourceCached(source);
+    parsed = file ? { ast: file.program, source } : null;
   } catch {
     parsed = null;
   }

@@ -1,0 +1,1 @@
+{"description": "Edge function reports only whether the key is configured", "expected": [{"rule": "secret-handout", "present": false, "severity": "critical"}]}

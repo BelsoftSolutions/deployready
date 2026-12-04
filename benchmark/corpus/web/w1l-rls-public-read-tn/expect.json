@@ -1,0 +1,11 @@
+{
+  "description": "Public read (stated by a comment) with owner-scoped writes: reported as info only",
+  "expected": [
+    {
+      "rule": "rls-permissive-policy",
+      "present": true,
+      "severity": "info",
+      "file": "supabase/migrations/20240101000000_init.sql"
+    }
+  ]
+}

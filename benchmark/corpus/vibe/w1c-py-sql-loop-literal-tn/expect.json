@@ -1,0 +1,10 @@
+{
+  "description": "DELETE over a literal list of tables",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "py-sql-fstring",
+      "present": false
+    }
+  ]
+}

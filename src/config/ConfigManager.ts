@@ -39,6 +39,10 @@ const FIELD_SCHEMAS: Record<string, z.ZodTypeAny> = {
   openaiApiKey: nullableString,
   ollamaPort: z.number().int().min(1).max(65535),
   ollamaModel: z.string().min(1),
+  ollamaHost: nullableString.optional(),
+  aiBaseUrl: nullableString.optional(),
+  aiApiKeyEnv: nullableString.optional(),
+  aiModel: nullableString.optional(),
   cliCommand: nullableString.optional(),
   cliModel: nullableString.optional(),
   codexEnabled: z.union([z.boolean(), z.enum(['true', 'false'])]).optional(),
@@ -51,7 +55,16 @@ const FIELD_SCHEMAS: Record<string, z.ZodTypeAny> = {
   active: z.record(z.string(), z.unknown()).optional(),
   unsafeRoutes: z.array(z.string()).optional(),
   disposableEnvironment: z.boolean().optional(),
+  // Usage-stats opt-in (src/telemetry, docs/TELEMETRY.md).
+  telemetry: z.object({ enabled: z.boolean().optional(), asked: z.boolean().optional(), installId: z.string().optional() }).optional(),
 };
+
+/** The stored usage-stats setting. Off by default; `asked` records that the one-time notice was shown. */
+export interface TelemetrySetting {
+  enabled: boolean;
+  asked: boolean;
+  installId?: string;
+}
 
 let warnedInvalid = false;
 let warnedPerms = false;
@@ -198,10 +211,57 @@ export class ConfigManager {
     return unsafeWrite;
   }
 
-  /** True if a config file exists on disk. */
+  /**
+   * True if a config file exists on disk. A file holding nothing but the usage-stats setting does not count:
+   * answering the one-time notice must not look like having run `deployready init`.
+   */
   static async exists(): Promise<boolean> {
     try {
-      await fs.access(configFile());
+      const raw = await fs.readFile(configFile(), 'utf8');
+      try {
+        const keys = Object.keys(JSON.parse(raw) as Record<string, unknown>);
+        if (keys.length > 0 && keys.every((k) => k === 'telemetry')) return false;
+      } catch {
+        // unreadable JSON: the file exists
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The stored usage-stats setting; anything missing or invalid means off and not yet asked. */
+  static async loadTelemetry(): Promise<TelemetrySetting> {
+    const off: TelemetrySetting = { enabled: false, asked: false };
+    try {
+      const parsed = JSON.parse(await fs.readFile(configFile(), 'utf8')) as Record<string, unknown>;
+      const r = FIELD_SCHEMAS.telemetry!.safeParse(parsed?.telemetry);
+      if (!r.success || !r.data) return off;
+      const t = r.data as Partial<TelemetrySetting>;
+      return { enabled: t.enabled === true, asked: t.asked === true, ...(t.installId ? { installId: t.installId } : {}) };
+    } catch {
+      return off;
+    }
+  }
+
+  /**
+   * Update only the usage-stats setting. Reads and rewrites the raw file, so it never adds defaults and never
+   * writes an API key that came from the environment. Returns false (and writes nothing) if the file is unreadable JSON.
+   */
+  static async saveTelemetry(next: TelemetrySetting): Promise<boolean> {
+    let obj: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = JSON.parse(await fs.readFile(configFile(), 'utf8'));
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return false;
+      obj = parsed as Record<string, unknown>;
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+    }
+    obj.telemetry = { enabled: next.enabled, asked: next.asked, ...(next.installId ? { installId: next.installId } : {}) };
+    try {
+      await fs.mkdir(configDir(), { recursive: true, mode: 0o700 });
+      await fs.writeFile(configFile(), JSON.stringify(obj, null, 2), { mode: 0o600 });
+      await fs.chmod(configFile(), 0o600).catch(() => undefined);
       return true;
     } catch {
       return false;

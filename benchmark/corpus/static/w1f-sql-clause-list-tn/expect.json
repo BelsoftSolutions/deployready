@@ -1,0 +1,10 @@
+{
+  "description": "SET lists built from literal or allowlisted column names with bound values are not SQL injection",
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

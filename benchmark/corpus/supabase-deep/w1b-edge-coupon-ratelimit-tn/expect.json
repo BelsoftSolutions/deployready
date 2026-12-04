@@ -1,0 +1,16 @@
+{
+  "description": "A coupon check with the service-role client and a rate limit is info, not a critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": true,
+      "severity": "info"
+    },
+    {
+      "rule": "edge-function-no-auth",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

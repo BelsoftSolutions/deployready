@@ -1,0 +1,11 @@
+{
+  "description": "Public bucket of lesson audio, read-only: warning, not critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "storage-bucket-public",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

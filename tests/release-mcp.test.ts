@@ -45,7 +45,7 @@ describe('analyze --fix: fixes re-checked by the re-scan are fixed-verified', ()
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
-      await buildProgram().parseAsync(['node', 'deployready', 'analyze', root, '--no-ai', '--no-dynamic', '--json', '--fix']);
+      await buildProgram().parseAsync(['node', 'deployready', 'analyze', root, '--no-ai', '--no-dynamic', '--json', '--fix', '--fix-source']);
     } finally {
       jest.restoreAllMocks();
       process.exitCode = 0;

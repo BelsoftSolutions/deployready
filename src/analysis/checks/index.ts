@@ -5,8 +5,10 @@ import { paymentsChecks } from './payments';
 import { aiappChecks } from './aiapp';
 import { supplychainChecks } from './supplychain';
 import { flowChecks } from './flow';
+import { vulnChecks } from './vuln';
+import { leaksChecks } from './leaks';
 
-export const CHECK_MODULES: CheckModule[] = [webChecks, paymentsChecks, aiappChecks, supplychainChecks, flowChecks];
+export const CHECK_MODULES: CheckModule[] = [webChecks, paymentsChecks, aiappChecks, supplychainChecks, flowChecks, vulnChecks, leaksChecks];
 
 export function allFileChecks(): FileCheck[] {
   return CHECK_MODULES.flatMap((m) => m.fileChecks);

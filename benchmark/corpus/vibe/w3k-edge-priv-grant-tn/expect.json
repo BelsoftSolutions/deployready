@@ -1,0 +1,1 @@
+{"description":"Public sign-up function that always assigns a fixed low role (the role never comes from the request): not a privilege grant","expected":[{"rule":"edge-function-no-auth","present":true,"severity":"info"}]}

@@ -1,0 +1,10 @@
+{
+  "description": "Column names taken from the request body are injectable even though the values are bound",
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

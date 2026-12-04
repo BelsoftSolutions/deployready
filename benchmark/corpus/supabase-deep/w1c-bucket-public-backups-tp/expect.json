@@ -1,0 +1,11 @@
+{
+  "description": "Public bucket named like backups: critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "storage-bucket-public",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

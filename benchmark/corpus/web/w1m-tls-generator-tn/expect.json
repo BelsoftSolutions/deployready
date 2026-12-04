@@ -1,0 +1,4 @@
+{
+  "description": "Template literal that generates another project's code",
+  "expected": [{ "rule": "tls-verification-disabled", "present": true, "severity": "info", "file": "src/gen.ts" }]
+}

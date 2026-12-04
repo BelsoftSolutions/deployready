@@ -1,0 +1,10 @@
+{
+  "description": "Public content collection readable by everyone",
+  "expected": [
+    {
+      "rule": "firebase-rules-open-read",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+create or replace function public._assert_staff() returns void language plpgsql security definer set search_path = public as $$ begin if not exists (select 1 from public.staff where user_id = auth.uid()) then raise exception 'denied'; end if; end $$;

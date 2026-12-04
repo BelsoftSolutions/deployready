@@ -1,0 +1,11 @@
+{
+  "description": "Unauthenticated function that spends the owner LLM key on any caller input stays critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

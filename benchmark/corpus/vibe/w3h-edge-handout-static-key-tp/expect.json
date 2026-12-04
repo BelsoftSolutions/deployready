@@ -1,0 +1,11 @@
+{
+  "description": "The DB URL and service-role key are returned behind only a key written in the source: critical secret-handout",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "secret-handout",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

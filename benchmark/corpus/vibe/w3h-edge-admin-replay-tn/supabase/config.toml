@@ -1,0 +1,2 @@
+[functions.admin-replay-feedback]
+verify_jwt = false

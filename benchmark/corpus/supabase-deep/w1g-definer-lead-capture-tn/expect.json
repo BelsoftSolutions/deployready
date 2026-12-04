@@ -1,0 +1,15 @@
+{
+  "description": "An intentionally public RPC that only inserts a contact-form lead; it reads nothing and changes no existing row",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": true,
+      "severity": "info"
+    },
+    {
+      "rule": "rls-no-policy",
+      "present": true
+    }
+  ]
+}

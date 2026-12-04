@@ -1,0 +1,4 @@
+{
+  "description": "A high-entropy literal on a secret-named variable in an edge function is reported",
+  "expected": [{ "rule": "possible-hardcoded-secret", "present": true, "file": "supabase/functions/send-mail/index.ts" }]
+}

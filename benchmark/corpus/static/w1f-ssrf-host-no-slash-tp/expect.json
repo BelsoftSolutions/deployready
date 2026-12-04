@@ -1,0 +1,4 @@
+{
+  "description": "https://host${rest} without a slash: rest = '@evil.test' or '.evil.test' changes the host",
+  "expected": [{ "rule": "ssrf", "present": true }]
+}

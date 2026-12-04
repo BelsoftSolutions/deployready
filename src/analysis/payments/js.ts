@@ -7,10 +7,14 @@ import { isServerOnlyModule } from '../rules';
 const HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 const ROUTER_ROOTS = new Set(['app', 'router', 'server', 'api', 'route', 'routes', 'fastify', 'r', 'webhookRouter', 'webhooks']);
 const AMOUNT_KEYS = new Set(['amount', 'unit_amount', 'unit_amount_decimal']);
+/** What the buyer receives, set from the request on a payment call (metadata that a webhook later turns into credits): the client can ask for more than it pays for. */
+const GRANT_KEYS = new Set(['credits', 'credit_amount', 'credits_amount', 'coins', 'tokens_granted', 'points', 'credit_count']);
 const REDIRECT_KEYS = new Set(['success_url', 'cancel_url', 'return_url']);
 const DB_WRITE = new Set(['update', 'upsert', 'insert', 'updateOne', 'updateMany', 'findOneAndUpdate', 'findByIdAndUpdate', 'updateDoc', 'setDoc']);
 const ENTITLEMENT_WORD = /paid|subscri|premium|\bpro\b|isPro|plan|credit|entitle|access|tier|active|member|unlock/i;
 const VERIFY_WORD = /constructEvent|construct_event|verifyHeader|createHmac|timingSafeEqual|svix|verify\w*(?:signature|webhook|stripe|event)|(?:signature|webhook|stripe)\w*verif|(?:validate|check|isValid)\w*signature/i;
+/** Tables a payment handler writes logs, audit trails and analytics to: recording an event grants nothing. */
+const LOG_TABLE_RE = /^(?:security_?events?|analytics\w*|\w*_logs?|logs?|audit\w*|\w*_audit|events?|tracking\w*|telemetry\w*|metrics?|page_?views?|activity\w*|\w*_events?)$/i;
 const PENDING_STATUS_RE = /^(?:pending|created|initiated|init|open|awaiting[_-]?payment|unpaid|processing|requires[_-]payment[_-]method)$/i;
 const RAW_WORDS = new Set(['raw', 'rawBody', 'bodyParser', 'buffer', 'getRawBody', 'buf', 'text', 'arrayBuffer']);
 
@@ -202,6 +206,8 @@ function scanPaymentObject(obj: Node, t: Taint, scope: Node, depth: number, seen
     const v = unwrap(p.value);
     if (AMOUNT_KEYS.has(k)) {
       if (isTainted(v, t)) out.push({ severity: isGuarded(v, t) ? 'warning' : 'critical', line: lineOf(p), what: k });
+    } else if (GRANT_KEYS.has(k)) {
+      if (isTainted(v, t) && !isGuarded(v, t)) out.push({ severity: 'critical', line: lineOf(p), what: k });
     } else if (k === 'currency') {
       if (isTainted(v, t) && !isGuarded(v, t)) out.push({ severity: 'warning', line: lineOf(p), what: 'currency' });
     } else if (k === 'price') {
@@ -344,7 +350,7 @@ export function analyzeJs(relPath: string, source: string): RawHit[] {
 
   // 3. Entitlement on the success redirect --------------------------------------------------------
   const redirectish = /(?:^|[\\/._-])(?:success|thank|thanks|thankyou|return)/i.test(relPath) || /session_id/.test(words);
-  if (redirectish && !webhookFile && !/webhook/i.test(relPath) && /stripe|checkout|session_id/i.test(source)) {
+  if (redirectish && !webhookFile && !/webhook/i.test(relPath) && /stripe|checkout/i.test(`${relPath}\n${source}`)) {
     const verified = /\bretrieve\b/.test(words) && /payment_status/.test(words);
     if (!verified) {
       for (const { node } of c.dbWrites) {
@@ -357,7 +363,16 @@ export function analyzeJs(relPath: string, source: string): RawHit[] {
           else if (n.type === 'ObjectProperty' && /^(?:status|payment_status|paymentStatus|state)$/.test(keyName(n.key) ?? '') && unwrap(n.value).type === 'StringLiteral' && PENDING_STATUS_RE.test(unwrap(n.value).value)) pendingRecord = true;
           return undefined;
         });
-        if (!pendingRecord && argWords.some((w) => ENTITLEMENT_WORD.test(w))) {
+        // A write to a logging / analytics table (`.from('security_events').insert(...)`) records what happened, it grants nothing.
+        let logTable = false;
+        walk(node.callee, (n) => {
+          if (n.type === 'CallExpression' && propName(unwrap(n.callee)) === 'from') {
+            const t = unwrap(n.arguments[0]);
+            if (t?.type === 'StringLiteral' && LOG_TABLE_RE.test(t.value) && !ENTITLEMENT_WORD.test(t.value)) logTable = true;
+          }
+          return undefined;
+        });
+        if (!pendingRecord && !logTable && argWords.some((w) => ENTITLEMENT_WORD.test(w))) {
           hits.push({ rule: 'payment-entitlement-on-redirect', severity: 'warning', ...ENTITLEMENT, line: lineOf(node) });
           break;
         }

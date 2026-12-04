@@ -1,0 +1,9 @@
+{
+  "description": "Syntax-highlighter output and a static inline theme script are not XSS sinks",
+  "expected": [
+    {
+      "rule": "xss-sink",
+      "present": false
+    }
+  ]
+}

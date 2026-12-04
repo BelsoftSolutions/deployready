@@ -1,0 +1,1 @@
+{"description": "A Facebook SDK client token is a public app identifier", "expected": [{"rule": "possible-hardcoded-secret", "present": false, "severity": "warning"}]}

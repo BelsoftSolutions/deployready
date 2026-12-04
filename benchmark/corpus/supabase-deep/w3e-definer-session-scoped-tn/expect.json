@@ -1,0 +1,1 @@
+{"description": "SECURITY DEFINER RPC scoped by a zero-argument session helper: not an RLS bypass", "expected": [{"rule": "security-definer-rls-bypass", "present": false, "severity": "critical"}, {"rule": "security-definer-rls-bypass", "present": false, "severity": "warning"}, {"rule": "security-definer-exposed", "present": false, "severity": "critical"}]}

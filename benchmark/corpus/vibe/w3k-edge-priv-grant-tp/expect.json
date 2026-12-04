@@ -1,0 +1,1 @@
+{"description":"Edge Function lets any caller set any account's role in app_metadata with the service role (no caller check)","expected":[{"rule":"edge-function-no-auth","present":true,"severity":"critical","file":"supabase/functions/set-role/index.ts"}]}

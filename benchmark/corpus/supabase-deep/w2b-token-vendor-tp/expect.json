@@ -1,0 +1,6 @@
+{
+  "description": "verify_jwt = false token vending: returns an access token minted with the app's client secret to anyone",
+  "expected": [
+    { "rule": "edge-function-token-vending", "present": true, "severity": "critical", "file": "supabase/functions/issue-access-token/index.ts" }
+  ]
+}

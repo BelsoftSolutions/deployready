@@ -126,6 +126,8 @@ export interface ViewState {
   sources: TableState[];
   /** The defining query filters by the caller (auth.uid() / auth.jwt() / current_user). */
   callerScoped: boolean;
+  /** Names the select list exposes (lower-cased columns / aliases), and whether it has `*` or an aggregate. */
+  outputs: { names: string[]; star: boolean; aggregate: boolean };
   loc: Loc;
   grants: Map<string, Set<Privilege>>;
 }
@@ -165,6 +167,8 @@ export interface DbModel {
   tables: Map<string, TableState>;
   /** True when any statement enabled RLS on any table (the project uses RLS). */
   rlsUsed: boolean;
+  /** `schema.table` names that any statement in any file ever enabled RLS on (even before the CREATE TABLE or in another file). */
+  rlsEverEnabled?: Set<string>;
   functions: Map<string, FunctionState>;
   views: Map<string, ViewState>;
   /** storage.buckets rows inserted / updated by the SQL (key: bucket id). */
@@ -174,6 +178,9 @@ export interface DbModel {
 }
 
 export const tableKey = (schema: string, name: string): string => `${schema}\u0000${name}`;
+
+/** A `pg_dump` / `supabase db dump` header: the file is a full copy of the schema state. */
+const PG_DUMP_MARKER_RE = /^\s*SET\s+statement_timeout\s*=|PostgreSQL database dump|pg_catalog\.set_config\(\s*'search_path'/im;
 
 const MIGRATION_DIR_RE = /(^|\/)migrations?\//i;
 
@@ -298,11 +305,16 @@ class Replayer {
   readonly publications = new Map<string, PublicationState>();
   readonly grantStatements: GrantStatement[] = [];
   rlsUsed = false;
+  readonly rlsEverEnabled = new Set<string>();
   private defaults = initialDefaults();
   private fnDefaults = initialFnDefaults();
   private searchPath: string[] = ['public'];
   private file = '';
   private src = '';
+  /** `table\0policy` dropped by a migration before any file created it: a setup script outside migrations/ that creates it again ran first. */
+  private droppedEarly = new Set<string>();
+  /** `table\0policy` created or dropped by a file under migrations/ (the migrations own the policy; a setup script outside migrations/ sorts after them but ran first). */
+  private migrationPolicies = new Set<string>();
 
   run(files: SqlSource[]): DbModel {
     for (const f of orderSqlFiles(files)) {
@@ -313,6 +325,7 @@ class Replayer {
     return {
       tables: this.tables,
       rlsUsed: this.rlsUsed,
+      rlsEverEnabled: this.rlsEverEnabled,
       functions: this.functions,
       views: this.views,
       buckets: this.buckets,
@@ -492,8 +505,10 @@ class Replayer {
     const { schema, name } = this.resolve(parts);
     const existing = this.tables.get(tableKey(schema, name));
     if (existing && !existing.stub) {
-      // IF NOT EXISTS is a no-op; a plain CREATE of an existing table fails in Postgres.
-      void ifNotExists;
+      // IF NOT EXISTS is a no-op; a plain CREATE of an existing table fails in Postgres. When a LATER migration file creates it
+      // again without IF NOT EXISTS it is a squashed baseline / schema dump: the policies of the older history are superseded
+      // by the ones this file declares. Only a pg_dump-style file counts: a hand-written duplicate CREATE TABLE just fails and changes nothing.
+      if (!ifNotExists && MIGRATION_DIR_RE.test(this.file) && existing.loc.file !== this.file && PG_DUMP_MARKER_RE.test(this.src)) existing.policies.clear();
       return;
     }
     const loc = this.loc(st);
@@ -546,6 +561,14 @@ class Replayer {
     const parts = c.name();
     if (!parts) return;
     const t = this.lookupOrStub(parts, st);
+    // A schema script outside migrations/ sorts after the migrations, but it ran first: a migration that already dropped
+    // this policy replaced it, so the script's copy is not live.
+    const polKey = `${tableKey(t.schema, t.name)}\u0000${name}`;
+    if (!MIGRATION_DIR_RE.test(this.file)) {
+      if (this.droppedEarly.has(polKey) || this.migrationPolicies.has(polKey)) return;
+    } else {
+      this.migrationPolicies.add(polKey);
+    }
     const p: PolicyState = {
       name,
       permissive: true,
@@ -666,6 +689,8 @@ class Replayer {
       t.rls = true;
       t.disabledAt = undefined;
       this.rlsUsed = true;
+      // ALTER TABLE ... ENABLE RLS that ran before the CREATE TABLE (a re-runnable script ordered the other way): the author did enable it.
+      if (t.stub) this.rlsEverEnabled.add(`${t.schema}.${t.name}`);
       return;
     }
     if (a.eat('disable', 'row', 'level', 'security')) {
@@ -859,6 +884,14 @@ class Replayer {
       if (!name || !c.eat('on')) return;
       const parts = c.name();
       const t = parts ? this.lookup(parts) : undefined;
+      if (parts && MIGRATION_DIR_RE.test(this.file)) {
+        const tk = tableKey(t?.schema ?? (parts.length > 1 ? parts[parts.length - 2]! : 'public'), t?.name ?? parts[parts.length - 1]!);
+        this.migrationPolicies.add(`${tk}\u0000${name}`);
+      }
+      if (parts && MIGRATION_DIR_RE.test(this.file) && !t?.policies.has(name)) {
+        const tn = parts[parts.length - 1]!;
+        this.droppedEarly.add(`${tableKey(t?.schema ?? (parts.length > 1 ? parts[parts.length - 2]! : 'public'), t?.name ?? tn)}\u0000${name}`);
+      }
       t?.policies.delete(name);
       return;
     }
@@ -1282,6 +1315,7 @@ class Replayer {
       securityInvoker: invoker ?? false,
       sources: this.querySources(query),
       callerScoped: callerScoped(query),
+      outputs: viewOutputs(query),
       loc: this.loc(st),
       grants: prev ? prev.grants : this.defaultGrants(schema),
     };
@@ -1569,6 +1603,97 @@ class Replayer {
 
   // ------------------------------------------------------------ DO blocks
 
+  /**
+   * Loops that run one literal statement per object (`FOR f IN SELECT ... FROM pg_proc WHERE proname LIKE 'x%' LOOP EXECUTE
+   * format('REVOKE ALL ON FUNCTION public.%s FROM public, anon', f)`, `FOREACH v IN ARRAY ARRAY['a','b'] LOOP EXECUTE format('REVOKE ALL
+   * ON public.%I FROM anon', v)`). The statement is applied to the objects that exist at this point and match the loop's schema / name
+   * filters (no name filter: every object of the schema). A filter it cannot read leaves everything alone: nothing changes on a guess.
+   */
+  private loopStatements(body: string, lineBase: number, depth: number): void {
+    const text = body.replace(/--[^\n]*/g, ' ');
+    const loopRe = /\b(?:for|foreach)\s+\w+(?:\s*,\s*\w+)?\s+in\b([\s\S]*?)\bloop\b([\s\S]*?)\bend\s+loop\b/gi;
+    const fnRevokeRe =
+      /^\s*revoke\s+(?:grant\s+option\s+for\s+)?(?:all(?:\s+privileges)?|execute)\s+on\s+(?:function|routine|procedure)\s+([\w"]+\.)?\S*\s+from\s+([\w\s,"]+?)\s*(?:cascade)?\s*;?\s*$/i;
+    const relStmtRe = /^\s*(?:revoke|grant|alter\s+(?:table|view|materialized\s+view))\b/i;
+    for (const m of text.matchAll(loopRe)) {
+      const query = m[1]!;
+      const where = /\bwhere\b([\s\S]*)$/i.exec(query)?.[1] ?? '';
+      const fnFilter = /\b(?:proname|routine_name)\b/i.test(where);
+      const relFilter = /\b(?:tablename|viewname|table_name|relname|matviewname)\b/i.test(where);
+      const schemaFilter = /\b(?:nspname|routine_schema|specific_schema|schemaname|table_schema)\s*=\s*'([^']+)'/i.exec(query)?.[1]?.toLowerCase();
+      let nameClause = '';
+      if (/^\s*(?:array\s+)?array\s*\[/i.test(query)) nameClause = query;
+      else if (fnFilter || relFilter) nameClause = where.replace(/\b(?:nspname|routine_schema|specific_schema|schemaname|table_schema)\s*=\s*'[^']*'/gi, ' ');
+      else if (/\barray\s*\[/i.test(query) && !/\bfrom\b/i.test(query)) nameClause = query;
+      const pats: RegExp[] = [];
+      for (const l of nameClause.matchAll(/'((?:[^']|'')*)'/g)) {
+        const rx = l[1]!
+          .replace(/''/g, "'")
+          .replace(/\\_/g, '\u0000')
+          .replace(/\\%/g, '\u0001')
+          .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          .replace(/%/g, '.*')
+          .replace(/_/g, '.')
+          .replace(/\u0000/g, '_')
+          .replace(/\u0001/g, '%');
+        pats.push(new RegExp(`^${rx}$`, 'i'));
+      }
+      if ((nameClause && !pats.length) || /\bnot\s+(?:i?like|in)\b|<>|!=/i.test(nameClause)) continue; // a name filter we cannot read
+      const wanted = (name: string): boolean => !pats.length || pats.some((x) => x.test(name));
+      if (/^\s*(?:array\s+)?array\s*\[/i.test(query)) {
+        // `FOREACH x IN ARRAY ARRAY['public.f(uuid)', ...]`: the literal statement once per listed item.
+        const items = [...query.matchAll(/'((?:[^']|'')*)'/g)].map((l) => l[1]!.replace(/''/g, "'"));
+        if (items.length > 400) continue;
+        for (const e of m[2]!.matchAll(/\bexecute\s+(?:format\s*\(\s*)?'((?:[^']|'')*)'/gi)) {
+          const lit = e[1]!.replace(/''/g, "'");
+          if (!/^\s*(?:revoke|grant|alter)\b/i.test(lit) || !/%[IsL]/.test(lit)) continue;
+          for (const item of items) {
+            const stmt = lit.replace(/%[Is]/, /^[a-z_]\w*$/i.test(item) ? `"${item}"` : item);
+            try {
+              this.runSource(stmt, lineBase, depth + 1);
+            } catch {
+              // tolerant
+            }
+          }
+        }
+        continue;
+      }
+      for (const e of m[2]!.matchAll(/\bexecute\s+(?:format\s*\(\s*)?'((?:[^']|'')*)'/gi)) {
+        const lit = e[1]!.replace(/''/g, "'");
+        const fr = fnRevokeRe.exec(lit);
+        if (fr) {
+          const roles = fr[2]!.split(',').map((r) => r.trim().replace(/"/g, '').toLowerCase()).filter(Boolean);
+          const schema = fr[1] ? fr[1].replace(/[."]/g, '').toLowerCase() : schemaFilter ?? 'public';
+          if (!roles.length) continue;
+          for (const f of this.functions.values()) {
+            if (f.schema !== schema || !wanted(f.name)) continue;
+            for (const r of roles) f.execute.delete(r);
+          }
+          continue;
+        }
+        if (!relStmtRe.test(lit) || /\bfunction\b|\broutine\b|\bprocedure\b|\bsequence\b|\bschema\b/i.test(lit)) continue;
+        // `public.%I`, `%I.%I` (schema, table) or `%I`: one statement per matching table / view.
+        const two = /%(?:1\$)?[IsL]\s*\.\s*%(?:2\$)?[IsL]/.test(lit);
+        const names: Array<[string, string]> = [];
+        const qual = /\b(?:on|table|view)\s+(?:only\s+)?([a-z_]\w*)\.%[IsL]/i.exec(lit)?.[1]?.toLowerCase();
+        const schema = qual ?? schemaFilter ?? 'public';
+        for (const t of this.tables.values()) if (t.schema === schema && wanted(t.name)) names.push([t.schema, t.name]);
+        for (const v of this.views.values()) if (v.schema === schema && wanted(v.name)) names.push([v.schema, v.name]);
+        if (names.length > 400) continue;
+        for (const [sch, nm] of names) {
+          const stmt = two
+            ? lit.replace(/%(?:1\$)?[IsL]\s*\.\s*%(?:2\$)?[IsL]/, `"${sch}"."${nm}"`)
+            : lit.replace(/%[IsL]/, `"${nm}"`);
+          try {
+            this.runSource(stmt, lineBase, depth + 1);
+          } catch {
+            // tolerant
+          }
+        }
+      }
+    }
+  }
+
   private doBlock(c: Cursor, st: Statement, depth: number): void {
     const body = st.tokens.find((t) => t.type === 'dollar' || t.type === 'string');
     if (!body) return;
@@ -1581,6 +1706,7 @@ class Replayer {
     const src = body.value;
     const chunks = splitStatements(src, bodyLine - 1);
     this.src = src;
+    this.loopStatements(src, bodyLine - 1, depth);
     for (const chunk of chunks) {
       const toks = chunk.tokens;
       // `execute '<literal sql>'`
@@ -1637,6 +1763,33 @@ function viewOption(tokens: Token[]): boolean | null {
   return null;
 }
 
+const AGGREGATES = new Set(['count', 'sum', 'avg', 'min', 'max', 'array_agg', 'string_agg', 'jsonb_agg', 'json_agg', 'bool_or', 'bool_and']);
+
+/** The select list of a view query: identifiers it exposes, `*`, aggregates. Conservative: unknown shapes report star. */
+function viewOutputs(q: Token[]): ViewState['outputs'] {
+  const out = { names: [] as string[], star: false, aggregate: false };
+  let k = 0;
+  while (k < q.length && !(q[k]!.type === 'word' && q[k]!.value === 'select')) k++;
+  if (k >= q.length) return { names: [], star: true, aggregate: false };
+  let depth = 0;
+  for (k++; k < q.length; k++) {
+    const t = q[k]!;
+    if (t.value === '(' && t.type === 'punct') depth++;
+    else if (t.value === ')' && t.type === 'punct') depth--;
+    else if (depth === 0 && t.type === 'word' && t.value === 'from') break;
+    if (t.type === 'word' || t.type === 'qident') {
+      const next = q[k + 1];
+      const isCall = next?.type === 'punct' && next.value === '(';
+      if (t.type === 'word' && AGGREGATES.has(t.value) && isCall) out.aggregate = true;
+      else if (!isCall) out.names.push(t.value.toLowerCase());
+    } else if (t.value === '*') {
+      const prev = q[k - 1];
+      if (!(prev?.type === 'punct' && prev.value === '(')) out.star = true;
+    }
+  }
+  return out;
+}
+
 /** The query filters by the caller: auth.uid() / auth.jwt() / current_user. */
 function callerScoped(q: Token[]): boolean {
   for (let k = 0; k < q.length; k++) {
@@ -1644,6 +1797,8 @@ function callerScoped(q: Token[]): boolean {
     if (t.type !== 'word') continue;
     if (t.value === 'current_user' || t.value === 'session_user') return true;
     if (t.value === 'auth' && q[k + 1]?.value === '.' && (q[k + 2]?.value === 'uid' || q[k + 2]?.value === 'jwt')) return true;
+    // An org / tenant helper that resolves the caller's organisation (`get_user_org_id()`, `_current_org()`, `is_org_member(org_id)`).
+    if (q[k + 1]?.type === 'punct' && q[k + 1]!.value === '(' && /(?:current|my|user|auth)_\w*(?:org|tenant|workspace|team|company)|(?:^|_)(?:is|has|can)_\w*(?:member|org|tenant|team)\w*$/.test(t.value)) return true;
   }
   return false;
 }
@@ -1664,8 +1819,20 @@ function lineAt(src: string, offset: number): number {
   return n;
 }
 
+/** A schema snapshot / dump / backup: a copy of the database state, not a migration. */
+export const SNAPSHOT_FILE_RE = /snapshot|dump|backup|[\w-]reference[\w-]*\.sql$|[\w-]structure[\w-]*\.sql$|(?:^|\/)reference[\w-]*\.sql$|\.bak\b|(^|\/)\.temp\/|(^|\/)(?:(?:full|db|current|latest)[_-]?)?schema\.sql$|(^|\/)structure\.sql$/i;
+
+/**
+ * When real migrations exist, snapshot / dump files outside the migrations directory are not replayed: they recreate tables
+ * as of some past moment (usually without the RLS the later migrations add) and would shadow the real final state.
+ */
+export function withoutSnapshots<T extends SqlSource>(files: T[]): T[] {
+  if (!files.some((f) => MIGRATION_DIR_RE.test(f.relPath) && !SNAPSHOT_FILE_RE.test(f.relPath))) return files;
+  return files.filter((f) => MIGRATION_DIR_RE.test(f.relPath) || !SNAPSHOT_FILE_RE.test(f.relPath));
+}
+
 export function replayMigrations(files: SqlSource[]): DbModel {
-  return new Replayer().run(files);
+  return new Replayer().run(withoutSnapshots(files));
 }
 
 /** Resolve the function a trigger runs in a replayed model. */

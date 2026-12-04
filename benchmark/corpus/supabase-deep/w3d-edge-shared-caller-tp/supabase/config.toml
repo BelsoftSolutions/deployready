@@ -1,0 +1,2 @@
+[functions.promote-account]
+verify_jwt = true

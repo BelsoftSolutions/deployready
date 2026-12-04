@@ -1,0 +1,17 @@
+{
+  "description": "A SECURITY DEFINER RPC that returns only the public columns (name, avatar, bio) of a profile is intentional",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": false,
+      "severity": "critical"
+    },
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": true,
+      "severity": "warning",
+      "file": "supabase/migrations/20240101000000_init.sql"
+    }
+  ]
+}

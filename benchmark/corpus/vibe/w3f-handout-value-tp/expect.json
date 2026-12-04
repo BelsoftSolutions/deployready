@@ -1,0 +1,11 @@
+{
+  "description": "A function that returns the env secret value to any caller is a handout",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "secret-handout",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

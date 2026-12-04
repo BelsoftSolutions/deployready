@@ -1,0 +1,11 @@
+{
+  "description": "Pull request title pasted into run:",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "gha-script-injection",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

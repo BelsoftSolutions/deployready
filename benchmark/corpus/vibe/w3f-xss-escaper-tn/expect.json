@@ -1,0 +1,11 @@
+{
+  "description": "Markup built with a local entity-escaping helper and an error screen are not critical XSS sinks",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "xss-sink",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

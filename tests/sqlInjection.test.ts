@@ -3,7 +3,19 @@ import * as os from 'os';
 import * as path from 'path';
 import { VulnerabilityDetector } from '../src/analysis/VulnerabilityDetector';
 
+/** Scans in batches of six files: more than eight warnings of one rule in a project are grouped (capRepeatedWarnings), which is not what these cases test. */
 async function flagged(cases: Record<string, string>): Promise<Record<string, boolean>> {
+  const names = Object.keys(cases);
+  const out: Record<string, boolean> = {};
+  for (let i = 0; i < names.length; i += 6) {
+    const batch: Record<string, string> = {};
+    for (const n of names.slice(i, i + 6)) batch[n] = cases[n]!;
+    Object.assign(out, await flaggedBatch(batch));
+  }
+  return out;
+}
+
+async function flaggedBatch(cases: Record<string, string>): Promise<Record<string, boolean>> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dr-sqli-'));
   fs.writeFileSync(path.join(dir, '.gitignore'), '.env\n');
   const names = Object.keys(cases);

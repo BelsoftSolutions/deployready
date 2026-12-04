@@ -1,0 +1,1 @@
+{"name":"w1n-server","dependencies":{"express":"4.18.0","jsonwebtoken":"9.0.0"}}

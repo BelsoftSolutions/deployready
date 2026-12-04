@@ -1,0 +1,12 @@
+{
+  "description": "The lockdown loop only covers billing_* functions: the other exported RPC still reads every invoice",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": true,
+      "file": "supabase/migrations/20240101000000_init.sql",
+      "severity": "warning"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "description": "Hard negative (real-app review): JSON-LD built from constants and a chart <style> built from theme config are not HTML-injection sinks",
+  "strict": true,
+  "expected": [{ "rule": "xss-sink", "present": false }]
+}

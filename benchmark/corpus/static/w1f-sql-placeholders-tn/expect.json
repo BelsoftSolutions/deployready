@@ -1,0 +1,10 @@
+{
+  "description": "A placeholder list built only from ? with the values bound is not SQL injection",
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

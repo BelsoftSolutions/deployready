@@ -1,0 +1,15 @@
+{
+  "description": "w3i hard negative: a pg_dump schema file with no RLS statements at all says nothing about RLS (configured elsewhere): not a critical rls-not-enabled",
+  "expected": [
+    {
+      "rule": "rls-not-enabled",
+      "present": false,
+      "severity": "critical"
+    },
+    {
+      "rule": "rls-not-enabled",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+[functions.send-report]
+verify_jwt = true

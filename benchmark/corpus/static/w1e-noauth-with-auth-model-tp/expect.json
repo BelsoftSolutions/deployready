@@ -1,0 +1,10 @@
+{
+  "description": "A route that skips the auth the rest of the app uses is a warning (an auth model exists elsewhere, a guard may be hidden)",
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

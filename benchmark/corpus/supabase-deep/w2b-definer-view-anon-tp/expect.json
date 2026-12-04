@@ -1,0 +1,14 @@
+{
+  "description": "A definer view over an RLS table granted to anon bypasses RLS even when the table is empty today",
+  "expected": [
+    {
+      "rule": "view-rls-bypass",
+      "present": true,
+      "file": "supabase/migrations/001_view.sql"
+    },
+    {
+      "rule": "rls-no-policy",
+      "present": true
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "description": "Safe twin: SQL text only printed by console.log, the real query is a client call",
+  "strict": true,
+  "expected": [{ "rule": "sql-injection", "present": false }]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "Twin of the client wrapper case: a real express server whose DELETE route has no auth guard while the app uses auth elsewhere",
+  "strict": true,
+  "expected": [
+    { "rule": "missing-auth-route", "present": true }
+  ]
+}

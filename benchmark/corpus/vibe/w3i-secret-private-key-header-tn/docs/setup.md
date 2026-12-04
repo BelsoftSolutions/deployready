@@ -1,0 +1,7 @@
+Create a key:
+
+```
+-----BEGIN PRIVATE KEY-----
+YOUR_PRIVATE_KEY_HERE
+-----END PRIVATE KEY-----
+```

@@ -1,0 +1,4 @@
+{
+  "description": "Write goes through the cookie-bound Supabase client on an RLS table: info only",
+  "expected": [{ "rule": "server-action-no-auth", "present": true, "severity": "info", "file": "app/items/actions.ts" }]
+}

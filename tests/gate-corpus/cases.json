@@ -1,0 +1,97 @@
+{
+  "01-anon-proxy": {
+    "rule": "edge-function-no-auth",
+    "severity": "critical"
+  },
+  "02-token-vending": {
+    "rule": "edge-function-token-vending",
+    "severity": "critical"
+  },
+  "03-reflected-xss": {
+    "rule": "xss-sink",
+    "severity": "critical"
+  },
+  "04-secret-prefix-leak": {
+    "rule": "secret-prefix-leak",
+    "severity": "critical"
+  },
+  "05-secret-in-history": {
+    "rule": "secret-in-git-history",
+    "severity": "critical",
+    "setup": "history"
+  },
+  "06-committed-env-types": {
+    "rule": "env-not-ignored",
+    "severity": "critical"
+  },
+  "07-jwt-drift": {
+    "rule": "supabase-jwt-drift",
+    "severity": "warning",
+    "extraArgs": [
+      "--deployed-functions",
+      "@deployed-functions.json"
+    ]
+  },
+  "08-rls-not-enabled": {
+    "rule": "rls-not-enabled",
+    "severity": "critical"
+  },
+  "09-rls-permissive": {
+    "rule": "rls-permissive-policy",
+    "severity": "critical"
+  },
+  "10-storage-permissive": {
+    "rule": "storage-policy-permissive",
+    "severity": "critical"
+  },
+  "11-payment-amount-client": {
+    "rule": "payment-amount-from-client",
+    "severity": "critical"
+  },
+  "12-idor": {
+    "rule": "idor-missing-ownership-check",
+    "severity": "warning"
+  },
+  "13-missing-auth-route": {
+    "rule": "missing-auth-route",
+    "severity": "warning"
+  },
+  "14-browser-secret": {
+    "rule": "next-public-secret",
+    "severity": "critical"
+  },
+  "15-hardcoded-secret": {
+    "rule": "hardcoded-secret",
+    "severity": "critical"
+  },
+  "16-definer-view-anon": {
+    "rule": "view-rls-bypass",
+    "severity": "critical"
+  },
+  "17-admin-self-promote": {
+    "rule": "rls-permissive-policy",
+    "severity": "critical"
+  },
+  "18-cron-no-auth": {
+    "rule": "edge-function-no-auth",
+    "severity": "critical"
+  },
+  "19-clean-express-auth": {
+    "rule": null
+  },
+  "20-clean-edge-function": {
+    "rule": null
+  },
+  "21-clean-rls": {
+    "rule": null
+  },
+  "22-clean-env-hygiene": {
+    "rule": null
+  },
+  "23-clean-react-app": {
+    "rule": null
+  },
+  "24-clean-token-gated": {
+    "rule": null
+  }
+}

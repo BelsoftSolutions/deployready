@@ -1,0 +1,10 @@
+{
+  "description": "RLS is enabled for the table in a later file: no rls-not-enabled",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-not-enabled",
+      "present": false
+    }
+  ]
+}

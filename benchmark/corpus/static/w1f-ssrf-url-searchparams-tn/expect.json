@@ -1,0 +1,10 @@
+{
+  "description": "A fixed host with the user value only in a query parameter (the request URL is parsed into a same-named variable elsewhere)",
+  "expected": [
+    {
+      "rule": "ssrf",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

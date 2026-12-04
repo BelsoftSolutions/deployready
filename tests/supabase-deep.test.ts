@@ -7,6 +7,7 @@ import { classifyBucket, columnSensitivity } from '../src/analysis/postgres/sens
 import { parseRlsConfig } from '../src/analysis/postgres/config';
 import { analyzeSql } from '../src/analysis/rls';
 import { VulnerabilityDetector } from '../src/analysis/VulnerabilityDetector';
+import { setCriticalTierEnabled } from '../src/analysis/criticalTier';
 import { analyzeEdgeFunctions, parseFunctionsToml } from '../src/supabase/edgeFunctions';
 import { scanSupabaseFiles, scanSupabaseStatic } from '../src/supabase/static';
 import { compareDrift, isDbUrl, maskDbUrl, readCatalog, withReadOnlyDb, type LiveCatalog } from '../src/supabase/drift';
@@ -171,8 +172,9 @@ describe('postgres/deep — SECURITY DEFINER functions', () => {
     expect(rules("create function private.h() returns int language sql security definer as $$ select 1 $$; alter function private.h() set search_path = '';")).toEqual([]);
   });
 
-  it('an exposed definer function that does not touch private data: warning for anon, info once it checks the caller', () => {
-    expect(rules("create function public.ping() returns int language sql security definer set search_path = '' as $$ select 1 $$;")).toEqual(['security-definer-exposed:warning']);
+  it('an exposed definer function that does not touch private data is info (no table access); one that reads an application table stays a warning for anon', () => {
+    expect(rules("create function public.ping() returns int language sql security definer set search_path = '' as $$ select 1 $$;")).toEqual(['security-definer-exposed:info']);
+    expect(rules("create function public.who(p text) returns boolean language sql security definer set search_path = '' as $$ select exists (select 1 from auth.users where email = p) $$;")).toEqual(['security-definer-exposed:warning']);
     expect(rules("create function public.me() returns uuid language sql security definer set search_path = '' as $$ select auth.uid() $$;")).toEqual(['security-definer-exposed:info']);
     expect(rules("create function public.me() returns uuid language sql security definer set search_path = '' as $$ select auth.uid() $$; revoke execute on function public.me from public, anon, authenticated;")).toEqual([]);
   });
@@ -211,7 +213,7 @@ create trigger on_auth_user_created after insert on auth.users for each row exec
   it('flags a definer trigger copying new.role into a roles table, not a fixed value or app metadata', () => {
     const t = `create table public.profiles (id uuid primary key, role text default 'user');
       alter table public.profiles enable row level security;
-      create policy own on public.profiles for update to authenticated using (auth.uid() = id);
+      create policy own on public.profiles for update to authenticated using (auth.uid() = id) with check (auth.uid() = id and role = 'user');
       create table public.admins (user_id uuid);
       alter table public.admins enable row level security;\n`;
     const fn = (v: string) => `create function public.sync() returns trigger language plpgsql security definer set search_path = '' as $$ begin if ${v} = 'admin' then insert into public.admins (user_id) values (new.id); end if; return new; end $$;
@@ -280,10 +282,11 @@ describe('supabase/edgeFunctions', () => {
     ]);
   });
 
-  it('service role + no auth = critical; anon-only data access = warning; no data access = nothing', () => {
+  it('service role + no auth = critical; anon-only read = info, anon-only write = warning; no data access = nothing', () => {
     const run = (src: string) => analyzeEdgeFunctions('supabase/config.toml', parseFunctionsToml(toml), [fn('hook', src)]);
     expect(run(SERVICE + "Deno.serve(async (req) => { await admin.from('orders').update({ paid: true }); return new Response('ok'); });").findings.map((f) => f.severity)).toEqual(['critical']);
-    expect(run("const c = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!); Deno.serve(async () => { await c.from('orders').select('*'); return new Response('ok'); });").findings.map((f) => f.severity)).toEqual(['warning']);
+    expect(run("const c = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!); Deno.serve(async () => { await c.from('orders').select('*'); return new Response('ok'); });").findings.map((f) => f.severity)).toEqual(['info']);
+    expect(run("const c = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!); Deno.serve(async () => { await c.from('orders').insert({ a: 1 }); return new Response('ok'); });").findings.map((f) => f.severity)).toEqual(['warning']);
     expect(run("Deno.serve(() => new Response('hello'));").findings).toEqual([]);
   });
 
@@ -303,14 +306,14 @@ describe('supabase/edgeFunctions', () => {
     expect(run([fn('hook', `const c = createClient(u, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization')! } } }); await c.from('orders').select();`)])).toEqual([]);
   });
 
-  it('a sign-up / OAuth callback / unsubscribe flow that reads its one-time value is a warning to review, not critical', () => {
+  it('a sign-up / OAuth callback / unsubscribe flow that reads its one-time value is info, not critical', () => {
     const t = (name: string) => `[functions.${name}]\nverify_jwt = false\n`;
     const run = (name: string, src: string) => analyzeEdgeFunctions('supabase/config.toml', parseFunctionsToml(t(name)), [fn(name, SERVICE + src)]).findings;
     const cb = run('xero-callback', "Deno.serve(async (req) => { const u = new URL(req.url); const state = u.searchParams.get('state'); await admin.from('connections').upsert({ state }); return new Response('ok'); });");
-    expect(cb.map((f) => f.severity)).toEqual(['warning']);
+    expect(cb.map((f) => f.severity)).toEqual(['info']);
     expect(cb[0]!.description).toMatch(/state, token or code/);
-    expect(run('handle-email-unsubscribe', "Deno.serve(async (req) => { const token = new URL(req.url).searchParams.get('token'); await admin.from('subs').update({ off: true }).eq('token', token); return new Response('ok'); });").map((f) => f.severity)).toEqual(['warning']);
-    // same name, but nothing one-time is read: still critical; a non-flow name stays critical
+    expect(run('handle-email-unsubscribe', "Deno.serve(async (req) => { const token = new URL(req.url).searchParams.get('token'); await admin.from('subs').update({ off: true }).eq('token', token); return new Response('ok'); });").map((f) => f.severity)).toEqual(['info']);
+    // a callback that reads no one-time value stays critical; a non-flow name still reading a body field stays critical
     expect(run('process-document-callback', "Deno.serve(async (req) => { const { docId } = await req.json(); await admin.from('docs').update({ done: true }).eq('id', docId); return new Response('ok'); });").map((f) => f.severity)).toEqual(['critical']);
     expect(run('ai-answer-bot', "Deno.serve(async (req) => { const { token } = await req.json(); await admin.from('tickets').insert({ token }); return new Response('ok'); });").map((f) => f.severity)).toEqual(['critical']);
   });
@@ -341,6 +344,9 @@ describe('supabase/edgeFunctions', () => {
 
 // Every supabase-deep benchmark case must pass in `npm test` too.
 describe('benchmark/corpus/supabase-deep expectations', () => {
+  // The corpus expectations are written against the shipped behaviour, including the proven-only critical tier.
+  beforeAll(() => setCriticalTierEnabled(true));
+  afterAll(() => setCriticalTierEnabled(false));
   const root = path.join(__dirname, '..', 'benchmark', 'corpus', 'supabase-deep');
   const ids = fs.readdirSync(root).filter((d) => fs.statSync(path.join(root, d)).isDirectory()).sort();
   it('has vulnerable and safe twins for every area', () => {

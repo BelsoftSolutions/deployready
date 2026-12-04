@@ -1,0 +1,9 @@
+{
+  "description": "w3i hard negative: a scheduled backup uses an OAuth token internally and returns only a count: it is not token vending",
+  "expected": [
+    {
+      "rule": "edge-function-token-vending",
+      "present": false
+    }
+  ]
+}

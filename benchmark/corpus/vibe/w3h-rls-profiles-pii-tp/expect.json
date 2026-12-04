@@ -1,0 +1,11 @@
+{
+  "description": "A profiles table with an email column readable by anon through a using(true) policy: critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-permissive-policy",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

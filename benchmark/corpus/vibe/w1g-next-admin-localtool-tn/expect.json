@@ -1,0 +1,11 @@
+{
+  "description": "The same unguarded admin route in an Electron desktop tool with no auth model: warning only",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

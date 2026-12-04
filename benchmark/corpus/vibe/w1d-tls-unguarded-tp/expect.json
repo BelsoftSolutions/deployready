@@ -1,0 +1,11 @@
+{
+  "description": "Verification is disabled for every request",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "tls-verification-disabled",
+      "present": true,
+      "file": "fetch.ts"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "description": "Server action scopes the delete to the signed-in user",
+  "expected": [
+    {
+      "rule": "idor-missing-ownership-check",
+      "present": false
+    }
+  ]
+}

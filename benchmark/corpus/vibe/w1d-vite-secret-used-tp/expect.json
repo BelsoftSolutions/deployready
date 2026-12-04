@@ -1,0 +1,11 @@
+{
+  "description": "A secret-named VITE_ variable is read in browser code and sent to the vendor from the client",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "next-public-secret",
+      "present": true,
+      "file": "src/client.ts"
+    }
+  ]
+}

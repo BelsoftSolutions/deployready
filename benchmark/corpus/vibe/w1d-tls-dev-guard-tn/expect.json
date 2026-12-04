@@ -1,0 +1,10 @@
+{
+  "description": "Hard negative: certificate verification is relaxed only inside a development-only branch",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "tls-verification-disabled",
+      "present": false
+    }
+  ]
+}

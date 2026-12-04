@@ -1,0 +1,10 @@
+{
+  "description": "Flask route opens a file named by a query argument",
+  "expected": [
+    {
+      "rule": "path-traversal",
+      "present": true,
+      "file": "app.py"
+    }
+  ]
+}

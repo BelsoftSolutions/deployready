@@ -1,0 +1,10 @@
+{
+  "description": "promisify(exec) wrapper runs a command built from a query value",
+  "expected": [
+    {
+      "rule": "command-injection",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "description": "A request-supplied host or URL reaches fetch",
+  "expected": [
+    {
+      "rule": "ssrf",
+      "present": true,
+      "file": "api/a.ts"
+    },
+    {
+      "rule": "ssrf",
+      "present": true,
+      "file": "api/b.ts"
+    }
+  ]
+}

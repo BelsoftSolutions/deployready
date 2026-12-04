@@ -1,0 +1,2 @@
+[functions.seed-demo-accounts]
+verify_jwt = false

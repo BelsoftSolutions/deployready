@@ -1,0 +1,10 @@
+{
+  "description": "A named-route reverse() plus a urlencoded query stays on this site",
+  "expected": [
+    {
+      "rule": "open-redirect",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

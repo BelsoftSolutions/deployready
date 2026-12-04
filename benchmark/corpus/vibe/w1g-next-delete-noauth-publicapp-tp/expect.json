@@ -1,0 +1,11 @@
+{
+  "description": "A DELETE-style admin route that writes data with no guard in a public web app that has no authentication at all (not a local tool): critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

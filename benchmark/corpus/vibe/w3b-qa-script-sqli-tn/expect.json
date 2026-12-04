@@ -1,0 +1,11 @@
+{
+  "description": "Developer QA script that builds SQL from its own constants: not a request handler",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

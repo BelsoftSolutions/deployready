@@ -1,0 +1,17 @@
+{
+  "description": "A view over an RLS table that exposes only per-group counts is a public statistic, not a leak",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "view-rls-bypass",
+      "present": false,
+      "severity": "critical"
+    },
+    {
+      "rule": "view-rls-bypass",
+      "present": true,
+      "severity": "warning",
+      "file": "supabase/migrations/20240101000000_init.sql"
+    }
+  ]
+}

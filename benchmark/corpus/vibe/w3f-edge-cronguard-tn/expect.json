@@ -1,0 +1,10 @@
+{
+  "description": "A job function guarded by an imported isAuthorized*CronCall helper is not an open endpoint",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": false
+    }
+  ]
+}

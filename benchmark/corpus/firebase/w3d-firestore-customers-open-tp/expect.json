@@ -1,0 +1,1 @@
+{"description":"Customer collection open to read and write","expected":[{"rule":"firebase-rules-open","present":true,"severity":"critical","file":"firestore.rules"}]}

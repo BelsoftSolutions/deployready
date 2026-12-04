@@ -1,0 +1,10 @@
+{
+  "description": "A Mongoose lookup that puts the raw request body value in the filter",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "nosql-injection",
+      "present": true
+    }
+  ]
+}

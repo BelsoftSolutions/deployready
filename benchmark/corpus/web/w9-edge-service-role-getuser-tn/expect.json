@@ -1,0 +1,9 @@
+{
+  "description": "Edge Function authenticates the caller before using the service-role client",
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": false
+    }
+  ]
+}

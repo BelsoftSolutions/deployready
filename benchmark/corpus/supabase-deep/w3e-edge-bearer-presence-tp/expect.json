@@ -1,0 +1,1 @@
+{"description": "Edge function only checks that an Authorization header starts with Bearer, then writes with the service role", "expected": [{"rule": "edge-function-no-auth", "present": true, "severity": "critical", "file": "supabase/functions/sync-things/index.ts"}]}

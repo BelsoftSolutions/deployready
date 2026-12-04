@@ -1,0 +1,4 @@
+{
+  "description": "innerHTML fed from fetched data without a sanitizer",
+  "expected": [{ "rule": "xss-sink", "present": true, "file": "src/load.ts" }]
+}

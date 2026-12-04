@@ -39,6 +39,9 @@ function urlArgs(call: N, imports: ReturnType<typeof collectImports>): N[] | nul
     const viaImport = !!info && HTTP_MODULES.has(info.module);
     const viaName = !info && /^(?:axios|got|needle|undici|superagent|ky|http|https)$/.test(root);
     const viaGlobal = (root === 'window' || root === 'globalThis' || root === 'self') && method === 'fetch';
+    // Headless browsers: `page.goto(url)` fetches the URL from the server (puppeteer / playwright).
+    const viaBrowser = base.length === 1 && /^(?:page|tab|webpage|newPage)$/i.test(root) && method === 'goto';
+    if (viaBrowser) return [args[0]];
     if (!viaImport && !viaName && !viaGlobal) return null;
     if (!CLIENT_METHODS.has(method)) return null;
     if (info?.module === 'needle' || root === 'needle') urlIndex = method === 'request' ? 1 : 0;
@@ -62,7 +65,7 @@ function targetExprs(arg: N): Array<{ expr: N; host: boolean }> {
 }
 
 /** Cheap file-level prefilter: does the source mention an HTTP client at all? */
-export const SSRF_PREFILTER = /\b(?:fetch|axios|got|needle|request|undici|superagent|ky|https?|ofetch|\$fetch)\b/;
+export const SSRF_PREFILTER = /\b(?:fetch|goto|axios|got|needle|request|undici|superagent|ky|https?|ofetch|\$fetch)\b/;
 
 /**
  * Is `n` an HTTP client call whose URL (origin) is user-controlled under `chain` and not behind a strong guard?

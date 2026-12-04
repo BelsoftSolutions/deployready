@@ -1,0 +1,11 @@
+{
+  "description": "An admin-style function (replay) with the service-role key and no caller check: critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

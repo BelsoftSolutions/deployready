@@ -1,0 +1,4 @@
+{
+  "description": "Model / stored message content rendered as HTML after only a line-break replacement",
+  "expected": [{ "rule": "xss-sink", "present": true, "file": "src/Chat.tsx" }]
+}

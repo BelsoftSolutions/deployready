@@ -1,0 +1,15 @@
+{
+  "description": "A SECURITY DEFINER function that only reads a public catalogue (categories)",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-exposed",
+      "present": false,
+      "severity": "warning"
+    },
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": false
+    }
+  ]
+}

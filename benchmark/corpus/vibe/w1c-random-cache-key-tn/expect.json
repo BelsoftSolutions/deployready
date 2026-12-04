@@ -1,0 +1,16 @@
+{
+  "description": "Random cache buster",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "insecure-random",
+      "present": false,
+      "severity": "warning"
+    },
+    {
+      "rule": "insecure-random",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

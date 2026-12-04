@@ -1,0 +1,11 @@
+{
+  "description": "new Function over a parameter",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "eval-usage",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

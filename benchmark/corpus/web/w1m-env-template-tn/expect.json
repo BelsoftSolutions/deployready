@@ -1,0 +1,4 @@
+{
+  "description": "An env template with the template marker in the middle is not a committed secrets file",
+  "expected": [{ "rule": "env-not-ignored", "present": false }]
+}

@@ -1,0 +1,15 @@
+{
+  "description": "A desktop tool with no authentication anywhere is a warning (fine if never exposed), not a critical",
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": false,
+      "severity": "critical"
+    },
+    {
+      "rule": "missing-auth-route",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

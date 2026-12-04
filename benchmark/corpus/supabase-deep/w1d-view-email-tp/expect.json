@@ -1,0 +1,12 @@
+{
+  "description": "A view over an RLS table exposes every user's email without security_invoker",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "view-rls-bypass",
+      "present": true,
+      "severity": "critical",
+      "file": "supabase/migrations/20240101000000_init.sql"
+    }
+  ]
+}

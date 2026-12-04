@@ -1,0 +1,1 @@
+{"description": "Request value placed unquoted into a shell command", "expected": [{"rule": "command-injection", "present": true, "file": "src/run.js"}]}

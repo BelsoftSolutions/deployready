@@ -6,6 +6,7 @@ import axios from 'axios';
 import { parseAiResponse } from './parseAiResponse';
 import { describeHttpError } from './ClaudeHandler';
 import type { BuiltPrompt } from './PromptBuilder';
+import { ollamaOrigin } from './aiSettings';
 import type { AiAnalysis } from '../types';
 
 export class OllamaHandler {
@@ -15,6 +16,8 @@ export class OllamaHandler {
   constructor(
     private readonly port: number,
     private readonly model: string,
+    /** Ollama host (`host`, `host:port` or URL); default 127.0.0.1. */
+    private readonly host?: string | null,
   ) {}
 
   async analyze(prompt: BuiltPrompt): Promise<AiAnalysis> {
@@ -23,7 +26,8 @@ export class OllamaHandler {
 
   /** Raw text completion against the local Ollama instance, with one retry. */
   async complete(prompt: BuiltPrompt): Promise<string> {
-    const url = `http://127.0.0.1:${this.port}/api/chat`;
+    const origin = ollamaOrigin(this.host, this.port);
+    const url = `${origin}/api/chat`;
     const body = {
       model: this.model,
       stream: false,
@@ -48,7 +52,7 @@ export class OllamaHandler {
       }
     }
     throw new Error(
-      `Ollama request failed: ${describeHttpError(lastErr)}. Is Ollama running on port ${this.port} with model "${this.model}"?`,
+      `Ollama request failed: ${describeHttpError(lastErr)}. Is Ollama running ${this.host ? `at ${origin}` : `on port ${this.port}`} with model "${this.model}"?`,
     );
   }
 }

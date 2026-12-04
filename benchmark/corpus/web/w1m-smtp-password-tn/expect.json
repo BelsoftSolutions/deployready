@@ -1,0 +1,4 @@
+{
+  "description": "Mail credentials come from the environment",
+  "expected": [{ "rule": "hardcoded-secret", "present": false }]
+}

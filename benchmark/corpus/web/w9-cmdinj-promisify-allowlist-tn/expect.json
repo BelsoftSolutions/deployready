@@ -1,0 +1,9 @@
+{
+  "description": "promisify(exec) with a value checked against an allowlist",
+  "expected": [
+    {
+      "rule": "command-injection",
+      "present": false
+    }
+  ]
+}

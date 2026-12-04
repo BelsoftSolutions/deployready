@@ -1,0 +1,12 @@
+{
+  "description": "A download route that sends a request-named file with no containment check",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "path-traversal",
+      "present": true,
+      "severity": "warning",
+      "file": "app.py"
+    }
+  ]
+}

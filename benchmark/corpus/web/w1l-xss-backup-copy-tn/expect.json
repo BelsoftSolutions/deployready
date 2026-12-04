@@ -1,0 +1,11 @@
+{
+  "description": "A backup copy of a file is reported as info only",
+  "expected": [
+    {
+      "rule": "xss-sink",
+      "present": true,
+      "severity": "info",
+      "file": "public/list.backup.js"
+    }
+  ]
+}

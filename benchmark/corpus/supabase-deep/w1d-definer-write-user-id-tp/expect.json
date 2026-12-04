@@ -1,0 +1,12 @@
+{
+  "description": "A SECURITY DEFINER RPC writes a row for whatever user id the caller passes",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": true,
+      "severity": "warning",
+      "file": "supabase/migrations/20240101000000_init.sql"
+    }
+  ]
+}

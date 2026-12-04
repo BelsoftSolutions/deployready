@@ -1,0 +1,10 @@
+{
+  "description": "Express handler joins a query value onto a folder and reads it",
+  "expected": [
+    {
+      "rule": "path-traversal",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

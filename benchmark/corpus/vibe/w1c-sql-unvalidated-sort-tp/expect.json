@@ -1,0 +1,11 @@
+{
+  "description": "ORDER BY column straight from the query string",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

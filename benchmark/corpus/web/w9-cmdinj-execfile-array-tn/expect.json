@@ -1,0 +1,9 @@
+{
+  "description": "execFile with an argument array and no shell",
+  "expected": [
+    {
+      "rule": "command-injection",
+      "present": false
+    }
+  ]
+}

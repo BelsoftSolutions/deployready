@@ -1,0 +1,1 @@
+{"name":"gate-19-clean-express-auth","version":"1.0.0","dependencies":{"express":"4.19.2","jsonwebtoken":"9.0.2"}}

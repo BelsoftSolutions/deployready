@@ -1,0 +1,10 @@
+{
+  "description": "pickle.load of a local cache file the program opens is not an untrusted-data warning",
+  "expected": [
+    {
+      "rule": "py-pickle-loads",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "w3i true positive: the URL fragment is written to innerHTML without escaping",
+  "expected": [
+    {
+      "rule": "xss-sink",
+      "present": true,
+      "severity": "critical",
+      "file": "src/hash.js"
+    }
+  ]
+}

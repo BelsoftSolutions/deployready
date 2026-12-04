@@ -30,6 +30,12 @@ const INJECTABLE = [
   /github\.head_ref\b/,
   /github\.event\.workflow_run\.(?:head_branch|head_commit\.message|head_commit\.author\.(?:email|name)|pull_requests[\w\[\]*.]*\.head\.ref)\b/,
 ];
+/** Contexts that only exist for pull request / issue / comment events. */
+const PR_ONLY_CTX = /github\.head_ref\b|github\.event\.(?:issue|pull_request|comment|review|review_comment|discussion)\b/;
+/** Triggers that deliver a pull request / issue / comment payload (workflow_call and workflow_run may carry one from the caller). */
+const PR_EVENT_TRIGGERS = ['pull_request', 'pull_request_target', 'pull_request_review', 'pull_request_review_comment', 'issues', 'issue_comment', 'discussion', 'discussion_comment', 'workflow_call', 'workflow_run'];
+/** `workflow_run.head_repository.full_name == github.repository`: the run only continues for branches of this repository, not forks. */
+const SAME_REPO_GUARD = /github\.event\.workflow_run\.head_repository\.full_name\s*==\s*github\.repository|github\.event\.workflow_run\.head_repository\.fork\s*==\s*false/;
 const INPUT_CTX = /\b(?:github\.event\.inputs|inputs)\.[A-Za-z_][\w-]*/;
 const EXPR = /\$\{\{([\s\S]*?)\}\}/g;
 
@@ -113,11 +119,13 @@ export function workflowFindings(relPath: string, source: string): Finding[] {
         if (hit) break;
       }
       if (!hit) continue;
+      // A workflow_run (never pull_request_target) that only continues for branches of this repository: not fork code.
+      const sameRepoOnly = !prt && SAME_REPO_GUARD.test(wf.rawLines.filter((l) => !/^\s*#/.test(l)).join('\n'));
       out.push(
         makeFinding({
           ...base('gha-pull-request-target-checkout', relPath),
           title: `Workflow checks out untrusted PR code with write access (job "${job.id}")`,
-          severity: 'critical',
+          severity: sameRepoOnly ? 'warning' : 'critical',
           line: hit.line,
           owasp: 'A03:2025',
           cwe: 'CWE-829',
@@ -152,6 +160,7 @@ export function workflowFindings(relPath: string, source: string): Finding[] {
   // 2: script injection in run: blocks.
   const dispatch = wf.triggers.has('workflow_dispatch');
   const constrained = dispatch ? constrainedInputs(wf.rawLines) : new Set<string>();
+  const hasPrEvents = PR_EVENT_TRIGGERS.some((t) => wf.triggers.has(t));
   for (const job of wf.jobs) {
     for (const step of job.steps) {
       if (!step.run) continue;
@@ -166,7 +175,8 @@ export function workflowFindings(relPath: string, source: string): Finding[] {
               makeFinding({
                 ...base('gha-script-injection', relPath),
                 title: `Untrusted \`${expr.trim()}\` is pasted into a shell script (job "${job.id}")`,
-                severity: 'critical',
+                // `github.head_ref` and pull request / issue payloads are empty unless the workflow can run on such an event.
+                severity: !hasPrEvents && PR_ONLY_CTX.test(expr) ? 'info' : 'critical',
                 line,
                 owasp: 'A05:2025',
                 cwe: 'CWE-94',
@@ -181,7 +191,8 @@ export function workflowFindings(relPath: string, source: string): Finding[] {
               makeFinding({
                 ...base('gha-script-injection', relPath),
                 title: `Workflow input \`${expr.trim()}\` is pasted into a shell script (job "${job.id}")`,
-                severity: 'warning',
+                // `inputs.x || 'default'`: a maintainer-typed value with a fixed fallback; only people who can start the run set it.
+                severity: /\|\|\s*(?:'[^']*'|"[^"]*")/.test(expr) ? 'info' : 'warning',
                 line,
                 owasp: 'A05:2025',
                 cwe: 'CWE-94',

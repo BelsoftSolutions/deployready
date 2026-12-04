@@ -1,0 +1,16 @@
+{
+  "description": "A login RPC that compares a password argument with a stored hash is informational",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": true,
+      "file": "supabase/migrations/20240101000000_init.sql",
+      "severity": "info"
+    },
+    {
+      "rule": "security-definer-search-path",
+      "present": false
+    }
+  ]
+}

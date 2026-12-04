@@ -9,6 +9,8 @@ import type { Finding, Proof, ReleaseState, ScanReport, Severity } from '../type
 import { SCORE_DISCLAIMER } from '../core/releaseState';
 import { coverageSymbol } from '../core/coverage';
 import { sanitizeFinding, sanitizeProof, sanitizeReport } from './sanitize';
+import { contextFromReport, explainFinding, fixToPlain } from '../analysis/explain';
+import type { ExplainContext } from '../analysis/explain';
 import { COMMON_PATH_TITLE, OUTCOME_LABEL, capLine, commonPathReport, controlLine, guessedFindings, isGuessed } from './commonPathSection';
 
 const BADGE: Record<Severity, string> = {
@@ -23,9 +25,23 @@ const HEADER: Record<Severity, (s: string) => string> = {
   info: (s) => chalk.blue.bold(s),
 };
 
+export interface DisplayOptions {
+  /** Show the step-by-step fix and verify line for every finding, not only criticals. */
+  fixes?: boolean;
+}
+
+const DEP_COLLAPSE_OVER = 5;
+const DEP_LINES = 8;
+
 export class IssuePresenter {
-  static display(raw: ScanReport): void {
+  /** Stack context and options of the report being printed, so every finding picks the same fix variant. */
+  private static ctx: ExplainContext = {};
+  private static showAllFixes = false;
+
+  static display(raw: ScanReport, opts: DisplayOptions = {}): void {
     const report = sanitizeReport(raw);
+    IssuePresenter.ctx = contextFromReport(report);
+    IssuePresenter.showAllFixes = opts.fixes === true;
     const bar = '━'.repeat(48);
     console.log('\n' + bar);
     console.log('  ' + chalk.bold('DeployReady Scan Results'));
@@ -44,7 +60,11 @@ export class IssuePresenter {
       const group = report.findings.filter((f) => f.severity === sev && !isNonScored(f) && !isGuessed(f));
       if (!group.length) continue;
       console.log(HEADER[sev](`${icon(sev)} ${sev.toUpperCase()} (${group.length})`));
-      group.forEach((f, i) => IssuePresenter.printFinding(f, i + 1));
+      // Dependency advisories come last and, when numerous, collapse to one line per package (the JSON report keeps every row).
+      const deps = group.filter((f) => f.rule === 'dependency-vulnerability');
+      const rest = deps.length > DEP_COLLAPSE_OVER ? group.filter((f) => f.rule !== 'dependency-vulnerability') : group;
+      rest.forEach((f, i) => IssuePresenter.printFinding(f, i + 1));
+      if (rest.length < group.length) IssuePresenter.printDependencySummary(deps);
       console.log('');
     }
 
@@ -78,6 +98,18 @@ export class IssuePresenter {
       }
       if (notes.length) console.log(chalk.gray(`${notes.length} notes (not scored)\n`));
     }
+  }
+
+  /** One line per vulnerable package instead of one block per advisory. */
+  private static printDependencySummary(deps: Finding[]): void {
+    const byPkg = new Map<string, Finding[]>();
+    for (const f of deps) {
+      const pkg = f.title.split(':')[0]!.trim();
+      byPkg.set(pkg, [...(byPkg.get(pkg) ?? []), f]);
+    }
+    console.log(`  ${deps.length} dependency advisories in ${byPkg.size} packages (full list: --json, --export or --html):`);
+    for (const [pkg, list] of [...byPkg].slice(0, DEP_LINES)) console.log(`    - ${pkg}: ${list.length} advisor${list.length === 1 ? 'y' : 'ies'}`);
+    if (byPkg.size > DEP_LINES) console.log(`    ... and ${byPkg.size - DEP_LINES} more packages`);
   }
 
   /** Areas that did not pass, with the reason: a skipped or crashed check is never shown as clean. */
@@ -129,6 +161,18 @@ export class IssuePresenter {
     if (f.evidence) console.log(chalk.gray(`     evidence: ${f.evidence}`));
     if (f.proof) for (const line of IssuePresenter.proofLines(f.proof)) console.log(chalk.gray(`     ${line}`));
     console.log(chalk.gray(`     fix: ${f.recommendation}`));
+    IssuePresenter.printExplanation(f);
+  }
+
+  /** `Why it matters` for every scored finding; the code-level fix and verify step for criticals (or all with `fixes`). */
+  private static printExplanation(f: Finding): void {
+    if (isNonScored(f)) return;
+    const x = explainFinding(f, IssuePresenter.ctx);
+    console.log(`     ${chalk.bold('Why it matters:')} ${x.whatCanHappen}`);
+    if (f.severity !== 'critical' && !IssuePresenter.showAllFixes) return;
+    console.log(`     ${chalk.bold('How to fix:')}`);
+    for (const line of fixToPlain(x.fix).split('\n')) console.log(chalk.gray(`       ${line}`));
+    console.log(`     ${chalk.bold('Verify:')} ${x.verify}`);
   }
 
   /** Plain-text lines for a finding's proof (already redacted at creation). */

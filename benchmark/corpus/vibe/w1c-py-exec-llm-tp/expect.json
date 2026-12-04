@@ -1,0 +1,11 @@
+{
+  "description": "exec of an LLM answer",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "py-eval-exec",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

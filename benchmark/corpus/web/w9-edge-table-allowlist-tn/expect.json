@@ -1,0 +1,9 @@
+{
+  "description": "Edge Function maps the requested name onto an allowlist first",
+  "expected": [
+    {
+      "rule": "supabase-filter-injection",
+      "present": false
+    }
+  ]
+}

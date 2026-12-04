@@ -45,3 +45,4 @@ CLAUDE.md
 
 # Test coverage
 coverage/
+node_modules

@@ -1,0 +1,10 @@
+{
+  "description": "util.promisify(child_process.exec) with a template built from a body value",
+  "expected": [
+    {
+      "rule": "command-injection",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

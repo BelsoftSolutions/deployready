@@ -1,0 +1,5 @@
+[
+  { "slug": "send-report", "name": "send-report", "verify_jwt": false, "status": "ACTIVE" },
+  { "slug": "list-items", "name": "list-items", "verify_jwt": false, "status": "ACTIVE" },
+  { "slug": "stays-on", "name": "stays-on", "verify_jwt": true, "status": "ACTIVE" }
+]

@@ -44,6 +44,10 @@ export interface Finding {
   proof?: Proof;
   /** Severity the source suggested before it was demoted (unverified/AI findings are scored as info). */
   suggestedSeverity?: Severity;
+  /** Set to 'critical' when a heuristic finding was capped at warning by the proven-only critical tier (src/analysis/criticalTier.ts). */
+  wouldBe?: Severity;
+  /** The rule proved the exploitable condition itself (e.g. request data reaches an HTML response unsanitized): the critical tier keeps its critical severity. */
+  proven?: boolean;
   /**
    * Stable identity for findings that share rule + file and have no line (e.g. one advisory per package in a
    * lockfile). Engine adapters set it; the aggregator keeps findings with different keys apart.
@@ -311,6 +315,14 @@ export interface AppConfig {
   openaiApiKey: string | null;
   ollamaPort: number;
   ollamaModel: string;
+  /** Ollama host (`host`, `host:port` or a URL); default 127.0.0.1 with ollamaPort. A non-loopback host counts as an external send. */
+  ollamaHost?: string | null;
+  /** OpenAI-compatible base URL (e.g. https://host/v1). Selects the openai provider. */
+  aiBaseUrl?: string | null;
+  /** NAME of the environment variable holding the key for aiBaseUrl (never the key itself). */
+  aiApiKeyEnv?: string | null;
+  /** Model name for the OpenAI-compatible provider. */
+  aiModel?: string | null;
   /** Optional absolute path to the claude/codex executable for the CLI providers. User-level config only. */
   cliCommand?: string | null;
   /** Optional model name passed to the CLI providers (validated before use). */

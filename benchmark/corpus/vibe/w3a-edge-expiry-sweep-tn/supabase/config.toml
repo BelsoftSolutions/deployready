@@ -1,0 +1,2 @@
+[functions.release-expired-holds]
+verify_jwt = false

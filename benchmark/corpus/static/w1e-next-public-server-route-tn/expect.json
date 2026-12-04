@@ -1,0 +1,9 @@
+{
+  "description": "A Remix resource route and a Worker that read a VITE_ name from server env are not a browser exposure",
+  "expected": [
+    {
+      "rule": "next-public-secret",
+      "present": false
+    }
+  ]
+}

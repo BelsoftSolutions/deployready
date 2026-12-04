@@ -5,7 +5,7 @@
       "rule": "jwt-hardcoded-secret",
       "present": true,
       "file": "server.js",
-      "severity": "critical"
+      "severity": "warning"
     },
     {
       "rule": "possible-hardcoded-secret",

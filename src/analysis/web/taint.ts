@@ -7,7 +7,7 @@
  * Deliberately conservative: no cross-file flow, unknown function calls do not propagate taint, casts
  * (`Number(x)`, `parseInt(x)`) clear it. Never throws on bad input (parse failure returns null).
  */
-import { parse } from '@babel/parser';
+import { parseSourceCached } from '../../utils/astCache';
 
 // Babel nodes are walked structurally; typing every shape would triple the code for no safety gain here.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -36,15 +36,7 @@ export function parseCached(relPath: string, source: string): N | null {
 }
 
 export function parseJs(source: string): N | null {
-  try {
-    return parse(source, {
-      sourceType: 'unambiguous',
-      errorRecovery: true,
-      plugins: ['typescript', 'jsx', 'decorators-legacy', 'classProperties', 'topLevelAwait', 'importAssertions'],
-    });
-  } catch {
-    return null;
-  }
+  return parseSourceCached(source);
 }
 
 const SKIP_KEYS = new Set(['loc', 'start', 'end', 'leadingComments', 'trailingComments', 'innerComments', 'extra', 'errors', 'tokens', 'comments', 'typeAnnotation', 'returnType', 'typeParameters', 'typeArguments']);
@@ -508,6 +500,7 @@ export function isHostHeaderRead(expr: N, chain: Scope[], depth = 0): boolean {
   if (!x || depth > 4) return false;
   for (let guard = 0; guard < 8; guard++) {
     if (x.type === 'LogicalExpression' && unwrap(x.right).type === 'StringLiteral') x = unwrap(x.left);
+    else if (x.type === 'LogicalExpression' && isHostHeaderRead(x.left, chain, depth + 1) && isHostHeaderRead(x.right, chain, depth + 1)) return true;
     else if ((x.type === 'MemberExpression' || x.type === 'OptionalMemberExpression') && x.computed && unwrap(x.property).type === 'NumericLiteral') x = unwrap(x.object);
     else if ((x.type === 'CallExpression' || x.type === 'OptionalCallExpression') && (unwrap(x.callee).type === 'MemberExpression' || unwrap(x.callee).type === 'OptionalMemberExpression') && /^(?:split|toLowerCase|trim|replace)$/.test(unwrap(x.callee).property?.name ?? '')) x = unwrap(unwrap(x.callee).object);
     else break;
@@ -599,9 +592,10 @@ export function urlTaint(expr: N, chain: Scope[], depth = 0, seen = new Set<N>()
     }
     case 'CallExpression':
     case 'OptionalCallExpression': {
-      if (isTainted(x, chain)) return 'origin';
       const callee = unwrap(x.callee);
-      if (callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier' && PASS_METHODS.has(callee.property.name)) return rec(callee.object);
+      // `url.toString()`: as tainted as `url` itself, and `new URL(req.url)` is only path control, not origin control
+      if (callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier' && PASS_METHODS.has(callee.property.name) && !isRequestSource(x)) return rec(callee.object);
+      if (isTainted(x, chain)) return 'origin';
       return 'none';
     }
     case 'MemberExpression':
@@ -624,6 +618,7 @@ function worst(list: UrlTaint[]): UrlTaint {
 /** Classify the constant text in front of a user value: does it already fix the origin? */
 export function prefixFixesOrigin(prefix: string): boolean {
   if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#\\]+[/?#]/i.test(prefix)) return true; // https://host/...
+  // `https://api.example.com` + `${rest}` WITHOUT a trailing `/` is not safe: rest = `.evil.com` or `@evil.com` changes the host.
   if (/^\/[^/\\]/.test(prefix)) return true; // /path/...
   if (prefix === '' || /^[/\\]{1,2}$/.test(prefix)) return false;
   if (/^[a-z][a-z0-9+.-]*:\/*[^/?#]*$/i.test(prefix)) return false; // scheme, scheme://, scheme://partial-host
@@ -776,10 +771,20 @@ export function guardStrength(sinkNode: N, args: N[], ancestors: N[], program: N
   for (let i = ancestors.length - 1; i >= 0; i--) if (isFunctionNode(ancestors[i])) scanRoots.push(ancestors[i]);
   if (scanRoots.length === 0) scanRoots.push(program.program ?? program);
   const seenNodes = new Set<N>();
-  for (const root of scanRoots) {
+  // A guard written inside the sink's own argument: `'Access-Control-Allow-Origin': isAllowed(origin) ? origin : fallback`.
+  const inlineTests: N[] = [];
+  for (const a of args) {
+    const x = unwrap(a);
+    if (x.type === 'ConditionalExpression') inlineTests.push(x.test);
+    else if (x.type === 'LogicalExpression' && x.operator === '&&') inlineTests.push(x.left);
+  }
+  const inlineSet = new Set<N>();
+  for (const t of inlineTests) walk(t, (n) => void inlineSet.add(n));
+  const rootsToScan = [...scanRoots, ...inlineTests];
+  for (const root of rootsToScan) {
     walk(root, (n) => {
       if (n === sinkNode || seenNodes.has(n)) return n === sinkNode ? false : undefined;
-      if (n.start != null && sinkNode.start != null && n.start >= sinkNode.start) return undefined;
+      if (!inlineSet.has(n) && n.start != null && sinkNode.start != null && n.start >= sinkNode.start) return undefined;
       seenNodes.add(n);
       if (n.type === 'BinaryExpression' && /^(?:===|==|!==|!=)$/.test(n.operator)) {
         const lt = touchesKeys(n.left, keys);
@@ -804,7 +809,9 @@ export function guardStrength(sinkNode: N, args: N[], ancestors: N[], program: N
         const callee = unwrap(n.callee);
         const name = calleeName(n) ?? '';
         const isMember = callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression';
-        const objectTouches = isMember && touchesKeys(callee.object, keys);
+        // `ALLOWED_ORIGINS.includes(origin)`: the receiver is a named constant / allowlist, even when the same constant is also the fallback value in the sink argument.
+        const allowlistReceiver = isMember && callee.object.type === 'Identifier' && (/^[A-Z][A-Z0-9_]{2,}$/.test(callee.object.name) || /allow|trusted|whitelist|permitted|origins$/i.test(callee.object.name));
+        const objectTouches = isMember && !allowlistReceiver && touchesKeys(callee.object, keys);
         const argTouches = n.arguments.some((a: N) => touchesKeys(a, keys));
         if (isMember && /^(?:includes|has|indexOf|some|every|find|findIndex|get|test|match|exec)$/.test(name)) {
           if (name === 'test' || name === 'match' || name === 'exec') {

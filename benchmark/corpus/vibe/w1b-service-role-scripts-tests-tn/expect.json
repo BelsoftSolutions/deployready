@@ -1,0 +1,15 @@
+{
+  "description": "A seed script and a test helper use the key outside any request path or bundle",
+  "expected": [
+    {
+      "rule": "supabase-service-role",
+      "present": false,
+      "severity": "warning"
+    },
+    {
+      "rule": "supabase-service-role",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

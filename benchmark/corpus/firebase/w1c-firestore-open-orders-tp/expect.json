@@ -1,0 +1,11 @@
+{
+  "description": "Orders readable by everyone",
+  "expected": [
+    {
+      "rule": "firebase-rules-open-read",
+      "present": true,
+      "severity": "warning",
+      "file": "firestore.rules"
+    }
+  ]
+}

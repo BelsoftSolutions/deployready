@@ -7,10 +7,12 @@ import { Command } from 'commander';
 import { Orchestrator } from '../core/Orchestrator';
 import { InteractiveShell } from './InteractiveShell';
 import { Onboarding } from './Onboarding';
+import { runMode } from './modes';
 import { ConfigManager } from '../config/ConfigManager';
 import { ExportManager } from '../ui/ExportManager';
 import {
-  parseFailOn,
+  resolveFailOn,
+  gateLine,
   shouldFail,
   toCiJson,
   EXIT,
@@ -29,17 +31,23 @@ import { getVersion } from '../utils/version';
 import { renderTokenHelp } from '../active/tokenHelp';
 import { projectDeclaresIdentities } from '../active/projectConfig';
 import { assertLoopback } from '../dynamic/httpClient';
-import { initPolicy } from '../active/policyInit';
+import { runPolicyInit } from '../analysis/policyDraft';
 import { CodeParser } from '../parser/CodeParser';
 import { FileWalker } from '../utils/FileWalker';
 import { runAnalyzeFix } from '../mcp/analyzeFix';
 import { startMcpServer } from '../mcp/server';
+import { registerAgentInit } from './agentInit';
+import { registerVerify } from './verifyCmd';
 import { badgeMarkdown, badgeSvg } from '../ui/badge';
 import { toSarif } from '../ui/Sarif';
 import { renderJson } from '../ui/sanitize';
 import { parseOwnedHosts } from '../active/scope';
 import { generateSbom } from '../sbom';
+import { registerDiff } from './diffMode';
+import { registerTelemetry } from './telemetryCmd';
+import { registerFeedback } from './feedbackCmd';
 import { describeSession, loadSession, recordSession, scriptedLogin } from '../auth';
+import { exportAiFlags } from '../ai/aiSettings';
 
 const VERSION = getVersion();
 
@@ -55,11 +63,34 @@ export function buildProgram(): Command {
       if (thisCmd.opts().verbose) setVerbose(true);
     });
 
-  // Default: launch the interactive session.
+  // Default: a quick, quiet, safe scan. `--deep` and `--ci` select the other guided modes (src/cli/modes.ts).
   program
-    .command('interactive', { isDefault: true })
+    .command('quick', { isDefault: true })
+    .description('Quick scan (default when no command is given): static analysis + secrets, offline, with a short summary; --deep for everything, --ci for pipelines')
+    .argument('[path]', 'path to the project', '.')
+    .option('--all', 'list every finding (the quick summary hides info and lower-confidence warnings)', false)
+    .option('--deep', 'the full scan: live checks when a local server is found, dependency audits; asks before anything contacts the network', false)
+    .option('--ci', 'pipeline preset: no prompts, no colour, SARIF to deployready.sarif, baseline honoured; exits 2 on a confirmed critical, not-ready or insufficient-evidence (--fail-on none opts out of the severity gate)', false)
+    .option('--fail-on <severity>', 'with --ci: exit 2 if findings at/above this severity exist: critical (default) | warning | info | none')
+    .option('-y, --yes', 'with --deep: answer the network prompt yes; never approves an external AI provider or write probes', false)
+    .option('--offline', 'with --ci: skip engines that contact a network service', false)
+    .option('--baseline <file>', 'gate only on findings NOT in this baseline file (--ci also reads .deployready-baseline.json)')
+    .option('--sarif <file>', 'write a SARIF 2.1.0 report to this file (--ci default: deployready.sarif)')
+    .option('--exclude <glob>', 'skip paths matching this gitignore-style glob (repeatable)', collect, [] as string[])
+    .action(async (path: string, opts) => {
+      await guard(async () => {
+        await runMode(path, {
+          all: opts.all, deep: opts.deep, ci: opts.ci, yes: opts.yes, offline: opts.offline,
+          baseline: opts.baseline, sarif: opts.sarif, exclude: opts.exclude, failOn: opts.failOn,
+        });
+      });
+    });
+
+  // The interactive shell (the old default).
+  program
+    .command('interactive')
     .alias('shell')
-    .description('Start the interactive session (default when no command is given)')
+    .description('Start the interactive session')
     .argument('[path]', 'path to the project', '.')
     .action(async (path: string) => {
       await guard(async () => {
@@ -73,9 +104,15 @@ export function buildProgram(): Command {
     .description('Run a single non-interactive scan and print results')
     .argument('[path]', 'path to the project', '.')
     .option('-y, --yes', 'auto-approve prompts (non-interactive); never approves sending data to an external AI provider, see --allow-external-ai', false)
-    .option('--fix', 'apply safe deterministic fixes (with backups), then re-scan and report the new score', false)
+    .option('--fix', 'apply safe fixes (untrack and gitignore .env files, with backups), re-scan, and say "Fixed" only for findings the re-scan no longer reports', false)
+    .option('--fix-source', 'with --fix: also let the deterministic line fixers rewrite application source (weak hash, TLS off, ...); off by default', false)
     .option('--no-dynamic', 'skip live localhost testing')
     .option('--no-ai', 'skip AI analysis (local results only)')
+    .option('--ai-base-url <url>', 'use an OpenAI-compatible endpoint (https://host/v1; http only on loopback) instead of api.openai.com ($DEPLOYREADY_AI_BASE_URL); see docs/AI-PRIVACY.md')
+    .option('--ai-api-key-env <name>', 'NAME of the environment variable holding the key for --ai-base-url (never the key itself) ($DEPLOYREADY_AI_API_KEY_ENV)')
+    .option('--ai-model <name>', 'model name for the OpenAI-compatible endpoint ($DEPLOYREADY_AI_MODEL)')
+    .option('--ollama-host <host>', 'Ollama host: host, host:port or URL, default 127.0.0.1:11434 ($OLLAMA_HOST); a non-loopback host counts as an external send')
+    .option('--ai-review-snippets', 'opt in: also send ONE redacted flagged line per finding to the AI model (default: metadata only, no code); see docs/AI-PRIVACY.md', false)
     .option('--allow-external-ai', 'allow sending the redacted report to an external AI provider (API or claude/codex CLI) without a prompt; needed for AI in --yes/--json/CI runs', false)
     .option('--aggressive', 'enable aggressive tests (rate-limit burst)', false)
     .option('--export', 'write deployready-report.md to the project root', false)
@@ -83,10 +120,10 @@ export function buildProgram(): Command {
     .option('--open', 'open the HTML dashboard in your browser after the scan (implies --html)', false)
     .option('--json', 'print a machine-readable JSON report to stdout (implies --yes)', false)
     .option('--sarif <file>', 'write a SARIF 2.1.0 report (for GitHub code scanning) to this file')
+    .option('--ci', 'pipeline preset: non-interactive, fail on critical (same as --fail-on critical unless you pass --fail-on)', false)
     .option(
       '--fail-on <severity>',
-      'exit non-zero (code 2) if findings at/above this severity exist: critical | warning | info | none',
-      'none',
+      'exit non-zero (code 2) if findings at/above this severity exist: critical | warning | info | none. Default: critical with --json, --sarif or --ci; none for plain interactive runs (which print a Gate line). --fail-on none opts out',
     )
     .option(
       '--fail-on-release-state <state>',
@@ -115,6 +152,10 @@ export function buildProgram(): Command {
     .option('--supabase-service-key <key>', 'service_role key proving ownership (prefer $SUPABASE_SERVICE_ROLE_KEY)')
     .option('--supabase-access-token <token>', 'Supabase access token proving ownership (prefer $SUPABASE_ACCESS_TOKEN)')
     .option('--supabase-db-url [url]', 'compare migrations with the live database, read-only (a postgres:// URL you own; without a value: $SUPABASE_DB_URL)')
+    .option('--deployed-functions [file]', 'compare supabase/config.toml verify_jwt with the deployed Edge Functions: a recorded export file (CI), or without a value ask the Management API with $SUPABASE_ACCESS_TOKEN (no service-role key; see docs/SUPABASE-JWT-DRIFT.md)')
+    .option('--supabase-hosted', 'read-only hosted project advisories via the Management API: leaked-password protection, OTP expiry, password policy, email confirmation, Postgres upgrade, security advisors (token: $SUPABASE_ACCESS_TOKEN; see docs/SUPABASE-HOSTED-CHECKS.md)', false)
+    .option('--project-ref <ref>', 'hosted project ref for --supabase-hosted (default: config.toml project_id, the project URL host, or supabase/.temp/project-ref)')
+    .option('--supabase-token-env <name>', 'NAME of the environment variable holding the Supabase access token for --supabase-hosted (default SUPABASE_ACCESS_TOKEN)')
     .option('--supabase-cross-user', 'also test whether test user A can read user B\'s rows ($SUPABASE_TEST_USER_A_EMAIL/_PASSWORD, _B_)', false)
     .option('--firebase-emulator', 'prove Firebase security rules with the Firebase Emulator Suite (needs your own firebase-tools + Java; localhost only; see docs/FIREBASE.md)', false)
     .option('--safety-level <level>', 'active-scan safety level: passive | read-only (default) | controlled-active | stateful')
@@ -123,6 +164,7 @@ export function buildProgram(): Command {
     .option('--active-url <url>', 'base URL for the active scan (default: the app found on localhost); non-loopback needs --i-own-this-target')
     .option('--exclude <glob>', 'skip paths matching this gitignore-style glob (repeatable; also "exclude" in .deployready.json); excluded paths are never read', collect, [] as string[])
     .option('--no-deps', 'skip dependency-vulnerability engines (npm/pnpm audit, OSV-Scanner, pip-audit)')
+    .option('--no-history', 'skip the git-history secret scan (reads up to 3000 commits, a few seconds on large repos)')
     .option('--engines <list>', 'comma-separated engines to run (npm-audit, osv-scanner, pip-audit, semgrep, trivy, checkov, all); semgrep, trivy and checkov run only when named; see docs/ENGINES.md')
     .option('--offline', 'skip engines that contact a network service (they send package names/versions, never source code)', false)
     .option('--semgrep-config <path-or-registry>', 'rules for the opt-in semgrep engine (never defaulted; metrics are off)')
@@ -134,7 +176,9 @@ export function buildProgram(): Command {
     )
     .action(async (path: string, opts) => {
       await guard(async () => {
-        const failOn = parseFailOn(opts.failOn);
+        const { failOn, explicit: failOnExplicit } = resolveFailOn(opts.failOn, {
+          json: opts.json, sarif: Boolean(opts.sarif), ci: opts.ci,
+        });
         const releaseThreshold = opts.failOnReleaseState ? parseReleaseStateThreshold(opts.failOnReleaseState) : undefined;
         if (opts.json) setQuiet(true); // keep stdout clean for JSON consumers
 
@@ -170,8 +214,9 @@ export function buildProgram(): Command {
           }
         }
 
+        exportAiFlags({ aiBaseUrl: opts.aiBaseUrl, aiApiKeyEnv: opts.aiApiKeyEnv, aiModel: opts.aiModel, ollamaHost: opts.ollamaHost, aiReviewSnippets: opts.aiReviewSnippets });
         const analyzeOpts = {
-          yes: opts.yes || opts.json, // JSON mode is non-interactive
+          yes: opts.yes || opts.json || opts.ci, // JSON and CI modes are non-interactive
           noDynamic: !opts.dynamic, // commander sets .dynamic=false for --no-dynamic
           noAi: !opts.ai,
           allowExternalAi: opts.allowExternalAi === true,
@@ -186,6 +231,7 @@ export function buildProgram(): Command {
           tokenB,
           url: dynamicUrl,
           exclude: (opts.exclude as string[] | undefined) ?? [],
+          noHistory: opts.history === false,
           firebaseEmulator: Boolean(opts.firebaseEmulator),
           engines: { noDeps: !opts.deps, engines: opts.engines as string | undefined, offline: opts.offline as boolean, semgrepConfig: opts.semgrepConfig as string | undefined },
           supabase: {
@@ -196,6 +242,11 @@ export function buildProgram(): Command {
             accessToken: opts.supabaseAccessToken,
             crossUser: opts.supabaseCrossUser,
             dbUrl: opts.supabaseDbUrl as string | boolean | undefined,
+            deployedFunctions: opts.deployedFunctions as string | boolean | undefined,
+            hosted: Boolean(opts.supabaseHosted),
+            projectRef: opts.projectRef as string | undefined,
+            tokenEnv: opts.supabaseTokenEnv as string | undefined,
+            offline: Boolean(opts.offline),
           },
           activeUrl: opts.activeUrl as string | undefined,
           ownedHosts: opts.iOwnThisTarget as string[],
@@ -204,7 +255,7 @@ export function buildProgram(): Command {
           dryRun: Boolean(opts.dryRun),
         };
         let report = await Orchestrator.analyze(path, analyzeOpts);
-        const fixOutcome = opts.fix ? await runAnalyzeFix(path, report, analyzeOpts, opts) : undefined;
+        const fixOutcome = opts.fix ? await runAnalyzeFix(path, report, analyzeOpts, { yes: opts.yes || opts.ci, json: opts.json, fixSource: Boolean(opts.fixSource) }) : undefined;
         if (fixOutcome) report = fixOutcome.report;
         const releaseCtx = {
           policy: report.release?.policy ?? parseReleasePolicy(undefined).policy,
@@ -255,6 +306,8 @@ export function buildProgram(): Command {
           process.stdout.write(renderJson(body));
         }
 
+        if (!opts.json && !failOnExplicit && !opts.ci) console.log(gateLine(gateSummary));
+
         if (shouldFail(gateSummary, failOn)) {
           const scope = opts.baseline ? 'new findings' : 'findings';
           logger.error(
@@ -283,6 +336,9 @@ export function buildProgram(): Command {
       });
     });
 
+  registerAgentInit(program);
+  registerVerify(program);
+
   program
     .command('report')
     .description('Re-run a scan and export the markdown report')
@@ -306,13 +362,15 @@ export function buildProgram(): Command {
       await guard(async () => {
         const root = await FileWalker.resolveRoot(path);
         const graph = await CodeParser.analyze(root);
-        const res = await initPolicy(root, graph.routes, { force: opts.force === true, print: opts.print === true });
+        const res = await runPolicyInit(root, graph.routes, { force: opts.force === true, print: opts.print === true });
         if (!res.written) {
           process.stdout.write(res.json);
+          logger.stderr(`Summary: ${res.summary}.`);
           return;
         }
         logger.success(`Wrote a DRAFT policy (${res.resources} resource(s), ${res.excluded} route(s) excluded) to ${res.file}.`);
-        logger.warn('Every access level is a guess from the route name. Review it, fill in identities (tokenEnv, params, objects), set "draft": false, then run `deployready analyze --active --dry-run` to see the matrix plan.');
+        logger.info(`Summary: ${res.summary}.`);
+        logger.warn('Each access level comes with a confidence and an evidence line (route names plus the data model). Review it, fill in identities (tokenEnv, params, objects), set "draft": false, then run `deployready analyze --active --dry-run` to see the matrix plan.');
       });
     });
 
@@ -469,6 +527,10 @@ export function buildProgram(): Command {
         });
       },
     );
+
+  registerDiff(program);
+  registerTelemetry(program);
+  registerFeedback(program);
 
   return program;
 }

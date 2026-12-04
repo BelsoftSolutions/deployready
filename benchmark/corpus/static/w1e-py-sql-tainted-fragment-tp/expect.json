@@ -1,0 +1,10 @@
+{
+  "description": "Python UPDATE built from a request-supplied column name is SQL injection",
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

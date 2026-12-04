@@ -1,0 +1,4 @@
+{
+  "description": "A random-looking literal assigned to a token variable in server code is reported",
+  "expected": [{ "rule": "possible-hardcoded-secret", "present": true, "file": "server/config.js" }]
+}

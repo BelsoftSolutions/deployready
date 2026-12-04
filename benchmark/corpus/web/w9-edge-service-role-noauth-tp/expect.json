@@ -1,0 +1,10 @@
+{
+  "description": "Edge Function writes with the service-role key and never authenticates the caller",
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": true,
+      "file": "supabase/functions/update-plan/index.ts"
+    }
+  ]
+}

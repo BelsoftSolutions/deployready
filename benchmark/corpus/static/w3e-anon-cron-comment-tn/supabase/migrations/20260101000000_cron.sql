@@ -1,0 +1,2 @@
+-- Authorization: caller must be authenticated and an Admin or Teacher
+select cron.schedule('digest', '0 6 * * *', $$ select net.http_post(url := 'https://kqzpxwvbnmlrtyhgfdsa.supabase.co/functions/v1/digest', headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtxenB4d3Zibm1scnR5aGdmZHNhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6MjAwMDAwMDAwMH0.Qm7Zk3Lp9Xc2Vb8Nt4Rw6Yd1Hf5Jg0Sa3Ue7Io2Pq4')) $$);

@@ -1,0 +1,8 @@
+{
+  "description": "The word token in a message is not a minted credential in the response: no token-vending finding",
+  "strict": true,
+  "expected": [
+    { "rule": "edge-function-token-vending", "present": false },
+    { "rule": "edge-function-no-auth", "present": true, "severity": "info" }
+  ]
+}

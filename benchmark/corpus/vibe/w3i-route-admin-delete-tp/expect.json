@@ -1,0 +1,11 @@
+{
+  "description": "w3i true positive: a route deletes rows picked by a request id through a service-role client and nothing checks the caller",
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": true,
+      "severity": "critical",
+      "file": "app/api/messages/delete/route.ts"
+    }
+  ]
+}

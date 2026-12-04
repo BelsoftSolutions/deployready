@@ -1,0 +1,13 @@
+{
+  "description": "Python UPDATE built from literal column fragments with bound values is not SQL injection",
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": false
+    },
+    {
+      "rule": "py-sql-fstring",
+      "present": false
+    }
+  ]
+}

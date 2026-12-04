@@ -1,0 +1,11 @@
+{
+  "description": "Route parameter interpolated into a WHERE clause; an unrelated allowlist does not help",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

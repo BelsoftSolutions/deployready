@@ -1,0 +1,1 @@
+{"description":"Deliberately broken before/audit schema is documentation: its permissive policy is info, not a warning or critical","strict":true,"expected":[{"rule":"rls-permissive-policy","present":false,"severity":"critical"},{"rule":"rls-permissive-policy","present":false,"severity":"warning"},{"rule":"rls-not-enabled","present":false}]}

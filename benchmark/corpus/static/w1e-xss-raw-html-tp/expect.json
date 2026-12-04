@@ -1,0 +1,9 @@
+{
+  "description": "Unsanitized HTML from a prop still reaches dangerouslySetInnerHTML",
+  "expected": [
+    {
+      "rule": "xss-sink",
+      "present": true
+    }
+  ]
+}

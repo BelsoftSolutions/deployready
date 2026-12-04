@@ -16,6 +16,11 @@ import { compareDrift, driftFindings, isDbUrl, maskDbUrl, readCatalog, withReadO
 import { replayMigrations } from '../analysis/postgres/model';
 import { loadRlsConfig } from '../analysis/postgres/config';
 import { DEFAULT_EXPOSED } from '../analysis/postgres/access';
+import { parseFunctionsToml } from './edgeFunctions';
+import { fetchHostedSnapshot, hostedFindings, hostedSkippedNote, resolveHostedToken, resolveProjectRef } from './advisors';
+import { fetchDeployedFunctions, findDeployedExport, jwtDriftFindings, readDeployedExport, type DeployedFunction } from './jwtDrift';
+import * as fsp from 'fs/promises';
+import * as nodePath from 'path';
 import type { CoverageState, Finding } from '../types';
 
 export interface SupabaseOptions {
@@ -34,6 +39,19 @@ export interface SupabaseOptions {
    * `true` to take it from $SUPABASE_DB_URL (`--supabase-db-url` without a value).
    */
   dbUrl?: string | boolean;
+  /**
+   * Edge Function JWT drift: a recorded export file (`--deployed-functions <file>`), or `true` to ask the Management API with the
+   * access token (SUPABASE_ACCESS_TOKEN). A `deployed-functions.json` in the project is used without any flag. No service-role key needed.
+   */
+  deployedFunctions?: string | boolean;
+  /** Hosted advisories (`--supabase-hosted`): auth settings, Postgres upgrade, security advisors via the Management API, read-only. */
+  hosted?: boolean;
+  /** Hosted project ref (`--project-ref`); otherwise taken from config.toml, the project URL or supabase/.temp. */
+  projectRef?: string;
+  /** NAME of the env var holding the access token (`--supabase-token-env`); the default is SUPABASE_ACCESS_TOKEN. */
+  tokenEnv?: string;
+  /** `--offline`: no network, so hosted checks are skipped. */
+  offline?: boolean;
 }
 
 export interface Credentials {
@@ -48,6 +66,8 @@ export interface SupabaseRunDeps {
   env?: NodeJS.ProcessEnv;
   transport?: Transport;
   managementTransport?: Transport;
+  /** Test hook: Management API origin (a loopback mock server). */
+  managementOrigin?: string;
   /** Asked once ownership is proven, before any data-plane request. */
   confirm?: (target: string, mode: string) => Promise<boolean>;
   /** Test hook: returns the live catalog instead of connecting with `pg`. */
@@ -72,6 +92,8 @@ export interface SupabaseRunResult {
   /** Drift check outcome: undefined when not requested. */
   drift?: { state: 'passed' | 'failed' | 'untested'; reason: string };
   driftFindings?: Finding[];
+  /** Edge Function verify_jwt drift outcome: undefined when not requested and no export file exists. */
+  jwtDrift?: { state: 'passed' | 'failed' | 'untested'; reason: string };
 }
 
 export const ENV = {
@@ -131,7 +153,14 @@ export async function runSupabase(
   } else if (env[ENV.dbUrl]) {
     notes.push(`${ENV.dbUrl} is set: pass --supabase-db-url to compare your migrations with the live database (read-only).`);
   }
+  const jd = await runJwtDriftStep(projectPath, opts, env, st, deps, notes);
+  if (jd) {
+    result.jwtDrift = jd.coverage;
+    result.driftFindings = [...(result.driftFindings ?? []), ...jd.findings];
+    if (jd.coverage.state === 'passed') result.detected = true;
+  }
   result.liveFindings.push(...(result.driftFindings ?? []));
+  if (opts.hosted) result.liveFindings.push(...(await runHostedStep(projectPath, opts, env, st, deps, notes)));
 
   if (!opts.live) {
     if (detected.url) {
@@ -260,6 +289,83 @@ async function runDriftStep(
   }
 }
 
+/** JWT drift: repo config.toml vs the deployed functions (Management API with an access token, or a recorded export). Never throws. */
+async function runJwtDriftStep(
+  projectPath: string,
+  opts: SupabaseOptions,
+  env: NodeJS.ProcessEnv,
+  st: StaticResult,
+  deps: SupabaseRunDeps,
+  notes: string[],
+): Promise<{ coverage: NonNullable<SupabaseRunResult['jwtDrift']>; findings: Finding[] } | undefined> {
+  const fileOpt = typeof opts.deployedFunctions === 'string' ? opts.deployedFunctions : undefined;
+  const exportFile = fileOpt ? nodePath.resolve(projectPath, fileOpt) : opts.deployedFunctions === true ? undefined : await findDeployedExport(projectPath);
+  if (!exportFile && opts.deployedFunctions !== true) return undefined;
+  const fail = (state: 'failed' | 'untested', reason: string): { coverage: NonNullable<SupabaseRunResult['jwtDrift']>; findings: Finding[] } => {
+    notes.push(`Supabase JWT drift check ${state === 'failed' ? 'failed' : 'skipped'}: ${reason}`);
+    return { coverage: { state, reason }, findings: [] };
+  };
+  let deployed: DeployedFunction[];
+  let origin: string;
+  try {
+    if (exportFile) {
+      deployed = await readDeployedExport(exportFile);
+      origin = `recorded export ${nodePath.basename(exportFile)}`;
+    } else {
+      const token = (opts.accessToken ?? env[ENV.accessToken] ?? '').trim();
+      if (!token) return fail('untested', `no access token (set ${ENV.accessToken} to a personal access token, or pass --deployed-functions <file> with a recorded export).`);
+      const url = opts.url ?? env[ENV.url] ?? st.detected.url;
+      let ref = url ? projectRefFromUrl(normalizeProjectUrl(url)) : undefined;
+      if (!ref) ref = (await fsp.readFile(nodePath.join(projectPath, 'supabase', '.temp', 'project-ref'), 'utf8').catch(() => '')).trim() || undefined;
+      if (!ref) return fail('untested', 'could not tell which hosted project to ask (no project URL or supabase/.temp/project-ref).');
+      deployed = await fetchDeployedFunctions(ref, token, { transport: deps.managementTransport, origin: deps.managementOrigin });
+      origin = `the Management API (project ${ref})`;
+    }
+    let toml = '';
+    let tomlRel = 'supabase/config.toml';
+    try {
+      toml = await fsp.readFile(nodePath.join(projectPath, 'supabase', 'config.toml'), 'utf8');
+    } catch {
+      tomlRel = 'supabase/config.toml';
+    }
+    const findings = jwtDriftFindings(tomlRel, parseFunctionsToml(toml), deployed, origin);
+    notes.push(`Supabase JWT drift check done against ${origin}: ${deployed.length} deployed function(s), ${findings.length} drifted. Read-only; no service-role key used.`);
+    return { coverage: { state: 'passed', reason: `verify_jwt of ${deployed.length} deployed function(s) from ${origin} compared with supabase/config.toml (no service-role key).` }, findings };
+  } catch (err) {
+    return fail('failed', redact((err as Error).message || 'could not read the deployed functions'));
+  }
+}
+
+/** Hosted advisories (opt-in). Never throws; without a token, a ref or a network it leaves one info note. */
+async function runHostedStep(
+  projectPath: string,
+  opts: SupabaseOptions,
+  env: NodeJS.ProcessEnv,
+  st: StaticResult,
+  deps: SupabaseRunDeps,
+  notes: string[],
+): Promise<Finding[]> {
+  const skip = (reason: string): Finding[] => {
+    notes.push(`Supabase hosted checks skipped: ${reason}`);
+    return [hostedSkippedNote(reason)];
+  };
+  if (opts.offline) return skip('--offline (they need the Supabase Management API).');
+  const { token, error } = resolveHostedToken(env, { tokenEnv: opts.tokenEnv, accessToken: opts.accessToken });
+  if (!token) return skip(error ?? 'no access token.');
+  try {
+    const ref = await resolveProjectRef(projectPath, opts.projectRef, opts.url ?? st.detected.url, env[ENV.url]);
+    if (!ref) return skip('could not tell which hosted project to ask (pass --project-ref, or keep the project URL or supabase/.temp/project-ref in the project).');
+    const source = `The Management API (project ${ref})`;
+    const snap = await fetchHostedSnapshot(ref, token, { transport: deps.managementTransport, origin: deps.managementOrigin });
+    const findings = hostedFindings(snap, source);
+    const missing = snap.unavailable.map((u) => `${u.endpoint}: ${u.reason}`);
+    notes.push(`Supabase hosted checks done against project ${ref}: ${findings.length} advisory finding(s).${missing.length ? ` Not readable: ${missing.join('; ')}.` : ''} Read-only; no service-role key used.`);
+    return findings;
+  } catch (err) {
+    return skip(redact((err as Error).message || 'the Management API could not be read.'));
+  }
+}
+
 /** Orchestrator hook: runs the module with terminal prompts and logging. Never throws. */
 export async function supabaseStep(
   projectPath: string,
@@ -321,7 +427,7 @@ export function supabaseCoverage(res: SupabaseRunResult, liveRequested: boolean,
     ? { state: 'passed', reason: `Supabase migrations and client usage checked statically.${edgeText}${missing}` }
     : { state: 'not-applicable', reason: 'No Supabase project detected.' };
   if (edge?.error) stat = { state: 'failed', reason: `Edge Function check errored: ${redact(edge.error)}` };
-  const drift: SupabaseCoverage['drift'] = !driftRequested
+  const drift: SupabaseCoverage['drift'] = res.jwtDrift ? combineDrift(res, driftRequested) : !driftRequested
     ? res.detected
       ? { state: 'untested', reason: 'Opt-in (--supabase-db-url); not run.' }
       : { state: 'not-applicable', reason: 'No Supabase project detected.' }
@@ -340,4 +446,15 @@ export function supabaseCoverage(res: SupabaseRunResult, liveRequested: boolean,
     live = { state: 'untested', reason: why, requested: true };
   }
   return { static: stat, live, drift };
+}
+
+/** Drift area when the Edge Function JWT drift ran (alone, or next to the database drift check). Honest about what did not run. */
+function combineDrift(res: SupabaseRunResult, dbRequested: boolean): SupabaseCoverage['drift'] {
+  const jwt = res.jwtDrift!;
+  if (!dbRequested) {
+    return { state: jwt.state, reason: `${jwt.reason} Schema drift (migrations vs live database) not run: opt-in with --supabase-db-url.`, requested: true };
+  }
+  const db = res.drift ?? { state: 'untested' as const, reason: 'Drift check did not run.' };
+  const state = [jwt.state, db.state].includes('failed') ? 'failed' : [jwt.state, db.state].includes('untested') ? 'untested' : 'passed';
+  return { state, reason: `${db.reason} ${jwt.reason}`, requested: true };
 }

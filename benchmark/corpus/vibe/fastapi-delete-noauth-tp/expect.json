@@ -19,7 +19,7 @@
       "rule": "missing-auth-route",
       "present": true,
       "file": "main.py",
-      "severity": "critical"
+      "severity": "warning"
     }
   ]
 }

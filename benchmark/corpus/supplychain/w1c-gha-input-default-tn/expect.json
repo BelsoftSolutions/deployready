@@ -1,0 +1,16 @@
+{
+  "description": "workflow_dispatch input with a literal default",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "gha-script-injection",
+      "present": false,
+      "severity": "critical"
+    },
+    {
+      "rule": "gha-script-injection",
+      "present": false,
+      "severity": "warning"
+    }
+  ]
+}

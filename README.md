@@ -48,6 +48,8 @@ Run `npx deployready@latest` with no arguments to open the guided interactive se
 - Supply chain and deployment: GitHub Actions (`pull_request_target` checking out PR code, `${{ github.event.* }}` script injection, unpinned third-party actions in workflows that hold secrets, `write-all` permissions), Dockerfiles (running as root, secrets in `ENV`/`ARG`, `curl | sh`), compose (privileged, host network, Docker socket), dependency advisories (npm/pnpm audit, OSV-Scanner, pip-audit), optional Trivy/Checkov for IaC, and a CycloneDX SBOM (`deployready sbom`).
 - Live checks against your app on localhost: auth bypass, exposed admin routes, secrets in responses, CORS, security headers, rate limiting.
 - Opt-in active (authenticated) tests with your test users' tokens: IDOR, forged/unverified JWTs, privilege escalation, admin routes a normal user can reach, list endpoints that return another user's records, and a full role/permission matrix from a policy ([docs/AUTHZ.md](docs/AUTHZ.md)).
+- Secrets in git history (a secret removed from the current files but still in a past commit; the finding names the commit, never the value), committed `.env` files with the secret types named, secrets returned from a handler (`secret.slice(0, 8)` in a response), and reflected XSS where request data is written into an HTML response. `--no-history` or `DEPLOYREADY_HISTORY=0` turns the history scan off.
+- Supabase Edge Functions callable with the public anon key: functions that use secrets or the service role and check no caller, token-vending functions that hand an access token to anyone, public functions that are properly token-gated (reported as info), and `verify_jwt` drift between `config.toml` and the deployed functions (`--deployed-functions`, [docs/SUPABASE-JWT-DRIFT.md](docs/SUPABASE-JWT-DRIFT.md)).
 - Opt-in live Supabase checks, described below.
 - Firebase security rules (static only): open or test-mode Firestore/Storage/Realtime Database rules, sign-in-only rules on user-owned paths, and committed service account keys. See [`docs/FIREBASE.md`](docs/FIREBASE.md).
 
@@ -60,7 +62,11 @@ Run `npx deployready@latest` with no arguments to open the guided interactive se
 - Supabase checks are read-only, so write exposure (INSERT/UPDATE/DELETE policies) is not tested.
 - Firebase checks read the rules files in your repo only. They do not connect to Firebase, so deployed rules and Auth settings are not verified. The public web config `apiKey` is not flagged.
 
-Test coverage numbers are in [`docs/COVERAGE.md`](docs/COVERAGE.md).
+The limits in full: [`docs/WHAT-WE-DONT-CHECK.md`](docs/WHAT-WE-DONT-CHECK.md). Test coverage numbers are in [`docs/COVERAGE.md`](docs/COVERAGE.md).
+
+### New rules in 0.8.0
+
+`secret-in-git-history`, `secret-prefix-leak`, `edge-function-token-vending`, `edge-function-token-gated`, `supabase-jwt-drift`, reflected `xss-sink` (request data into an HTML response), `path-traversal`, `supabase-filter-injection`, `rls-self-update-privileged-column`, `payment-marking-rpc-open`, and IDOR on server actions. Each ships with vulnerable and safe twin cases in the benchmark corpus.
 
 ## Score badge
 
@@ -125,11 +131,19 @@ npx deployready@latest config                            # show the active confi
 | Flag | Effect |
 |---|---|
 | `-y, --yes` | auto-approve prompts (non-interactive). Does **not** approve sending data to an external AI provider: see `--allow-external-ai` |
-| `--fix` | apply the safe deterministic fixes (backed up), re-scan, and report the new score; works with `--json` and `--fail-on` (asks once unless `--yes`/`--json`) |
+| `--ci` | pipeline preset: non-interactive and `--fail-on critical` (see [docs/CI.md](docs/CI.md)) |
+| `--fix` | apply the safe deterministic fixes (backed up), re-scan, and report the new score; says "Fixed" only for findings the re-scan no longer reports; works with `--json` and `--fail-on` (asks once unless `--yes`/`--json`) |
+| `--fix-source` | with `--fix`: also let the line fixers rewrite application source (weak hash, TLS off, ...); off by default |
+| `--no-history` | skip the git-history secret scan (same as `DEPLOYREADY_HISTORY=0`) |
+| `--deployed-functions [file]` | compare `supabase/config.toml` `verify_jwt` with the deployed Edge Functions, using a read-only `SUPABASE_ACCESS_TOKEN` or a recorded export ([docs/SUPABASE-JWT-DRIFT.md](docs/SUPABASE-JWT-DRIFT.md)) |
+| `--supabase-hosted` | read-only hosted-project advisories via the Management API: leaked-password protection, OTP expiry, password policy, email confirmation, Postgres upgrade, security advisors. Token from `$SUPABASE_ACCESS_TOKEN` or the variable named by `--supabase-token-env`; `--project-ref` if it cannot be found ([docs/SUPABASE-HOSTED-CHECKS.md](docs/SUPABASE-HOSTED-CHECKS.md)) |
 | `--no-dynamic` | skip live localhost testing |
 | `--url <url>` | where your app runs for the live scan, e.g. `http://127.0.0.1:5173` (loopback only; default: the first app found on the configured ports) |
 | `--exclude <glob>` | skip paths (gitignore-style, repeatable), e.g. `--exclude 'fixtures/**'`; also `"exclude": [...]` in `.deployready.json`. The count is shown in coverage |
 | `--no-ai` | skip AI analysis (local results only) |
+| `--ai-base-url <url>`, `--ai-api-key-env <NAME>`, `--ai-model <name>` | use any OpenAI-compatible endpoint (`https://host/v1`; `http` only on loopback). The key is read from the environment variable you name, never from a flag ([docs/AI-PRIVACY.md](docs/AI-PRIVACY.md)) |
+| `--ollama-host <host[:port]>` | Ollama host (also `OLLAMA_HOST`); a non-loopback host counts as an external send |
+| `--ai-review-snippets` | opt in to sending one **redacted** flagged line per finding to the AI model. Off by default: only metadata (rule ids, paths, severities, no code) is sent. A one-line notice says what is sent |
 | `--allow-external-ai` | allow sending the redacted findings report to an external AI provider (Claude/OpenAI API or the claude/codex CLI) without a prompt. Needed for AI in `--yes`/`--json`/CI runs; without it those runs skip AI and record it as untested coverage. Same as `"allowExternalAi": true` in config. Ollama (local) needs no consent |
 | `--aggressive` | enable aggressive tests (rate-limit burst) |
 | `--no-deps` / `--offline` | skip dependency-audit engines / skip every engine that uses the network |
@@ -137,7 +151,7 @@ npx deployready@latest config                            # show the active confi
 | `--export` | write `deployready-report.md` |
 | `--html` / `--open` | write an HTML dashboard / and open it in your browser |
 | `--json` | print a machine-readable JSON report (implies `--yes`) |
-| `--fail-on <severity>` | exit non-zero if findings at/above `critical \| warning \| info \| none` exist |
+| `--fail-on <severity>` | exit non-zero if findings at/above `critical \| warning \| info \| none` exist. Default: `critical` with `--ci`, `--json` or `--sarif`; `--fail-on none` opts out |
 | `--fail-on-release-state <state>` | exit `2` if the [release state](#score-and-release-state) is at or worse than `ready-with-accepted-risks \| review-required \| not-ready \| insufficient-evidence`; exit `3` when it is `insufficient-evidence` |
 | `--baseline <file>` | gate only on findings **not** in the baseline file (existing issues are grandfathered) |
 | `--strict-baseline` | with `--baseline`, also fail on stale suppressions (entries with no matching finding) |
@@ -150,6 +164,10 @@ npx deployready@latest config                            # show the active confi
 | `--safety-level <level>` | active-scan safety level: `passive`, `read-only` (default), `controlled-active` (adds the write-route probe), `stateful` (needs a disposable target) |
 | `--dry-run` | list the active requests (or the authorization-matrix plan) that would be sent, without sending any |
 | `-v, --verbose` | verbose debug output |
+
+**CI default:** in CI mode (`--ci`, `--json`, `--sarif`) the gate fails on `critical` unless you pass `--fail-on`; a plain interactive run still exits `0` and prints a `Gate` line. Details, SARIF and a GitHub Action example are in [docs/CI.md](docs/CI.md).
+
+**Critical means proven.** A static finding is `critical` only when the finding itself shows the exploitable condition or the rule has earned it on reviewed real apps ([docs/CRITICAL-TIER.md](docs/CRITICAL-TIER.md)). Heuristic matches that would have been critical are reported as warnings and carry `wouldBe: "critical"` in `--json`, so you can see what the scanner suspected without it failing your pipeline.
 
 **CI gate:** exit codes are `0` (clean), `2` (gate failed), `1` (tool error), and `3` (insufficient evidence: a required check errored or did not run; only with `--fail-on-release-state`). Without `--fail-on-release-state` the exit codes are exactly as before. When both gates fail, `--fail-on` wins (`2`).
 
@@ -210,7 +228,7 @@ Baseline v2 (diff-friendly, sorted JSON, safe to commit) identifies a finding by
 permissions: { contents: read, security-events: write, pull-requests: write }
 steps:
   - uses: actions/checkout@v4
-  - uses: BelsoftSolutions/deployready@v0.7.1
+  - uses: BelsoftSolutions/deployready@v0.8.0
     with: { fail-on: critical }
 ```
 
@@ -223,7 +241,7 @@ npx deployready@latest analyze . --no-ai --no-dynamic --fix --yes         # appl
 npx deployready@latest analyze . --no-ai --no-dynamic --fix --json --fail-on critical
 ```
 
-`--fix` only applies deterministic fixes (for example adding `.env` to `.gitignore`, or swapping a weak hash for SHA-256). Every change is backed up first. With `--json`, the report gains a `fix` block (`applied`, `skipped`, `scoreBefore`, `scoreAfter`) and `--fail-on` gates on the post-fix result.
+`--fix` applies safe deterministic fixes (for example untracking `.env` files and adding them to `.gitignore`). Every change is backed up first, the project is re-scanned, and a fix is reported as **Fixed** only when the re-scan no longer reports the finding; otherwise it says what is still open. Rewriting application source (swapping a weak hash for SHA-256, turning TLS verification back on) needs `--fix-source`. Fixing a committed secret still means rotating it and purging history; `--fix` cannot do that for you. With `--json`, the report gains a `fix` block (`applied`, `skipped`, `scoreBefore`, `scoreAfter`) and `--fail-on` gates on the post-fix result.
 
 ## Use it from your coding agent (MCP)
 
@@ -402,7 +420,8 @@ DeployReady works fully offline with no AI. To enable deeper analysis, configure
 |---|---|
 | Claude API (Anthropic) | Set `ANTHROPIC_API_KEY` or store via `init`. Default: `claude-sonnet-4-6`. |
 | OpenAI API | Set `OPENAI_API_KEY` or store via `init`. |
-| Ollama (local) | Fully offline, no key — nothing leaves your machine. |
+| OpenAI-compatible endpoint | `--ai-base-url https://host/v1` with `--ai-api-key-env NAME` and `--ai-model`: vLLM, LM Studio, OpenRouter, a company gateway. A loopback URL stays local. |
+| Ollama (local) | Fully offline, no key — nothing leaves your machine. `--ollama-host` / `OLLAMA_HOST` can point at another machine (then it counts as external). |
 | Claude (CLI login) | Uses your own installed `claude` CLI and **your own Claude plan** — no API key. See below. |
 | Codex (CLI login) | Uses your own installed `codex` CLI and **your own ChatGPT/OpenAI plan** — no API key. See below. |
 
@@ -417,6 +436,8 @@ Choose these in `init` (or in the interactive menu under "Set up or change the A
 - AI findings stay marked unverified and never change your score or the CI gate.
 - **Codex can be switched off.** To disable the Codex provider, set `"codexEnabled": false` in `~/.deployready/config.json`; it then refuses to run and sends nothing. The Claude provider has no such switch.
 - These providers are meant for interactive, local use. Each call uses your own plan allowance.
+
+By default only findings metadata is sent (rule ids, titles, file paths, severities; no code). `--ai-review-snippets` is an opt-in that also sends one redacted line per flagged finding (secrets, emails, JWTs and long random strings replaced); findings about secrets and `.env` files never send a line. A one-line notice prints exactly what is sent. Details: [docs/AI-PRIVACY.md](docs/AI-PRIVACY.md).
 
 ## Security & privacy
 

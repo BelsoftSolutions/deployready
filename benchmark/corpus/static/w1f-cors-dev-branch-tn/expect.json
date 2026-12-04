@@ -1,0 +1,10 @@
+{
+  "description": "Origin reflection that only runs in the development branch",
+  "expected": [
+    {
+      "rule": "cors-reflected-origin",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "A Mongoose lookup behind a zod-validated body",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "nosql-injection",
+      "present": false
+    }
+  ]
+}

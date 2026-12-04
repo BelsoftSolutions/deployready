@@ -1,0 +1,1 @@
+{"description":"Handler returns the first characters of an env secret","expected":[{"rule":"secret-prefix-leak","present":true,"file":"server.js"}]}

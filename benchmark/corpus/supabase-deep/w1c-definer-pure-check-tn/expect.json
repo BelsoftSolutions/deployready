@@ -1,0 +1,16 @@
+{
+  "description": "SECURITY DEFINER function that only computes on its argument",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-exposed",
+      "present": false,
+      "severity": "warning"
+    },
+    {
+      "rule": "security-definer-exposed",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

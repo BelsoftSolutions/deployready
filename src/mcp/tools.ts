@@ -23,6 +23,8 @@ import type { Readiness } from './readiness';
 import type { CoverageArea, Finding, Proof, ReleaseAssessment, ScanReport } from '../types';
 import { SCORE_DISCLAIMER, withRelease } from '../core/releaseState';
 import { redact, redactDeep } from '../utils/redact';
+import { contextFromReport, explainFinding } from '../analysis/explain';
+import type { ExplainContext } from '../analysis/explain';
 import { confinePath, realRoot } from './paths';
 import { supabaseCheck } from './supabase';
 import type { SupabaseCheckResult } from './supabase';
@@ -54,6 +56,8 @@ export interface FindingSummary {
   evidence?: string;
   proof?: Finding['proof'];
   note?: boolean;
+  /** One plain-English sentence on the concrete consequence (0.8.0). */
+  whatCanHappen?: string;
 }
 
 export interface ScanResult extends Readiness {
@@ -144,7 +148,7 @@ export class DeployReadyTools {
       target: entry.target,
       dynamic: entry.dynamic,
       ...assess(entry.report.findings),
-      findings: entry.report.findings.map(summarize),
+      findings: entry.report.findings.map((f) => summarize(f, contextFromReport(entry.report))),
       hint: next,
       dataNotice: DATA_NOTICE,
     };
@@ -175,13 +179,16 @@ export class DeployReadyTools {
   private async getFindingRaw(args: { id: string; path?: string }): Promise<Record<string, unknown>> {
     const { entry, finding } = this.find(args.id, args.path);
     const out: Record<string, unknown> = {
-      ...summarize(finding),
+      ...summarize(finding, contextFromReport(entry.report)),
+      whatCanHappen: explainFinding(finding, contextFromReport(entry.report)).whatCanHappen,
+      verify: explainFinding(finding, contextFromReport(entry.report)).verify,
       dataNotice: DATA_NOTICE,
       category: finding.category,
       description: finding.description,
       fixPrompt: buildFixPrompt(finding),
       fix: {
         recommendation: finding.recommendation,
+        steps: explainFinding(finding, contextFromReport(entry.report)).fix,
         owasp: finding.owasp,
         cwe: finding.cwe,
         deterministicFixAvailable: FixManager.autoFixable(finding),
@@ -238,6 +245,113 @@ export class DeployReadyTools {
     return redactDeep({ id: finding.id, status: res.status, detail: res.detail, ...(res.proof ? { proof: res.proof } : {}) });
   }
 
+  /** Plain-English explanation of one finding from scan: what can happen, fix steps, how to verify. No writes. */
+  async explain(args: { finding_id?: string; id?: string; path?: string }): Promise<Record<string, unknown>> {
+    const id = args.finding_id ?? args.id;
+    if (!id) throw new Error('finding_id is required. Call scan to list ids.');
+    const { entry, finding } = this.find(id, args.path);
+    const ex = explainFinding(finding, contextFromReport(entry.report));
+    return redactDeep({
+      id: finding.id,
+      rule: finding.rule,
+      severity: finding.severity,
+      title: finding.title,
+      location: finding.file ? `${finding.file}${finding.line ? `:${finding.line}` : ''}` : finding.endpoint,
+      whatCanHappen: ex.whatCanHappen,
+      fix: ex.fix,
+      verify: ex.verify,
+      verifyTool: `verify with id "${finding.id}"`,
+      ...(finding.evidence ? { untrusted_evidence: fence(finding.evidence.slice(0, EVIDENCE_MAX)) } : {}),
+      dataNotice: DATA_NOTICE,
+    });
+  }
+
+  /** Ordered fix plan from the latest scan: criticals first, then by file. Reads only; writes nothing. */
+  async planFixes(args: { path?: string } = {}): Promise<Record<string, unknown>> {
+    const target = this.resolve(args.path);
+    const entry = this.cache.get(target);
+    if (!entry) throw new Error('No scan yet for this path. Call scan first.');
+    const rank: Record<string, number> = { critical: 0, warning: 1, info: 2 };
+    const open = entry.report.findings
+      .filter((f) => !isNonScored(f))
+      .sort(
+        (a, b) =>
+          (rank[a.severity] ?? 3) - (rank[b.severity] ?? 3) ||
+          (a.file ?? a.endpoint ?? '').localeCompare(b.file ?? b.endpoint ?? '') ||
+          (a.line ?? 0) - (b.line ?? 0),
+      );
+    const ctx = contextFromReport(entry.report);
+    const steps = open.map((f, i) => {
+      const ex = explainFinding(f, ctx);
+      return {
+        order: i + 1,
+        id: f.id,
+        rule: f.rule,
+        severity: f.severity,
+        title: f.title,
+        file: f.file ?? f.endpoint,
+        line: f.line,
+        whatCanHappen: ex.whatCanHappen,
+        fix: ex.fix,
+        verify: `Call verify with id "${f.id}" (CLI: deployready verify ${f.id})`,
+      };
+    });
+    const files = [...new Set(steps.map((s) => s.file).filter((x): x is string => !!x))].map((file) => ({
+      file,
+      ids: steps.filter((s) => s.file === file).map((s) => s.id),
+    }));
+    return redactDeep({
+      target,
+      total: steps.length,
+      critical: steps.filter((s) => s.severity === 'critical').length,
+      steps,
+      files,
+      next: steps.length ? 'Fix in this order, calling verify after each fix. Finish with score.' : 'Nothing to fix. Call score to confirm.',
+      dataNotice: DATA_NOTICE,
+    });
+  }
+
+  /** Re-scan once and report fixed / still-present / inconclusive for every finding id scan returned earlier. */
+  async verifyAll(args: { path?: string } = {}): Promise<Record<string, unknown>> {
+    const target = this.resolve(args.path);
+    const before = this.cache.get(target);
+    if (!before) throw new Error('No scan yet for this path. Call scan first.');
+    const previous = [...before.known.values()].filter((f) => !isNonScored(f));
+    const entry = await this.runScan(target, before.dynamic);
+    const fresh = entry.report.findings;
+    const results = previous.map((f) => {
+      let status: string;
+      let detail: string | undefined;
+      const stillThere =
+        fresh.some((g) => g.id === f.id) ||
+        (f.source === 'static' && fresh.some((g) => g.rule === f.rule && g.file === f.file && (f.evidence ? g.evidence === f.evidence : true)));
+      if (stillThere) {
+        status = 'still-present';
+      } else if (f.source === 'static') {
+        status = 'fixed';
+      } else if (!before.dynamic || !this.profile.allowLive) {
+        status = 'inconclusive';
+        detail = 'Live finding: a static re-scan cannot prove it is fixed. Use verify with --allow-live.';
+      } else {
+        status = 'fixed';
+        detail = 'No longer reported by the live re-scan.';
+      }
+      entry.verified.set(f.id, status);
+      return { id: f.id, rule: f.rule, severity: f.severity, file: f.file ?? f.endpoint, line: f.line, status, ...(detail ? { detail } : {}) };
+    });
+    const count = (s: string) => results.filter((r) => r.status === s).length;
+    return redactDeep({
+      target,
+      total: results.length,
+      fixed: count('fixed'),
+      stillPresent: count('still-present'),
+      inconclusive: count('inconclusive'),
+      results,
+      ...assess(fresh),
+      note: 'Static fixes are proven by a fresh scan; only claim a fix when its status is fixed. New findings from this re-scan are not listed here; call scan to see them.',
+    });
+  }
+
   async score(args: { path?: string } = {}): Promise<
     Readiness & {
       target: string;
@@ -269,7 +383,7 @@ export class DeployReadyTools {
     return {
       target,
       ...assess(report.findings),
-      openCritical: report.findings.filter((f) => !isNonScored(f) && f.severity === 'critical').map(summarize),
+      openCritical: report.findings.filter((f) => !isNonScored(f) && f.severity === 'critical').map((f) => summarize(f, contextFromReport(report))),
       ...(report.release ? { release: report.release, releaseLine: report.release.line } : {}),
       ...(report.coverage ? { coverage: report.coverage } : {}),
       scoreNote: SCORE_DISCLAIMER,
@@ -277,7 +391,7 @@ export class DeployReadyTools {
   }
 }
 
-function summarize(f: Finding): FindingSummary {
+function summarize(f: Finding, ctx?: ExplainContext): FindingSummary {
   const ev = f.evidence && f.evidence.length > EVIDENCE_MAX ? f.evidence.slice(0, EVIDENCE_MAX) + '…' : f.evidence;
   return redactDeep({
     id: f.id,
@@ -291,7 +405,12 @@ function summarize(f: Finding): FindingSummary {
     evidence: ev,
     proof: f.proof,
     note: f.note ? true : undefined,
+    whatCanHappen: f.note ? undefined : explainFinding(f, ctx).whatCanHappen,
   });
+}
+
+function fence(text: string): string {
+  return `${BEGIN}\n${redact(text)}\n${END}`;
 }
 
 /** Whole file (secrets redacted, line count preserved), numbered, with the finding's line marked `>`. */

@@ -1,0 +1,16 @@
+{
+  "description": "SECURITY DEFINER function that checks article ownership before reading is not a critical RLS bypass",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": false,
+      "severity": "critical"
+    },
+    {
+      "rule": "security-definer-exposed",
+      "present": true,
+      "severity": "info"
+    }
+  ]
+}

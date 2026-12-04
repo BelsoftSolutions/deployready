@@ -19,20 +19,21 @@ const scan = async (files: Record<string, string>): Promise<Finding[]> => Vulner
 const authFindings = async (files: Record<string, string>) => (await scan(files)).filter((f) => f.rule === 'missing-auth-route');
 
 describe('missing-auth-route', () => {
-  it('flags an unguarded Express DELETE and admin route as critical', async () => {
+  it('flags an unguarded Express DELETE and admin route as a warning (an auth model exists elsewhere)', async () => {
     const f = await authFindings({
       'server.js': [
         "const app = require('express')();",
         "app.get('/api/products', (req, res) => res.json([]));",
-        "app.get('/api/admin/users', (req, res) => res.json([]));",
-        "app.delete('/api/items/:id', (req, res) => res.json({ ok: true }));",
+        "app.get('/api/admin/users', (req, res) => db.query('select * from users').then((r) => res.json(r)));",
+        "app.delete('/api/items/:id', (req, res) => db.items.delete(req.params.id).then(() => res.json({ ok: true })));",
+        "app.get('/api/me', requireAuth, (req, res) => res.json(req.user));",
       ].join('\n'),
     });
     expect(f.map((x) => [x.line, x.severity])).toEqual([
-      [3, 'critical'],
-      [4, 'critical'],
+      [3, 'warning'],
+      [4, 'warning'],
     ]);
-    expect(f[1]!.title).toMatch(/no auth check/);
+    expect(f[1]!.title).toMatch(/no sign-in check/);
     expect(f[1]!.description).toContain('DELETE /api/items/:id');
   });
 
@@ -83,7 +84,7 @@ describe('missing-auth-route', () => {
         '    return user',
       ].join('\n'),
     });
-    expect(f.map((x) => [x.file, x.line, x.severity])).toEqual([['main.py', 3, 'critical']]);
+    expect(f.map((x) => [x.file, x.line, x.severity])).toEqual([['main.py', 3, 'warning']]);
   });
 
   it('warns on POST/PUT/PATCH only when the project uses auth, and skips public-by-design paths', async () => {

@@ -1,0 +1,10 @@
+{
+  "description": "w3i hard negative: documented AWS example keys in a usage comment, a URL slug that starts like a key, a sample JWT that is not a service-role key, a placeholder DB password: none is a critical hardcoded secret",
+  "expected": [
+    {
+      "rule": "hardcoded-secret",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

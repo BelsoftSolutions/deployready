@@ -1,0 +1,1 @@
+{"description":"Boolean configured flag, short commit sha","expected":[{"rule":"secret-prefix-leak","present":false}]}

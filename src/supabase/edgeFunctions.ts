@@ -17,6 +17,9 @@
 import * as path from 'path';
 import { makeFinding } from '../utils/finding';
 import type { Finding } from '../types';
+import { comparesSecretEnv } from '../analysis/vuln/secretCompare';
+import { detectGuards, edgeAuthVerdict } from '../analysis/vuln/edgeAuth';
+import { edgeAuthFinding } from '../analysis/vuln/edgeFn';
 
 export interface EdgeSourceFile {
   relPath: string;
@@ -76,10 +79,18 @@ const SIGNATURE_RE =
 const SECRET_COMPARE_RE =
   /(?:headers\.get\([^)]*\)|\b\w*(?:secret|token|key)\w*)\s*[!=]==?\s*(?:Deno\.env\.get|process\.env)|(?:Deno\.env\.get\([^)]*\)|process\.env\.\w+)\s*[!=]==?\s*(?:req\.headers\.get|\w*(?:secret|token|key))/i;
 /** Flows that must work without a session: sign-up, password reset, OAuth callback, unsubscribe link, email confirm. */
-const PUBLIC_FLOW_NAME_RE = /(?:^|[-_])(?:sign-?up|register|login|sign-?in|password|reset|forgot|unsubscribe|verify|confirm|oauth|callback|magic-?link|invite|accept)(?:$|[-_])/i;
+const PUBLIC_FLOW_NAME_RE = /(?:^|[-_])(?:sign-?up|register|login|sign-?in|password|reset|forgot|unsubscribe|verify|confirm|oauth|callback|magic-?link|invite|accept|coupon|promo|voucher|guest|checkout|order|cart|booking|quote|waitlist|subscribe|newsletter|contact)(?:$|[-_])/i;
 /** ... that read the one-time value the flow is built on (OAuth state/code, an emailed token, an OTP, the email). */
 const ONE_TIME_INPUT_RE =
   /searchParams\.get\(\s*['"`](?:state|token|code|otp|email)['"`]|\{[^}]*\b(?:state|token|code|otp|email)\b[^}]*\}\s*=\s*(?:await\s+)?(?:req|request)\.json\s*\(/;
+/** Guest-facing commerce flows (no account yet): a warning, not a critical, when nothing proves intent. Login / sign-up stay critical. */
+const GUEST_FLOW_NAME_RE = /(?:^|[-_])(?:coupon|promo|voucher|guest|checkout|order|cart|booking|quote|waitlist|subscribe|newsletter|contact)(?:$|[-_])/i;
+/** Functions that are public endpoints by their very name: OAuth callbacks, unsubscribe links, webhooks. */
+const HARD_PUBLIC_NAME_RE = /(?:^|[-_])(?:unsubscribe|webhook|webhooks|public)(?:$|[-_])/i;
+/** An opaque one-time value (OAuth state, emailed token, OTP) read from the request: the request is only useful with a value the server issued. */
+const OPAQUE_TOKEN_INPUT_RE = /searchParams\.get\(\s*['"`](?:state|token|code|otp)['"`]/;
+/** ... or the function limits how often one caller can use it. */
+const RATE_LIMIT_RE = /rate[-_ ]?limit|ratelimit|too many requests|\b429\b|\bthrottle/i;
 const FORWARDS_AUTH_RE = /headers\.get\(\s*['"`]authorization['"`]\s*\)/i;
 
 function lineOf(source: string, re: RegExp): number {
@@ -123,21 +134,29 @@ export function analyzeEdgeFunctions(tomlRelPath: string, configs: FunctionConfi
     const all = srcs.map((s) => s.source).join('\n');
     const service = SERVICE_ROLE_RE.test(all);
     const db = DB_ACCESS_RE.test(all);
-    if (!service && !db) continue;
-    if (USER_CHECK_RE.test(all) || SIGNATURE_RE.test(all) || SECRET_COMPARE_RE.test(all)) continue;
+    const verdict = edgeAuthVerdict(cfg.name, all, false);
+    const publicNote = ` ${tomlRelPath}:${cfg.line} sets verify_jwt = false for "${cfg.name}", so the Supabase gateway does not even require a JWT.`;
+    if (verdict) {
+      // Same verdict as the file-level check (the anon key passes verify_jwt = true, so the config value does not change it).
+      const entryLine = lineOf(entry.source, verdict.service ? /SERVICE_ROLE|serviceRole|service_role|SUPABASE_SERVICE_KEY|SUPABASE_SECRET_KEY|\bsb_secret_|supabaseAdmin\b|createAdminClient/ : /Deno\.env\.get|process\.env/);
+      res.findings.push(
+        edgeAuthFinding(cfg.name, entry.relPath, entryLine, entry.source.split('\n')[entryLine - 1]?.trim().slice(0, 140), verdict, false, publicNote + (verdict.publicFlow ? ` "${cfg.name}" looks like a public flow (sign-up, OAuth / email link, coupon or guest checkout), which has to work without a session, so this is a review item: check that the state, token or code it reads is verified server-side (looked up, unexpired, single-use, or signed) before the service-role client acts on it, and that it is rate limited.` : '')),
+      );
+      continue;
+    }
+    if (service || !db) continue;
+    if (USER_CHECK_RE.test(all) || SIGNATURE_RE.test(all) || SECRET_COMPARE_RE.test(all) || comparesSecretEnv(all) || detectGuards(all).any) continue;
     // Anon key + the caller's own JWT forwarded to the client: Postgres still applies RLS as the caller.
-    if (!service && FORWARDS_AUTH_RE.test(all)) continue;
+    if (FORWARDS_AUTH_RE.test(all)) continue;
     const writes = WRITE_RE.test(all);
-    const line = lineOf(entry.source, service ? SERVICE_ROLE_RE : DB_ACCESS_RE);
-    const publicFlow = PUBLIC_FLOW_NAME_RE.test(cfg.name) && ONE_TIME_INPUT_RE.test(all);
+    const line = lineOf(entry.source, DB_ACCESS_RE);
     const url = `https://<project-ref>.supabase.co/functions/v1/${cfg.name}`;
     res.findings.push(
       makeFinding({
         rule: 'edge-function-no-auth',
-        title: service
-          ? `Edge Function "${cfg.name}" uses the service-role key with JWT verification off and no auth check`
-          : `Edge Function "${cfg.name}" reads or writes data with JWT verification off and no auth check`,
-        severity: service && !publicFlow ? 'critical' : 'warning',
+        title: `Edge Function "${cfg.name}" reads or writes data with JWT verification off and no auth check`,
+        // No service-role client: at worst it reads or writes what RLS lets the anon key.
+        severity: writes && !HARD_PUBLIC_NAME_RE.test(cfg.name) && !OPAQUE_TOKEN_INPUT_RE.test(all) ? 'warning' : 'info',
         category: 'security',
         source: 'static',
         file: entry.relPath,
@@ -145,16 +164,11 @@ export function analyzeEdgeFunctions(tomlRelPath: string, configs: FunctionConfi
         owasp: 'A07:2025',
         cwe: 'CWE-306',
         description:
-          `Anyone on the internet can call ${url} without signing in and the function will ${writes ? 'change' : 'read'} your data${service ? ' with the service-role key, which bypasses every RLS policy' : ''}. ` +
+          `Anyone on the internet can call ${url} without signing in and the function will ${writes ? 'change' : 'read'} your data. ` +
           `${tomlRelPath}:${cfg.line} sets verify_jwt = false for "${cfg.name}", so the Supabase gateway no longer requires a valid JWT, and the code never authenticates the request ` +
-          '(no supabase.auth.getUser() / JWT verification, no webhook signature check, no shared-secret compare).' +
-          (publicFlow
-            ? ` "${cfg.name}" looks like a sign-up / OAuth / email-link flow, which has to work without a session, so this is a review item rather than a critical: check that the state, token or code it reads is verified server-side (looked up, unexpired, single-use, or signed) before the service-role client acts on it, and that it is rate limited.`
-            : ''),
-        recommendation: service
-          ? `Remove verify_jwt = false (the default is true), or authenticate inside the function before using the admin client: const { data: { user } } = await createClient(url, anonKey, { global: { headers: { Authorization: req.headers.get('Authorization')! } } }).auth.getUser(); if (!user) return new Response('Unauthorized', { status: 401 }); ` +
-            'For a webhook, verify the provider\'s signature (e.g. await stripe.webhooks.constructEventAsync(body, req.headers.get(\'stripe-signature\')!, secret)).'
-          : "Remove verify_jwt = false, or forward the caller's Authorization header to createClient and check supabase.auth.getUser() so RLS applies to the real user; for a webhook, verify its signature.",
+          '(no supabase.auth.getUser() / JWT verification, no webhook signature check, no shared-secret compare).',
+        recommendation:
+          "Remove verify_jwt = false, or forward the caller's Authorization header to createClient and check supabase.auth.getUser() so RLS applies to the real user; for a webhook, verify its signature.",
         evidence: `${tomlRelPath}: [functions.${cfg.name}] verify_jwt = false`,
       }),
     );

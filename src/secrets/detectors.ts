@@ -75,6 +75,13 @@ export const DETECTORS: Detector[] = [
   },
   { id: 'google-api-key', label: 'Google API key', re: /\bAIza[0-9A-Za-z_-]{35}\b/g, confidence: 'high' },
   { id: 'google-oauth-client-secret', label: 'Google OAuth client secret', re: /\bGOCSPX-[A-Za-z0-9_-]{24,40}\b/g, confidence: 'high' },
+  // Microsoft Entra ID (Azure AD) application client secret value: 3 chars, a digit, `Q~`, then 31-34 chars.
+  {
+    id: 'azure-ad-client-secret',
+    label: 'Azure AD client secret',
+    re: /(?<![A-Za-z0-9_~.-])[A-Za-z0-9_~.-]{3}\dQ~[A-Za-z0-9_~.-]{31,34}(?![A-Za-z0-9_~.-])/g,
+    confidence: 'high',
+  },
   {
     id: 'gcp-service-account-key-id',
     label: 'GCP service-account private_key_id',

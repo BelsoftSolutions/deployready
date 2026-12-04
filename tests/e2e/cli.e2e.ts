@@ -62,6 +62,8 @@ beforeAll(() => {
   vuln = path.join(work, 'vuln');
   write(path.join(vuln, 'package.json'), JSON.stringify({ name: 'vuln', version: '1.0.0' }));
   write(path.join(vuln, 'server.js'), "const https = require('https')\nmodule.exports = new https.Agent({ rejectUnauthorized: false })\n");
+  // A provider-shaped credential is one of the rules allowed to be critical (proven-only critical tier); built at runtime so no key literal is committed.
+  write(path.join(vuln, 'config.js'), `module.exports = { key: "${'sk_' + 'live_' + 'a1B2c3D4e5F6g7H8i9J0k1L2'}" }\n`);
   clean = path.join(work, 'clean');
   write(path.join(clean, 'package.json'), JSON.stringify({ name: 'clean', version: '1.0.0' }));
   write(path.join(clean, 'index.js'), "console.log('hello')\n");
@@ -90,11 +92,15 @@ describe('installed tarball', () => {
 describe('analyze', () => {
   it('--json on a fixture prints a machine-readable report with a confirmed finding', () => {
     const r = run(['analyze', '--json', ...SCAN_FLAGS, vuln]);
-    expect(r.status).toBe(0);
+    expect(r.status).toBe(2); // --json defaults to --fail-on critical
     const j = JSON.parse(r.stdout) as { tool: string; version: string; findings: Array<{ rule: string; severity: string }>; release: { state: string } };
     expect(j.tool).toBe('deployready');
-    expect(j.findings.some((f) => f.rule === 'tls-verification-disabled' && f.severity === 'critical')).toBe(true);
+    expect(j.findings.some((f) => f.rule === 'hardcoded-secret' && f.severity === 'critical')).toBe(true);
+    // the heuristic TLS finding is capped at warning, with the original severity kept
+    expect((j.findings as Array<{ rule: string; severity: string; wouldBe?: string }>).some((f) => f.rule === 'tls-verification-disabled' && f.severity === 'warning' && f.wouldBe === 'critical')).toBe(true);
     expect(j.release.state).toBe('not-ready');
+    expect((j as unknown as { failOn: string; passed: boolean }).failOn).toBe('critical');
+    expect((j as unknown as { passed: boolean }).passed).toBe(false);
   });
 
   it('--json on a clean fixture reports a ready release with no findings', () => {
@@ -104,7 +110,7 @@ describe('analyze', () => {
   });
 
   it('--offline works even when every outbound connection is black-holed', () => {
-    const r = run(['analyze', '--json', ...SCAN_FLAGS, vuln], {
+    const r = run(['analyze', '--json', '--fail-on', 'none', ...SCAN_FLAGS, vuln], {
       env: { HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9', http_proxy: 'http://127.0.0.1:9', https_proxy: 'http://127.0.0.1:9' },
     });
     expect(r.status).toBe(0);
@@ -114,7 +120,7 @@ describe('analyze', () => {
   it('--sarif writes a SARIF 2.1.0 file with results', () => {
     const out = path.join(work, 'out.sarif');
     const r = run(['analyze', ...SCAN_FLAGS, '--sarif', out, vuln]);
-    expect(r.status).toBe(0);
+    expect(r.status).toBe(2); // --sarif defaults to --fail-on critical
     const sarif = JSON.parse(fs.readFileSync(out, 'utf8')) as { version: string; runs: Array<{ tool: { driver: { name: string } }; results: unknown[] }> };
     expect(sarif.version).toBe('2.1.0');
     expect(sarif.runs[0]!.tool.driver.name).toBe('DeployReady');
@@ -125,7 +131,18 @@ describe('analyze', () => {
 describe('exit codes', () => {
   it('0: findings below the gate (or no gate) do not fail', () => {
     expect(run(['analyze', '--json', ...SCAN_FLAGS, '--fail-on', 'critical', clean]).status).toBe(0);
-    expect(run(['analyze', '--json', ...SCAN_FLAGS, vuln]).status).toBe(0);
+    expect(run(['analyze', '--json', '--fail-on', 'none', ...SCAN_FLAGS, vuln]).status).toBe(0);
+    // plain interactive run: exit 0 but a clear gate line
+    const human = run(['analyze', ...SCAN_FLAGS, vuln]);
+    expect(human.status).toBe(0);
+    expect(human.stdout).toMatch(/Gate: FAIL \(1 critical\)/);
+  });
+
+  it('2: the documented CI command fails on a critical, 0 on a clean app, and --fail-on none opts out', () => {
+    expect(run(['--ci', '--offline', vuln]).status).toBe(2);
+    expect(run(['--ci', '--offline', clean]).status).toBe(0);
+    expect(run(['--ci', '--offline', '--fail-on', 'none', vuln]).status).toBe(0);
+    expect(run(['analyze', '--ci', ...SCAN_FLAGS, vuln]).status).toBe(2);
   });
 
   it('2: findings at/above --fail-on severity', () => {
@@ -140,6 +157,34 @@ describe('exit codes', () => {
     const r = run(['analyze', '--json', ...SCAN_FLAGS, '--fail-on-release-state', 'review-required', empty]);
     expect(r.status).toBe(3);
     expect(JSON.parse(r.stdout).release.state).toBe('insufficient-evidence');
+  });
+});
+
+describe('agent loop (init --agent, verify)', () => {
+  it('init --agent writes AGENTS.md idempotently and --dry-run writes nothing', () => {
+    const proj = path.join(work, 'agentproj');
+    write(path.join(proj, 'package.json'), '{"name":"a"}');
+    const dry = run(['init', '--agent', proj, '--dry-run']);
+    expect(dry.status).toBe(0);
+    expect(fs.existsSync(path.join(proj, 'AGENTS.md'))).toBe(false);
+    expect(run(['init', '--agent', proj]).status).toBe(0);
+    const first = fs.readFileSync(path.join(proj, 'AGENTS.md'), 'utf8');
+    expect(first).toContain('<!-- deployready:start -->');
+    expect(run(['init', '--agent', proj]).status).toBe(0);
+    expect(fs.readFileSync(path.join(proj, 'AGENTS.md'), 'utf8')).toBe(first);
+  });
+
+  it('verify exits 1 while a rule is still present and 0 once it is gone', () => {
+    const proj = path.join(work, 'verifyproj');
+    write(path.join(proj, 'package.json'), '{"name":"v"}');
+    write(path.join(proj, 'server.js'), "const https = require('https')\nmodule.exports = new https.Agent({ rejectUnauthorized: false })\n");
+    const bad = run(['verify', 'tls-verification-disabled', proj]);
+    expect(bad.status).toBe(1);
+    expect(bad.stdout).toMatch(/STILL PRESENT/);
+    write(path.join(proj, 'server.js'), 'module.exports = {}\n');
+    const good = run(['verify', 'tls-verification-disabled', proj]);
+    expect(good.status).toBe(0);
+    expect(good.stdout).toMatch(/FIXED/);
   });
 });
 
@@ -181,6 +226,7 @@ describe('mcp (stdio)', () => {
       const list = await call(2, 'tools/list', {});
       const names = (list.result.tools as Array<{ name: string }>).map((t) => t.name);
       expect(names.length).toBeGreaterThan(0);
+      expect(names).toEqual(expect.arrayContaining(['explain', 'plan_fixes', 'verify_all']));
       expect(names.every((n) => typeof n === 'string' && n.length > 0)).toBe(true);
     } finally {
       child.kill();

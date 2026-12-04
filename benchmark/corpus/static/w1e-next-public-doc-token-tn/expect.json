@@ -1,0 +1,10 @@
+{
+  "description": "A documented optional VITE_*_ACCESS_TOKEN auto-connect is a warning, not a critical",
+  "expected": [
+    {
+      "rule": "next-public-secret",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

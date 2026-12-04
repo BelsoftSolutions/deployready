@@ -1,0 +1,10 @@
+{
+  "description": "A permissive policy in a setup script that a migration already dropped and replaced with an owner-scoped one",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-permissive-policy",
+      "present": false
+    }
+  ]
+}

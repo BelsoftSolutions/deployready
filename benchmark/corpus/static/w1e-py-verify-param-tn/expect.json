@@ -1,0 +1,10 @@
+{
+  "description": "A verify flag exposed as a parameter is info; hardcoded verify=False stays critical",
+  "expected": [
+    {
+      "rule": "py-requests-noverify",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "exec of code from a request",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "py-eval-exec",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "mark_order_paid RPC that requires a webhook secret argument checked in the body",
+  "strict": false,
+  "expected": [
+    {
+      "rule": "payment-marking-rpc-open",
+      "present": false
+    }
+  ]
+}

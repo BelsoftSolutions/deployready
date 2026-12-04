@@ -1,0 +1,11 @@
+{
+  "description": "Definer RPC that updates a private table, executable by anon, no guard: critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

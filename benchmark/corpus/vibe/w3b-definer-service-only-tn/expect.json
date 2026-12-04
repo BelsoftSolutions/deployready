@@ -1,0 +1,10 @@
+{
+  "description": "Definer RPC with execute revoked from every API role and granted to service_role in a later migration",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "security-definer-rls-bypass",
+      "present": false
+    }
+  ]
+}

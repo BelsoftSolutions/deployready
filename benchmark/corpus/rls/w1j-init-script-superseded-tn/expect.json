@@ -1,0 +1,8 @@
+{
+  "description": "An older open policy is superseded by later migrations; only the final state counts",
+  "strict": true,
+  "expected": [
+    { "rule": "rls-permissive-policy", "present": false },
+    { "rule": "rls-not-enabled", "present": false }
+  ]
+}

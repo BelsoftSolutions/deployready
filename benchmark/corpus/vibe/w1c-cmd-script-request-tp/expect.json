@@ -1,0 +1,11 @@
+{
+  "description": "Helper in scripts/ that takes request data stays a warning",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "command-injection",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

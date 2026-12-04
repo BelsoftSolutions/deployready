@@ -1,0 +1,6 @@
+{
+  "description": "Login route compares against a required env value with no fallback",
+  "expected": [
+    { "rule": "hardcoded-secret", "present": false }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "description": "spawn with shell:true and a request value",
+  "expected": [
+    {
+      "rule": "command-injection",
+      "present": true,
+      "file": "server.js"
+    }
+  ]
+}

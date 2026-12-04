@@ -1,0 +1,10 @@
+{
+  "description": "innerHTML built only from values passed through an escaping helper",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "xss-sink",
+      "present": false
+    }
+  ]
+}

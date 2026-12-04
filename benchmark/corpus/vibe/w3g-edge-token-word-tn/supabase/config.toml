@@ -1,0 +1,2 @@
+[functions.sync-feed]
+verify_jwt = false

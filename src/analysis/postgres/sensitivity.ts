@@ -95,11 +95,21 @@ function isDefinitionTable(t: TableState, ws: string[], cfg: RlsProjectConfig): 
   return tenantColumnsOf(t, cfg).length === 0;
 }
 
+/** `wallet_settings`, `app_config`: a table of settings with known columns and none tying a row to a user (a singleton). */
+function isConfigTable(t: TableState, ws: string[], cfg: RlsProjectConfig): boolean {
+  if (!t.columns || t.columns.size === 0) return false;
+  if (!['setting', 'config', 'configuration'].includes(ws[ws.length - 1]!) || ws.length < 2) return false;
+  if (ws.some((w) => ['user', 'account', 'profile', 'member', 'customer', 'session', 'token', 'secret', 'credential', 'password', 'key'].includes(w))) return false;
+  if ([...t.columns].some((c) => columnSensitivity(c))) return false;
+  return tenantColumnsOf(t, cfg).length === 0;
+}
+
 export function classifyTable(t: TableState, cfg: RlsProjectConfig): SensitivityVerdict {
   if (listed(cfg.sensitiveTables, t)) return { level: 'sensitive', reason: 'listed in sensitiveTables' };
   if (listed(cfg.publicTables, t)) return { level: 'public', reason: 'listed in publicTables' };
   const ws = words(t.name);
   const hit = ws.find((w) => SENSITIVE_WORDS.has(w));
+  if (hit && isConfigTable(t, ws, cfg)) return { level: 'unknown', reason: 'config / settings table (no per-user column)' };
   if (hit && isDefinitionTable(t, ws, cfg)) return { level: 'public', reason: 'role / plan definitions (no per-user column)' };
   if (hit) return { level: 'sensitive', reason: `the name suggests private data ("${hit}")` };
   if (ws.some((w) => CATALOG_WORDS.has(w))) return { level: 'public', reason: 'catalog / reference data by name' };
@@ -121,12 +131,18 @@ const SENSITIVE_BUCKET_WORDS = new Set([
   'scan', 'payslip', 'report', 'confidential', 'internal', 'legal', 'license', 'verification', 'evidence', 'claim',
 ]);
 
+const STRONG_PRIVATE_BUCKET_WORDS = new Set(['private', 'invoice', 'document', 'doc', 'upload', 'backup', 'export', 'kyc', 'id', 'medical', 'secure', 'confidential', 'contract', 'statement', 'payslip', 'legal', 'evidence', 'verification']);
+
 export function classifyBucket(id: string, cfg: RlsProjectConfig): SensitivityVerdict {
   const has = (list: string[] | undefined): boolean => Boolean(list?.some((x) => x.trim().toLowerCase() === id.toLowerCase()));
   if (has(cfg.sensitiveBuckets)) return { level: 'sensitive', reason: 'listed in sensitiveBuckets' };
   if (has(cfg.publicBuckets)) return { level: 'public', reason: 'listed in publicBuckets' };
   const ws = words(id);
   const hit = ws.find((w) => SENSITIVE_BUCKET_WORDS.has(w));
+  // `email-assets`, `profile-images`: the last word names the content (public assets), the first only the area they belong to.
+  if (hit && ws.length > 1 && PUBLIC_BUCKET_WORDS.has(ws[ws.length - 1]!) && !ws.some((w) => STRONG_PRIVATE_BUCKET_WORDS.has(w))) {
+    return { level: 'unknown', reason: `the name mixes "${hit}" with public assets ("${ws[ws.length - 1]}")` };
+  }
   if (hit) return { level: 'sensitive', reason: `the bucket name suggests private files ("${hit}")` };
   if (ws.some((w) => PUBLIC_BUCKET_WORDS.has(w))) return { level: 'public', reason: 'public assets by name' };
   return { level: 'unknown', reason: 'sensitivity unknown' };
@@ -144,4 +160,22 @@ export function columnSensitivity(col: string): 'secret' | 'pii' | null {
   if (SECRET_COLUMN_RE.test(c)) return 'secret';
   if (PII_COLUMN_RE.test(c)) return 'pii';
   return null;
+}
+
+const PRIVATE_COLUMN_WORDS = new Set([
+  'email', 'phone', 'mobile', 'address', 'password', 'passwd', 'secret', 'token', 'ssn', 'dob', 'birthday', 'birthdate',
+  'payment', 'invoice', 'balance', 'salary', 'income', 'billing', 'card', 'bank', 'iban', 'wallet', 'medical', 'health',
+  'diagnosis', 'otp', 'credential', 'passport',
+]);
+const OWNER_COLUMNS = new Set(TENANT_COLUMNS);
+
+/**
+ * A column that carries private data: a credential, personal data (email, phone, address), or money
+ * (payments, balances). Per-user ids count only when `ownerIds` is true (rows tied to a user, not aggregates).
+ */
+export function columnLooksPrivate(col: string, ownerIds = false): boolean {
+  const c = col.toLowerCase().replace(/"/g, '');
+  if (columnSensitivity(c)) return true;
+  if (words(c).some((w) => PRIVATE_COLUMN_WORDS.has(w))) return true;
+  return ownerIds && OWNER_COLUMNS.has(c);
 }

@@ -1,0 +1,15 @@
+name: deploy
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: string
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          TARGET="${{ github.event.inputs.target || 'all' }}"
+          echo "$TARGET"

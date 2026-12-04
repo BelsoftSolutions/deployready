@@ -1,0 +1,11 @@
+{
+  "description": "w3i true positive: a service-role client built with auth options (persistSession: false) is not a caller check; the function updates a record by a client-supplied id",
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": true,
+      "severity": "critical",
+      "file": "supabase/functions/generate-devis/index.ts"
+    }
+  ]
+}

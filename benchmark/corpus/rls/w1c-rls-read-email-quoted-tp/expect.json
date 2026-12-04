@@ -1,0 +1,11 @@
+{
+  "description": "Open read on a table with email/phone columns (pg_dump quoted)",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-permissive-policy",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

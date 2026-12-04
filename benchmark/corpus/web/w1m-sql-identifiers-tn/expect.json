@@ -1,0 +1,4 @@
+{
+  "description": "Table and key names come from class accessors, values are bound parameters",
+  "expected": [{ "rule": "sql-injection", "present": false }]
+}

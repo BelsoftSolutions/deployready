@@ -1,0 +1,1 @@
+{"description":"Safe twin: origin echoed only when an ALLOWED list includes it (boolean then ternary, fallback is the allowlist head)","strict":true,"expected":[{"rule":"cors-reflected-origin","present":false}]}

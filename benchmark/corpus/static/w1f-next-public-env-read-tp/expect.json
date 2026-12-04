@@ -1,0 +1,10 @@
+{
+  "description": "A real read of a VITE_ secret variable in client code",
+  "expected": [
+    {
+      "rule": "next-public-secret",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

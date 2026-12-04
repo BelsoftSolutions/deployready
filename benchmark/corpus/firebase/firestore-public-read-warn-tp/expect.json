@@ -1,1 +1,1 @@
-{"description":"Public catalogue read is a warning, not a critical open rule; writes are admin-only","expected":[{"rule":"firebase-rules-open-read","present":true,"severity":"warning"},{"rule":"firebase-rules-open","present":false}]}
+{"description":"Public catalogue read is info, not a critical open rule; writes are admin-only","expected":[{"rule":"firebase-rules-open-read","present":true,"severity":"info"},{"rule":"firebase-rules-open","present":false}]}

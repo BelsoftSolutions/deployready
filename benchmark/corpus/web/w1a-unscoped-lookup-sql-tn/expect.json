@@ -1,0 +1,5 @@
+{
+  "description": "Safe twin: a lookup table without an owner column, in a project that also has an owned table",
+  "strict": true,
+  "expected": [{ "rule": "unscoped-list-query", "present": false }]
+}

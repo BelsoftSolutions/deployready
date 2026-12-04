@@ -1,0 +1,7 @@
+{
+  "description": "Hard negative: an axios wrapper in a frontend lib calls api.post/put/delete on server paths; it is a client, not a route definition",
+  "strict": true,
+  "expected": [
+    { "rule": "missing-auth-route", "present": false }
+  ]
+}

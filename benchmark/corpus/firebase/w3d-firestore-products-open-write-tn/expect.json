@@ -1,0 +1,1 @@
+{"description":"Open write on a clearly public catalog stays a warning, not critical","expected":[{"rule":"firebase-rules-open","present":false,"severity":"critical","file":"firestore.rules"}]}

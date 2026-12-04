@@ -1,0 +1,8 @@
+{
+  "description": "Select-only open read of a reference table is a warning, never critical",
+  "strict": true,
+  "expected": [
+    { "rule": "rls-permissive-policy", "present": true, "severity": "warning", "file": "supabase/migrations/20240101000000_lookup.sql" },
+    { "rule": "rls-not-enabled", "present": false }
+  ]
+}

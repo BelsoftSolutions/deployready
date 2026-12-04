@@ -1,0 +1,10 @@
+{
+  "description": "w3i hard negative: a PEM header string with no key body, and a documentation placeholder, are not a private key",
+  "expected": [
+    {
+      "rule": "hardcoded-secret",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

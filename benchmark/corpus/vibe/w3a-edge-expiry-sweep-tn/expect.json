@@ -1,0 +1,11 @@
+{
+  "description": "Public expiry sweep that only deletes expired rows: not critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

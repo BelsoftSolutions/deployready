@@ -1,0 +1,10 @@
+{
+  "description": "Hard negative: a VITE_ key name appears only in a type declaration and a commented-out line",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "next-public-secret",
+      "present": false
+    }
+  ]
+}

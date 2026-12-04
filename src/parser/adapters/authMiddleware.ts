@@ -105,6 +105,9 @@ export function splitWords(name: string): string[] {
     .map((w) => w.toLowerCase());
 }
 
+/** Words that mark a spread middleware array as a guard (`...adminGuards`, `...protectedRoutes`, `...verifyChain`). */
+const SPREAD_GUARD_WORDS = ['auth', 'guard', 'guards', 'admin', 'protect', 'protected', 'verify', 'authenticated'];
+
 export function isAuthMiddlewareName(name: string): boolean {
   const words = splitWords(name);
   if (!words.length || words.some((w) => NOT_GUARD_WORDS.has(w))) return false;
@@ -158,6 +161,11 @@ export function guardEvidenceNames(node: Node): string[] {
 /** True if an expression (identifier, member, call, or array of them) is a recognised auth middleware. */
 export function isAuthMiddleware(node: Node): boolean {
   const n = unwrap(node);
+  // `...storeAdminGuard`, `...adminGuards`: a spread array of middleware whose name says it guards.
+  if (n.type === 'SpreadElement') {
+    const chain = memberChain(n.argument);
+    return chain !== null && (isAuthMiddlewareName(chain[chain.length - 1]!) || SPREAD_GUARD_WORDS.some((w) => splitWords(chain[chain.length - 1]!).includes(w)));
+  }
   if (n.type === 'ArrayExpression') {
     return n.elements.some((e) => e !== null && e.type !== 'SpreadElement' && isAuthMiddleware(e));
   }
