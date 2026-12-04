@@ -1,0 +1,38 @@
+{
+  "ref": "abcdefghijklmnopqrst",
+  "responses": {
+    "config/auth": {
+      "status": 200,
+      "body": {
+        "site_url": "https://example.test",
+        "password_hibp_enabled": false,
+        "password_min_length": 6,
+        "password_required_characters": "",
+        "mailer_otp_exp": 86400,
+        "sms_otp_exp": 60,
+        "mailer_autoconfirm": true,
+        "external_email_enabled": true
+      }
+    },
+    "upgrade/eligibility": {
+      "status": 200,
+      "body": {
+        "eligible": true,
+        "current_app_version": "supabase-postgres-15.1.0.0",
+        "latest_app_version": "supabase-postgres-15.8.1.0",
+        "target_upgrade_versions": [{ "postgres_version": "15", "release_channel": "ga", "app_version": "supabase-postgres-15.8.1.0" }],
+        "requires_manual_intervention": null
+      }
+    },
+    "advisors/security": {
+      "status": 200,
+      "body": {
+        "lints": [
+          { "name": "rls_disabled_in_public", "title": "RLS Disabled in Public", "level": "ERROR", "facing": "EXTERNAL", "categories": ["SECURITY"], "description": "Detects cases where row level security (RLS) has not been enabled on tables in schemas exposed to PostgREST", "remediation": "https://supabase.com/docs/guides/database/database-linter?lint=0013_rls_disabled_in_public", "metadata": { "schema": "public", "name": "orders", "type": "table" } },
+          { "name": "rls_disabled_in_public", "title": "RLS Disabled in Public", "level": "ERROR", "metadata": { "schema": "public", "name": "invoices", "type": "table" } },
+          { "name": "auth_users_exposed", "title": "Exposed Auth Users", "level": "INFO", "metadata": { "schema": "public", "name": "v_users", "type": "view" } }
+        ]
+      }
+    }
+  }
+}

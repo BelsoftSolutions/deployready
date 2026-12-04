@@ -17,6 +17,7 @@ import { replayMigrations } from '../analysis/postgres/model';
 import { loadRlsConfig } from '../analysis/postgres/config';
 import { DEFAULT_EXPOSED } from '../analysis/postgres/access';
 import { parseFunctionsToml } from './edgeFunctions';
+import { fetchHostedSnapshot, hostedFindings, hostedSkippedNote, resolveHostedToken, resolveProjectRef } from './advisors';
 import { fetchDeployedFunctions, findDeployedExport, jwtDriftFindings, readDeployedExport, type DeployedFunction } from './jwtDrift';
 import * as fsp from 'fs/promises';
 import * as nodePath from 'path';
@@ -43,6 +44,14 @@ export interface SupabaseOptions {
    * access token (SUPABASE_ACCESS_TOKEN). A `deployed-functions.json` in the project is used without any flag. No service-role key needed.
    */
   deployedFunctions?: string | boolean;
+  /** Hosted advisories (`--supabase-hosted`): auth settings, Postgres upgrade, security advisors via the Management API, read-only. */
+  hosted?: boolean;
+  /** Hosted project ref (`--project-ref`); otherwise taken from config.toml, the project URL or supabase/.temp. */
+  projectRef?: string;
+  /** NAME of the env var holding the access token (`--supabase-token-env`); the default is SUPABASE_ACCESS_TOKEN. */
+  tokenEnv?: string;
+  /** `--offline`: no network, so hosted checks are skipped. */
+  offline?: boolean;
 }
 
 export interface Credentials {
@@ -151,6 +160,7 @@ export async function runSupabase(
     if (jd.coverage.state === 'passed') result.detected = true;
   }
   result.liveFindings.push(...(result.driftFindings ?? []));
+  if (opts.hosted) result.liveFindings.push(...(await runHostedStep(projectPath, opts, env, st, deps, notes)));
 
   if (!opts.live) {
     if (detected.url) {
@@ -323,6 +333,36 @@ async function runJwtDriftStep(
     return { coverage: { state: 'passed', reason: `verify_jwt of ${deployed.length} deployed function(s) from ${origin} compared with supabase/config.toml (no service-role key).` }, findings };
   } catch (err) {
     return fail('failed', redact((err as Error).message || 'could not read the deployed functions'));
+  }
+}
+
+/** Hosted advisories (opt-in). Never throws; without a token, a ref or a network it leaves one info note. */
+async function runHostedStep(
+  projectPath: string,
+  opts: SupabaseOptions,
+  env: NodeJS.ProcessEnv,
+  st: StaticResult,
+  deps: SupabaseRunDeps,
+  notes: string[],
+): Promise<Finding[]> {
+  const skip = (reason: string): Finding[] => {
+    notes.push(`Supabase hosted checks skipped: ${reason}`);
+    return [hostedSkippedNote(reason)];
+  };
+  if (opts.offline) return skip('--offline (they need the Supabase Management API).');
+  const { token, error } = resolveHostedToken(env, { tokenEnv: opts.tokenEnv, accessToken: opts.accessToken });
+  if (!token) return skip(error ?? 'no access token.');
+  try {
+    const ref = await resolveProjectRef(projectPath, opts.projectRef, opts.url ?? st.detected.url, env[ENV.url]);
+    if (!ref) return skip('could not tell which hosted project to ask (pass --project-ref, or keep the project URL or supabase/.temp/project-ref in the project).');
+    const source = `The Management API (project ${ref})`;
+    const snap = await fetchHostedSnapshot(ref, token, { transport: deps.managementTransport, origin: deps.managementOrigin });
+    const findings = hostedFindings(snap, source);
+    const missing = snap.unavailable.map((u) => `${u.endpoint}: ${u.reason}`);
+    notes.push(`Supabase hosted checks done against project ${ref}: ${findings.length} advisory finding(s).${missing.length ? ` Not readable: ${missing.join('; ')}.` : ''} Read-only; no service-role key used.`);
+    return findings;
+  } catch (err) {
+    return skip(redact((err as Error).message || 'the Management API could not be read.'));
   }
 }
 

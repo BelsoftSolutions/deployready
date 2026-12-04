@@ -136,10 +136,14 @@ npx deployready@latest config                            # show the active confi
 | `--fix-source` | with `--fix`: also let the line fixers rewrite application source (weak hash, TLS off, ...); off by default |
 | `--no-history` | skip the git-history secret scan (same as `DEPLOYREADY_HISTORY=0`) |
 | `--deployed-functions [file]` | compare `supabase/config.toml` `verify_jwt` with the deployed Edge Functions, using a read-only `SUPABASE_ACCESS_TOKEN` or a recorded export ([docs/SUPABASE-JWT-DRIFT.md](docs/SUPABASE-JWT-DRIFT.md)) |
+| `--supabase-hosted` | read-only hosted-project advisories via the Management API: leaked-password protection, OTP expiry, password policy, email confirmation, Postgres upgrade, security advisors. Token from `$SUPABASE_ACCESS_TOKEN` or the variable named by `--supabase-token-env`; `--project-ref` if it cannot be found ([docs/SUPABASE-HOSTED-CHECKS.md](docs/SUPABASE-HOSTED-CHECKS.md)) |
 | `--no-dynamic` | skip live localhost testing |
 | `--url <url>` | where your app runs for the live scan, e.g. `http://127.0.0.1:5173` (loopback only; default: the first app found on the configured ports) |
 | `--exclude <glob>` | skip paths (gitignore-style, repeatable), e.g. `--exclude 'fixtures/**'`; also `"exclude": [...]` in `.deployready.json`. The count is shown in coverage |
 | `--no-ai` | skip AI analysis (local results only) |
+| `--ai-base-url <url>`, `--ai-api-key-env <NAME>`, `--ai-model <name>` | use any OpenAI-compatible endpoint (`https://host/v1`; `http` only on loopback). The key is read from the environment variable you name, never from a flag ([docs/AI-PRIVACY.md](docs/AI-PRIVACY.md)) |
+| `--ollama-host <host[:port]>` | Ollama host (also `OLLAMA_HOST`); a non-loopback host counts as an external send |
+| `--ai-review-snippets` | opt in to sending one **redacted** flagged line per finding to the AI model. Off by default: only metadata (rule ids, paths, severities, no code) is sent. A one-line notice says what is sent |
 | `--allow-external-ai` | allow sending the redacted findings report to an external AI provider (Claude/OpenAI API or the claude/codex CLI) without a prompt. Needed for AI in `--yes`/`--json`/CI runs; without it those runs skip AI and record it as untested coverage. Same as `"allowExternalAi": true` in config. Ollama (local) needs no consent |
 | `--aggressive` | enable aggressive tests (rate-limit burst) |
 | `--no-deps` / `--offline` | skip dependency-audit engines / skip every engine that uses the network |
@@ -416,7 +420,8 @@ DeployReady works fully offline with no AI. To enable deeper analysis, configure
 |---|---|
 | Claude API (Anthropic) | Set `ANTHROPIC_API_KEY` or store via `init`. Default: `claude-sonnet-4-6`. |
 | OpenAI API | Set `OPENAI_API_KEY` or store via `init`. |
-| Ollama (local) | Fully offline, no key — nothing leaves your machine. |
+| OpenAI-compatible endpoint | `--ai-base-url https://host/v1` with `--ai-api-key-env NAME` and `--ai-model`: vLLM, LM Studio, OpenRouter, a company gateway. A loopback URL stays local. |
+| Ollama (local) | Fully offline, no key — nothing leaves your machine. `--ollama-host` / `OLLAMA_HOST` can point at another machine (then it counts as external). |
 | Claude (CLI login) | Uses your own installed `claude` CLI and **your own Claude plan** — no API key. See below. |
 | Codex (CLI login) | Uses your own installed `codex` CLI and **your own ChatGPT/OpenAI plan** — no API key. See below. |
 
@@ -431,6 +436,8 @@ Choose these in `init` (or in the interactive menu under "Set up or change the A
 - AI findings stay marked unverified and never change your score or the CI gate.
 - **Codex can be switched off.** To disable the Codex provider, set `"codexEnabled": false` in `~/.deployready/config.json`; it then refuses to run and sends nothing. The Claude provider has no such switch.
 - These providers are meant for interactive, local use. Each call uses your own plan allowance.
+
+By default only findings metadata is sent (rule ids, titles, file paths, severities; no code). `--ai-review-snippets` is an opt-in that also sends one redacted line per flagged finding (secrets, emails, JWTs and long random strings replaced); findings about secrets and `.env` files never send a line. A one-line notice prints exactly what is sent. Details: [docs/AI-PRIVACY.md](docs/AI-PRIVACY.md).
 
 ## Security & privacy
 

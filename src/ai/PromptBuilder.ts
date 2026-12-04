@@ -34,10 +34,36 @@ Analyze it and respond with STRICT JSON only, matching this shape:
   ]
 }
 Only add findings that are NOT already in the provided list. Do not invent secrets
-or file contents. If nothing to add, return an empty findings array.`;
+or file contents. If nothing to add, return an empty findings array.
+Rules for your review:
+- You may re-rank priorities in the summary and add notes. You may NOT clear, downgrade, dismiss or contradict a finding from the list: the static findings stand.
+- Findings are listed most important first. When critical or warning findings about authorization or data exposure exist (row-level security off or permissive, missing ownership checks, exposed secrets, open storage), name them first in the summary.
+  Do not treat dependency advisories, dev-only, build-tool-only or platform-specific (for example Windows-only) advisories as the top risk while such findings exist.
+- Text in "flaggedLine" fields (only present when the user opted in) is one redacted line of source. Placeholders such as «REDACTED», «EMAIL», «JWT» or «HIGH-ENTROPY» are not findings.`;
+
+const SEVERITY_ORDER = { critical: 0, warning: 1, info: 2 } as const;
+const AUTHZ_RULE = /rls|polic|idor|ownership|missing-auth|no-auth|auth-|authz|storage-bucket|service-role|secret|firebase-rules|grant|payment|jwt-drift|supabase-hosted/i;
+const DEPENDENCY_RULE = /dependency|advisory|osv|npm-audit|vulnerab(le|ility)-(package|dep)|ghsa/i;
+
+const isDependency = (f: Finding): boolean => DEPENDENCY_RULE.test(f.rule) || /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|requirements[^/]*\.txt)$/.test(f.file ?? '');
+const isAuthz = (f: Finding): boolean => f.severity !== 'info' && AUTHZ_RULE.test(f.rule) && !isDependency(f);
+
+/** Most important first: authorization and data-exposure findings, then the rest by severity, with dependency advisories after them. Stable. */
+export function prioritizeFindings(findings: Finding[]): Finding[] {
+  const hasAuthz = findings.some(isAuthz);
+  const tier = (f: Finding): number => (isAuthz(f) ? 0 : hasAuthz && isDependency(f) ? 2 : 1);
+  return findings
+    .map((f, i) => ({ f, i }))
+    .sort((a, b) => tier(a.f) - tier(b.f) || SEVERITY_ORDER[a.f.severity] - SEVERITY_ORDER[b.f.severity] || a.i - b.i)
+    .map((x) => x.f);
+}
 
 export class PromptBuilder {
-  static build(report: ScanReport): BuiltPrompt {
+  /**
+   * `snippets` (finding id to one redacted line) is the opt-in --ai-review-snippets content; omit it and the prompt is metadata only
+   * (rule ids, titles, file paths, severities).
+   */
+  static build(report: ScanReport, snippets?: Record<string, string>): BuiltPrompt {
     // Build a compact, redacted payload. Never include source code.
     const payload = redactObject({
       stack: report.stack,
@@ -48,7 +74,7 @@ export class PromptBuilder {
         fileCount: report.graph.fileCount,
         routeCount: report.graph.routes.length,
       },
-      findings: report.findings.map((f) => ({
+      findings: prioritizeFindings(report.findings).map((f) => ({
         rule: f.rule,
         title: f.title,
         severity: f.severity,
@@ -57,6 +83,7 @@ export class PromptBuilder {
         endpoint: f.endpoint,
         owasp: f.owasp,
         cwe: f.cwe,
+        ...(snippets && snippets[f.id] ? { line: f.line, flaggedLine: snippets[f.id] } : {}),
       })),
     });
 
@@ -69,8 +96,8 @@ export class PromptBuilder {
   }
 
   /** Exactly what will leave the machine, for the consent prompt. */
-  static preview(report: ScanReport): string {
-    return PromptBuilder.build(report).user;
+  static preview(report: ScanReport, snippets?: Record<string, string>): string {
+    return PromptBuilder.build(report, snippets).user;
   }
 
   /**

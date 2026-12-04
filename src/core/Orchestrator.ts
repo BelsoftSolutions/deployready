@@ -704,7 +704,7 @@ export class Orchestrator {
   }
 
   private static async runAi(report: ScanReport, opts: AnalyzeOptions, cov: CoverageRecorder = new CoverageRecorder()): Promise<ScanReport> {
-    if (!(await ConfigManager.exists()) && !process.env.ANTHROPIC_API_KEY && !process.env.OPENAI_API_KEY) {
+    if (!(await ConfigManager.exists()) && !process.env.ANTHROPIC_API_KEY && !process.env.OPENAI_API_KEY && !process.env.DEPLOYREADY_AI_BASE_URL) {
       logger.info('No AI model configured — showing local results only. Run `deployready init` to enable AI analysis.');
       cov.set('ai', 'untested', 'No AI model configured.');
       return report;

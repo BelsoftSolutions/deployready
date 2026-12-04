@@ -47,6 +47,7 @@ import { registerDiff } from './diffMode';
 import { registerTelemetry } from './telemetryCmd';
 import { registerFeedback } from './feedbackCmd';
 import { describeSession, loadSession, recordSession, scriptedLogin } from '../auth';
+import { exportAiFlags } from '../ai/aiSettings';
 
 const VERSION = getVersion();
 
@@ -107,6 +108,11 @@ export function buildProgram(): Command {
     .option('--fix-source', 'with --fix: also let the deterministic line fixers rewrite application source (weak hash, TLS off, ...); off by default', false)
     .option('--no-dynamic', 'skip live localhost testing')
     .option('--no-ai', 'skip AI analysis (local results only)')
+    .option('--ai-base-url <url>', 'use an OpenAI-compatible endpoint (https://host/v1; http only on loopback) instead of api.openai.com ($DEPLOYREADY_AI_BASE_URL); see docs/AI-PRIVACY.md')
+    .option('--ai-api-key-env <name>', 'NAME of the environment variable holding the key for --ai-base-url (never the key itself) ($DEPLOYREADY_AI_API_KEY_ENV)')
+    .option('--ai-model <name>', 'model name for the OpenAI-compatible endpoint ($DEPLOYREADY_AI_MODEL)')
+    .option('--ollama-host <host>', 'Ollama host: host, host:port or URL, default 127.0.0.1:11434 ($OLLAMA_HOST); a non-loopback host counts as an external send')
+    .option('--ai-review-snippets', 'opt in: also send ONE redacted flagged line per finding to the AI model (default: metadata only, no code); see docs/AI-PRIVACY.md', false)
     .option('--allow-external-ai', 'allow sending the redacted report to an external AI provider (API or claude/codex CLI) without a prompt; needed for AI in --yes/--json/CI runs', false)
     .option('--aggressive', 'enable aggressive tests (rate-limit burst)', false)
     .option('--export', 'write deployready-report.md to the project root', false)
@@ -147,6 +153,9 @@ export function buildProgram(): Command {
     .option('--supabase-access-token <token>', 'Supabase access token proving ownership (prefer $SUPABASE_ACCESS_TOKEN)')
     .option('--supabase-db-url [url]', 'compare migrations with the live database, read-only (a postgres:// URL you own; without a value: $SUPABASE_DB_URL)')
     .option('--deployed-functions [file]', 'compare supabase/config.toml verify_jwt with the deployed Edge Functions: a recorded export file (CI), or without a value ask the Management API with $SUPABASE_ACCESS_TOKEN (no service-role key; see docs/SUPABASE-JWT-DRIFT.md)')
+    .option('--supabase-hosted', 'read-only hosted project advisories via the Management API: leaked-password protection, OTP expiry, password policy, email confirmation, Postgres upgrade, security advisors (token: $SUPABASE_ACCESS_TOKEN; see docs/SUPABASE-HOSTED-CHECKS.md)', false)
+    .option('--project-ref <ref>', 'hosted project ref for --supabase-hosted (default: config.toml project_id, the project URL host, or supabase/.temp/project-ref)')
+    .option('--supabase-token-env <name>', 'NAME of the environment variable holding the Supabase access token for --supabase-hosted (default SUPABASE_ACCESS_TOKEN)')
     .option('--supabase-cross-user', 'also test whether test user A can read user B\'s rows ($SUPABASE_TEST_USER_A_EMAIL/_PASSWORD, _B_)', false)
     .option('--firebase-emulator', 'prove Firebase security rules with the Firebase Emulator Suite (needs your own firebase-tools + Java; localhost only; see docs/FIREBASE.md)', false)
     .option('--safety-level <level>', 'active-scan safety level: passive | read-only (default) | controlled-active | stateful')
@@ -205,6 +214,7 @@ export function buildProgram(): Command {
           }
         }
 
+        exportAiFlags({ aiBaseUrl: opts.aiBaseUrl, aiApiKeyEnv: opts.aiApiKeyEnv, aiModel: opts.aiModel, ollamaHost: opts.ollamaHost, aiReviewSnippets: opts.aiReviewSnippets });
         const analyzeOpts = {
           yes: opts.yes || opts.json || opts.ci, // JSON and CI modes are non-interactive
           noDynamic: !opts.dynamic, // commander sets .dynamic=false for --no-dynamic
@@ -233,6 +243,10 @@ export function buildProgram(): Command {
             crossUser: opts.supabaseCrossUser,
             dbUrl: opts.supabaseDbUrl as string | boolean | undefined,
             deployedFunctions: opts.deployedFunctions as string | boolean | undefined,
+            hosted: Boolean(opts.supabaseHosted),
+            projectRef: opts.projectRef as string | undefined,
+            tokenEnv: opts.supabaseTokenEnv as string | undefined,
+            offline: Boolean(opts.offline),
           },
           activeUrl: opts.activeUrl as string | undefined,
           ownedHosts: opts.iOwnThisTarget as string[],

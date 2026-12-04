@@ -19,6 +19,10 @@ A daily-driver release: quieter output you can trust, a fast default scan, plain
 - Proven-only critical tier: heuristic static criticals are reported as warnings with `wouldBe: "critical"` (docs/CRITICAL-TIER.md).
 - An evaluation recall suite (`tests/gate-corpus`) with one app per issue class and clean apps that must produce zero criticals; docs/WHAT-WE-DONT-CHECK.md lists the limits.
 
+### Hosted Supabase advisories and OpenAI-compatible AI
+- `--supabase-hosted` (read-only, token never printed): leaked-password protection, OTP expiry, password policy, email confirmation, Postgres upgrade availability and the project's security advisors, as warnings; one info note when skipped. Rules `supabase-hosted-*`; docs/SUPABASE-HOSTED-CHECKS.md.
+- AI: any OpenAI-compatible endpoint (`--ai-base-url`, `--ai-api-key-env`, `--ai-model`), a configurable Ollama host (`--ollama-host`, `OLLAMA_HOST`), and an opt-in `--ai-review-snippets` that sends one redacted flagged line per finding (default stays metadata only). The prompt now forbids clearing static findings and ranks authorization issues ahead of dev-only advisories. docs/AI-PRIVACY.md.
+
 ### Quick mode by default
 - `deployready` (or `deployready quick`) runs a fast static scan with a short summary (p95 under 10 seconds on real apps); `--deep` runs everything and `--ci` is for pipelines. A parse cache speeds up repeat scans.
 
