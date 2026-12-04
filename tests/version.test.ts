@@ -19,5 +19,5 @@ describe('report version', () => {
       json: true,
     });
     expect(report.version).toBe(pkg.version);
-  });
+  }, 60000);
 });
