@@ -1,0 +1,1 @@
+{"description":"OTP verify function compares the code with a stored single-use expiring value","expected":[{"rule":"auth-bypass-hardcoded-code","present":false}]}

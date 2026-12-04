@@ -184,6 +184,14 @@ function nameOf(n: N): string | null {
   return null;
 }
 
+/**
+ * A literal that could plausibly be a shared secret: 8+ characters, or 6+ mixing letters with digits / symbols. A short plain word (`head`, `tail`, `center`)
+ * compared with a variable named pin / code is a mode or layout switch, not a password (the hardcoded-OTP rule covers the real bypass).
+ */
+function secretLookingLiteral(v: string): boolean {
+  return v.length >= 8 || (v.length >= 6 && /[A-Za-z]/.test(v) && /[\d\W_]/.test(v)) || (v.length >= 4 && /\d/.test(v) && /[A-Za-z]/.test(v) && /[^\w\s]/.test(v));
+}
+
 /** A hardcoded password / passcode compared with what the visitor entered, in browser code or an Edge Function. */
 export function passwordGate(relPath: string, source: string): Finding[] {
   if (!isJsPath(relPath) || isNonProdPath(relPath)) return [];
@@ -197,7 +205,7 @@ export function passwordGate(relPath: string, source: string): Finding[] {
   const addConst = (name: string, v: N, line: number): void => {
     const labelLike = /(?:label|text|placeholder|hint|title|msg|message|error|prompt|header|button|btn|caption|tooltip|description|desc|i18n|translation)$/i.test(name) || /\s/.test(v.type === 'StringLiteral' ? v.value : '');
     const commented = /^\s*(?:\/\/|\*|\/\*|#)/.test(source.split('\n')[line - 1] ?? '');
-    if (v.type === 'StringLiteral' && !labelLike && !commented && v.value.length >= 4 && (PW_NAME_RE.test(name) || ADMIN_SECRET_NAME_RE.test(name)) && !/^(?:password|secret|changeme|your[-_ ].*|x+|\*+)$/i.test(v.value) && !/\s{2,}|^\w+(?:\s\w+){3,}$/.test(v.value) && !PLACEHOLDER_PW_RE.test(v.value) && !ROUTE_OR_NAME_RE.test(v.value)) {
+    if (v.type === 'StringLiteral' && !labelLike && !commented && v.value.length >= 4 && (!/(?:^|[_.])(?:pin|code|otp)$|(?:Pin|Code|Otp)$/i.test(name) || secretLookingLiteral(v.value)) && (PW_NAME_RE.test(name) || ADMIN_SECRET_NAME_RE.test(name)) && !/^(?:password|secret|changeme|your[-_ ].*|x+|\*+)$/i.test(v.value) && !/\s{2,}|^\w+(?:\s\w+){3,}$/.test(v.value) && !PLACEHOLDER_PW_RE.test(v.value) && !ROUTE_OR_NAME_RE.test(v.value)) {
       consts.set(name, { line, len: v.value.length });
     }
   };
@@ -250,7 +258,7 @@ export function passwordGate(relPath: string, source: string): Finding[] {
         report(c.line, (lines[c.line - 1] ?? '').trim().replace(/(['"`])(?:\\.|(?!\1).)*\1/g, "'«REDACTED»'").slice(0, 120), edge ? 'an Edge Function' : 'browser code');
         return;
       }
-      if (x.type === 'StringLiteral' && x.value.length >= 4 && !WEAK_WORDS_RE.test(x.value) && !/\s/.test(x.value)) {
+      if (x.type === 'StringLiteral' && x.value.length >= 4 && secretLookingLiteral(x.value) && !WEAK_WORDS_RE.test(x.value) && !/\s/.test(x.value)) {
         const nm = nameOf(y);
         if (nm && /^(?:password|passwd|pwd|pw|pass|passcode|passphrase|pin|\w*Password|\w*_password|\w*Pw|\w*Pass|entered\w*Password|\w*Passcode)$/i.test(nm) && (INPUT_NAME_RE.test(nm) || (/^(?:pw|pass|\w*Pw|\w*Pass)$/i.test(nm) && /\d|[^A-Za-z]/.test(x.value)))) {
           const line = n.loc.start.line;

@@ -136,6 +136,10 @@ export const SUPABASE_RULES: Record<string, RuleTemplate> = {
     what: 'A seed or demo function creates accounts, an admin among them, with a password written in the code. Anyone who can read the repository knows the password, and it stays valid on every deployment where the seed ran.',
     fix: { generic: 'Generate the password at run time (a random value printed once) or read it from an environment variable, never commit it, remove the seed function from deployed projects, and change the password of any admin account created with the fixed one.' },
   },
+  'auth-bypass-hardcoded-code': {
+    what: 'A sign-in or OTP function compares the code (or phone number) the caller sends with a value written in the source and then creates the session. Anyone who reads the repository or the app bundle types that value and is signed in as whoever they name.',
+    fix: { generic: 'Delete the literal. Check the code against a stored, single-use value with an expiry (or let your auth provider verify the OTP), limit attempts per phone number, and only then create the session. Keep demo logins out of the production handler.' },
+  },
   'edge-function-token-gated': {
     what: 'This edge function is public on purpose but checks a looked-up token with expiry or revocation, which is a valid capability check. Review it for rate limiting and token strength.',
     fix: { generic: 'Use long random tokens (128+ bits), rate limit by IP and token, return the same error for unknown, expired and revoked tokens, and keep tokens out of logs.' },

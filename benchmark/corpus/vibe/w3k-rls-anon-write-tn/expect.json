@@ -1,0 +1,1 @@
+{"description":"Owner-scoped policies for signed-in users only","expected":[{"rule":"rls-permissive-policy","present":false}]}

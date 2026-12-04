@@ -1,0 +1,1 @@
+{"description":"OTP verify function accepts a fixed code and then mints a magic link through the service role","expected":[{"rule":"auth-bypass-hardcoded-code","present":true,"severity":"critical","file":"supabase/functions/verify-otp/index.ts"}]}

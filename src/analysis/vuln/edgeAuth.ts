@@ -146,6 +146,8 @@ const AUTH_HEADER_USED_RE = /headers\.get\(\s*['"`]authorization['"`]\s*\)/i;
  * critical ("unknown auth shape cannot be critical"). A header that is only tested for presence (authHeaderPresenceOnly) is not a construct.
  */
 export function hasAuthLikeConstruct(source: string): boolean {
+  // `admin.auth.admin.createUser(...)` is the service-role API doing work, not a check of who is calling.
+  source = source.replace(/\.auth\.admin\.(?!getUserById\b)\w+\s*\(/g, '.ADMIN_CALL(');
   if (AUTH_LIKE_RE.test(source)) return true;
   // A secret-like header only counts when its value is compared (inline or through the variable it was read into); merely reading it is not a check.
   for (const m of source.matchAll(SECRET_HEADER_RE)) if (headerValueCompared(source, m.index!, m[0])) return true;
@@ -434,6 +436,42 @@ function clientDrivenDb(source: string): boolean {
   return false;
 }
 
+/** Keys that grant a role, an admin flag or permissions when written to a user record. */
+const PRIVILEGE_KEY_RE = /\b(?:role|roles|user_?role|is_?admin|is_?super_?admin|is_?staff|admin|superuser|permissions?|app_metadata|plan|tier)\b/g;
+const ADMIN_USER_API_RE = /\.auth\.admin\.(?:createUser|updateUserById|inviteUserByEmail)\s*\(|\.from\s*\(\s*['"`](?:auth\.users|users|user_roles?|roles?|admins?|profiles?|members?|memberships?|permissions?|user_permissions?)['"`]\s*\)\s*\.(?:insert|upsert|update)\s*\(/g;
+
+/**
+ * Proof of a privilege grant: a service-role write to a user / role record, or an auth.admin create / update / invite call, whose role / admin flag /
+ * app_metadata value is taken from the request body. Whoever calls the function chooses their own privileges.
+ */
+export function privilegeGrantFromRequest(source: string): boolean {
+  const names = [...bodyNames(source)];
+  if (names.length === 0) return false;
+  const refsRequest = (text: string): boolean => names.some((n) => new RegExp(`(?<![\\w$.])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`).test(text)) || /\b(?:body|payload|input)\b/.test(text);
+  for (const m of source.matchAll(ADMIN_USER_API_RE)) {
+    const args = balancedCall(source, m.index! + m[0].length - 1);
+    for (const k of args.matchAll(PRIVILEGE_KEY_RE)) {
+      const after = args.slice(k.index! + k[0].length);
+      const val = /^\s*:\s*([^,}\n]+)/.exec(after);
+      if (val) {
+        if (refsRequest(val[1]!)) return true;
+        // `app_metadata: { role }`: look inside the object
+        if (/^\s*:\s*\{/.test(after) && refsRequest(balancedBraces(after.slice(after.indexOf('{'))))) return true;
+      } else if (names.includes(k[0])) return true; // shorthand `{ role }` where role came from the body
+    }
+  }
+  return false;
+}
+
+function balancedBraces(text: string): string {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}' && --depth === 0) return text.slice(0, i + 1);
+  }
+  return text.slice(0, 300);
+}
+
 export type EdgeAuthKind = 'no-auth' | 'token-vending' | 'token-gated';
 export interface EdgeAuthVerdict {
   kind: EdgeAuthKind;
@@ -472,6 +510,8 @@ export function edgeAuthVerdict(name: string, source: string, requireServe = tru
   const publicName = PUBLIC_NAME_RE.test(name);
   if (g.capabilityToken) return { kind: 'token-gated', severity: 'info', service, writes, secrets };
   const authLike = hasAuthLikeConstruct(source);
+  // Whoever calls decides their own role: a service-role write of a role / admin flag taken from the request, with no caller check anywhere.
+  if (service && !authLike && privilegeGrantFromRequest(source)) return { kind: 'no-auth', severity: 'critical', service, writes: true, secrets, reason: 'privilege-grant' };
   if (vends) return { kind: 'token-vending', severity: publicName && !/token|auth|session|login|credential/i.test(name) ? 'warning' : authLike ? 'warning' : 'critical', service, writes, secrets, ...(authLike ? { reason: 'unrecognized-auth' } : {}) };
   const publicFlow = PUBLIC_FLOW_NAME_RE.test(name) && (ONE_TIME_INPUT_RE.test(source) || RATE_LIMIT_RE.test(source));
   if (publicName) return { kind: 'no-auth', severity: 'info', service, writes, secrets, publicFlow };

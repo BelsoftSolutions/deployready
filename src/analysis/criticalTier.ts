@@ -36,6 +36,7 @@ export const CRITICAL_ALLOWED: Readonly<Record<string, string>> = {
   'edge-function-token-vending': 'proof: public function mints a credential with the app secrets and returns it (no caller check, severity set by the rule)',
   'seed-account-password': 'proof: an HTTP-reachable seed function creates an admin account with a password written in its source',
   'secret-prefix-leak': 'proof: the response carries the start of a named environment secret',
+  'auth-bypass-hardcoded-code': 'proof: an auth / OTP handler compares a request code or phone with a literal and, in the same function, creates a user or mints a session / token',
   'edge-function-no-auth': 'proof: public function that uses service/app secrets and checks no caller (includes token vending)',
 };
 

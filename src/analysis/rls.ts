@@ -145,6 +145,8 @@ export function analyzeSql(files: SqlFile[], opts: RlsOptions = {}): SqlAnalysis
  * An INSERT-only open policy lets anyone add rows (spam, forged records under another user's id) but not read or
  * change existing ones: a warning. Unless inserting a row *grants* something: a role, a membership, credits, a plan.
  */
+/** Append-only log / telemetry tables: an open write is noise, not a takeover. */
+const LOG_TABLE_RE = /(?:^|_)(?:logs?|events?|metrics?|telemetry|analytics|pageviews?|page_views?|errors?|traces?|history)(?:_|$)/i;
 const GRANTS_ACCESS_RE = /role|permission|admin|member|subscription|premium|entitle|credit|balance|wallet|plan|tier|grant|invit|session|token|key|auth|access/i;
 
 /** Tables that hold what a user or a payment is: never public by design, whatever a policy is called. */
@@ -302,6 +304,8 @@ export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue
       else if (pbd) severity = severity === 'critical' ? 'warning' : 'info';
       // An open INSERT by signed-in users into a table with no owner / parent column (a "create a household" sign-up step) cannot forge or touch anyone's rows.
       if (insertOnly && severity === 'warning' && roles0.every((r) => r === 'authenticated') && verdict.level !== 'sensitive' && !GRANTS_ACCESS_RE.test(t.name) && t.columns && t.columns.size > 0 && ![...t.columns].some((c) => /(?:^|_)(?:id|by|user|owner|uid)$/i.test(c) && c.toLowerCase() !== 'id')) severity = 'info';
+      // Proof: anon can UPDATE or DELETE every row (policy true for the anon role, privilege granted): anyone with the public key can rewrite or wipe the table. Log / tracking tables are excluded.
+      if (severity !== 'critical' && writes.some((o) => o.role === 'anon' && (o.cmd === 'update' || o.cmd === 'delete')) && !LOG_TABLE_RE.test(t.name) && !words(t.name).some((w) => TRACKING_WORDS.has(w))) severity = 'critical';
       // Proof: a people table (profiles, users, members, ...) with a personal-data column (email, phone, address, dob, ssn) that anon can read in full.
       // A "viewable by everyone" policy name is not intent for contact details: critical whatever the public-by-design signal says.
       if (severity !== 'critical' && list.some((o) => o.cmd === 'select' && o.role === 'anon') && peopleTableWithPii(t)) severity = 'critical';

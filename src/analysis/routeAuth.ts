@@ -34,6 +34,8 @@ export interface UnauthRoute {
   guardUnseen?: boolean;
   /** Proof: a service-role / admin client deletes or changes rows picked by a request-supplied id and nothing looks at the caller. Critical. */
   destructiveAdmin?: boolean;
+  /** The handler reads the session / account cookie itself and rejects callers without it: info (its own check, a shape we do not model). */
+  cookieSession?: boolean;
 }
 
 export interface RouteAuthOptions {
@@ -407,6 +409,11 @@ function isHttpClientFile(file: string, src: string | undefined): boolean {
   return HTTP_CLIENT_RE.test(src) && !SERVER_FRAMEWORK_RE.test(src);
 }
 
+/** `cookies().get('session')`, `request.cookies.get('account_token')`, `req.cookies.session`: a cookie whose name says it identifies the caller. */
+const SESSION_COOKIE_RE = /\bcookies\s*(?:\(\s*\))?\s*\??\.\s*get\s*\(\s*(?:(['"`])[^'"`]*(?:session|auth|account|user|token|sid|jwt|login)[^'"`]*\1|[A-Za-z_$][\w$.]*(?:SESSION|AUTH|ACCOUNT|USER|TOKEN|COOKIE|session|cookie)\w*)|\b(?:req|request)\.cookies\.(?:session|auth|account|user|token|sid|jwt)\w*\b/i;
+/** What the handler does when that cookie is missing: 401 / 403, a redirect, notFound, or an early return on the empty value. */
+const COOKIE_ABSENT_RE = /\bstatus\s*:\s*40[13]\b|\b40[13]\b|unauthori[sz]ed|forbidden|\bredirect\s*\(|NextResponse\.redirect|\bif\s*\(\s*!\s*[\w$.?]+\s*\)\s*(?:\{\s*)?(?:return|throw)\b/i;
+
 export function unauthenticatedRoutes(routes: Route[], sources: Map<string, string>, opts: RouteAuthOptions = {}): UnauthRoute[] {
   const code = routes.filter((r) => r.source !== 'openapi');
   const projectUsesAuth = code.some((r) => r.guarded) || [...sources.values()].some((s) => GUARD_RE.test(s) || AUTH_MODEL_RE.test(s));
@@ -447,6 +454,8 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     }
     const htext = fileSrc ? handlerText(r, fileSrc) : '';
     if (htext && IDENTITY_SOURCE_RE.test(htext) && EARLY_EXIT_RE.test(htext)) continue;
+    // The handler reads the session / account cookie itself, looks it up and turns signed-out callers away (or answers with no account): its own check, in a shape we do not model.
+    const readsSessionCookie = !!htext && SESSION_COOKIE_RE.test(htext) && COOKIE_ABSENT_RE.test(htext);
     const helper = htext ? helperGuardKind(htext, r.file, sources) : null;
     if (helper === 'guard') continue;
     // An imported helper with an auth / admin / session / guard-like name called before the handler's first data operation
@@ -456,6 +465,10 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     // Sign-in / error / not-allowed screens under /admin are public on purpose.
     if (admin && method === 'GET' && PUBLIC_ADMIN_PAGE_RE.test(r.path)) continue;
     if (middleware.some((re) => re.test(r.path))) continue;
+    if (readsSessionCookie && !admin) {
+      out.push({ route: r, severity: 'info', reason: method === 'DELETE' ? 'delete' : 'mutating', cookieSession: true });
+      continue;
+    }
     if (coveredByAuthLayout(r.file, sources)) continue;
     // A catch-all that only hands every request to a Hono app: the app's own routes carry the auth middleware.
     if (honoAuth && isHonoMount(sources.get(r.file))) continue;

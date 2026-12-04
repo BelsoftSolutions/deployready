@@ -1,0 +1,1 @@
+{"description":"A companies table that anon can insert, update and delete in full (policy true for anon)","expected":[{"rule":"rls-permissive-policy","present":true,"severity":"critical","file":"supabase/migrations/20250101000000_companies.sql"}]}
