@@ -130,6 +130,10 @@ export const SUPABASE_RULES: Record<string, RuleTemplate> = {
     what: 'This edge function puts one of your server-side secrets (an API key) into its response, so every caller, including anyone who just signs up, can read it and use it as their own.',
     fix: { generic: 'Make the upstream call inside the function and return only the result, or mint a short-lived token scoped to that one user. Never return the app-level key, and rotate the key that was exposed.' },
   },
+  'seed-account-password': {
+    what: 'A seed or demo function creates accounts, an admin among them, with a password written in the code. Anyone who can read the repository knows the password, and it stays valid on every deployment where the seed ran.',
+    fix: { generic: 'Generate the password at run time (a random value printed once) or read it from an environment variable, never commit it, remove the seed function from deployed projects, and change the password of any admin account created with the fixed one.' },
+  },
   'edge-function-token-gated': {
     what: 'This edge function is public on purpose but checks a looked-up token with expiry or revocation, which is a valid capability check. Review it for rate limiting and token strength.',
     fix: { generic: 'Use long random tokens (128+ bits), rate limit by IP and token, return the same error for unknown, expired and revoked tokens, and keep tokens out of logs.' },

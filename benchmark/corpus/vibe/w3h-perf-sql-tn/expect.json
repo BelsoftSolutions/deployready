@@ -1,0 +1,11 @@
+{
+  "description": "SQL built from a seeded id in a perf tooling script is info, not a warning",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": true,
+      "severity": "info"
+    }
+  ]
+}

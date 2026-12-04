@@ -8,9 +8,10 @@ describe('w1o: hardcoded-secret context', () => {
     const f = await scanFiles({ 'tests/conn.test.ts': "vi.stubEnv('DATABASE_URL', 'postgres://svc:" + 'x9Kq2LmZ7vRt4' + "@db.internal.example:5432/app');\n" });
     expect(sev(f, 'hardcoded-secret')).not.toContain('critical');
   });
-  it('a live-shaped key in a test file stays critical', async () => {
+  it('a live-shaped key in a test file is a warning (never critical in test code)', async () => {
     const f = await scanFiles({ 'tests/aws.test.ts': `const k = "${awsKey}";\n` });
-    expect(sev(f, 'hardcoded-secret')).toContain('critical');
+    expect(sev(f, 'hardcoded-secret')).toContain('warning');
+    expect(sev(f, 'hardcoded-secret')).not.toContain('critical');
   });
   it('a live-shaped key in app code stays critical', async () => {
     const f = await scanFiles({ 'src/aws.ts': `const k = "${awsKey}";\n` });

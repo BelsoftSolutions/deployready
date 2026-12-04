@@ -4,6 +4,7 @@
  */
 import type { Finding } from '../../types';
 import { webFinding } from './common';
+import { importedNames, isGateName } from '../gateNames';
 import { calleeName, chainOf, fnName, isFunctionNode, isJsPath, lineOf, parseCached, rootIdentifier, snippet, stringValue, unwrap, walk, walkShallow, type N } from './taint';
 
 const AUTH_CALL = /(?:^auth$|getAuth|authenticate|authorize|currentUser|current_?user|getUser|getSession|getServerSession|getCurrent\w*|requireUser|require\w*(?:User|Auth|Session|Login|Admin|Role)|ensure\w*|assert\w*(?:Auth|User|Login|Session|Admin)|verifySession|verifyAuth|verifyToken|validateRequest|checkAuth|checkSession|checkUser|withAuth|protect|isAuthenticated|isLoggedIn|getToken|session|clerk|getKindeServerSession|useSession|hasPermission|checkPermission|can[A-Z]\w*|isAdmin|requireAdmin|getAuthUser|getMe\b|whoami)/i;
@@ -79,6 +80,23 @@ export function hasAuth(fn: N): boolean {
   return found;
 }
 
+/** The action calls an imported helper whose name says it is the caller check (`requireAccess(...)`, `viewerFor(...)`, `requireManager()`). */
+export function callsImportedGateAst(fn: N, imported: Set<string>): boolean {
+  if (imported.size === 0) return false;
+  let found = false;
+  walk(fn, (n) => {
+    if (found) return false;
+    if (n.type === 'CallExpression') {
+      const callee = unwrap(n.callee);
+      const name = calleeName(n) ?? '';
+      const root = callee.type === 'MemberExpression' ? rootIdentifier(callee) : name;
+      if (root && imported.has(root) && isGateName(name)) found = true;
+    }
+    return undefined;
+  });
+  return found;
+}
+
 export function hasDirective(body: N, name: string): boolean {
   return !!body?.directives?.some((d: N) => d.value?.value === name);
 }
@@ -117,6 +135,7 @@ export function serverActionJs(relPath: string, source: string): Finding[] {
   if (!ast) return [];
   const out: Finding[] = [];
   const seen = new Set<number>();
+  const imported = importedNames(source);
 
   const check = (fn: N, name: string | null): void => {
     if (!fn.async && fn.type !== 'ArrowFunctionExpression' && fn.type !== 'FunctionDeclaration' && fn.type !== 'FunctionExpression') return;
@@ -124,7 +143,7 @@ export function serverActionJs(relPath: string, source: string): Finding[] {
     if (name && PUBLIC_NAME.test(name)) return;
     const write = findWrite(fn);
     if (!write) return;
-    if (hasAuth(fn)) return;
+    if (hasAuth(fn) || callsImportedGateAst(fn, imported)) return;
     const line = lineOf(write);
     if (seen.has(line)) return;
     seen.add(line);

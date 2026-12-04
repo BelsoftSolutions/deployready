@@ -9,12 +9,15 @@ import type { Finding } from '../../types';
 import { webFinding } from '../web/common';
 import { isJsPath, parseCached, unwrap, walk, type N } from '../web/taint';
 import { detectGuards } from './edgeAuth';
+import { comparesSecretEnv } from './secretCompare';
 import { isNonProdPath } from '../../secrets/precision';
 
 const FN_RE = /(?:^|\/)supabase\/functions\/([^/]+)\/(?!.*__tests__)[^/]+\.(?:[cm]?[jt]sx?)$/;
 const ENV_CALL_RE = /(?:Deno\.env\.get|Bun\.env\.get)\s*\(\s*['"`]([A-Za-z0-9_]+)['"`]\s*\)|process\.env\.([A-Za-z0-9_]+)/g;
 const SECRET_NAME_RE = /secret|token|key|password|passwd|credential|private/i;
 const PUBLIC_NAME_RE = /public|publishable|anon|mapbox|maps|sentry|dsn|posthog|analytics|site_?key|client_?id|app_?id|url|host|endpoint|region|vapid_?public|firebase_?api/i;
+/** Env names that hold a database connection string / URL with credentials: a secret even though the name ends in URL. */
+const DB_URL_ENV_RE = /^(?:(?:SUPABASE_)?DB_URL|DATABASE_URL|DIRECT_URL|SUPABASE_DB_URL|POSTGRES_URL\w*|POSTGRESQL_URL|PG_URL|MONGO\w*_(?:URL|URI)|MYSQL_URL|REDIS_URL)$|CONNECTION_STRING|(?:^|_)DB_(?:URL|URI|DSN)$/i;
 const ADMIN_GATE_RE = /\bis_?admin\b|\bisAdmin\b|has_?role|\brole\s*(?:===?|!==?|<>)\s*['"`](?:admin|owner|super)|['"`]admin['"`]\s*\)?\s*\.?\s*(?:includes|has)|requireAdmin|assertAdmin|app_metadata\??\.\s*role|user_roles|\bprofiles?\b[\s\S]{0,80}\brole\b/i;
 
 function balanced(source: string, open: number): string {
@@ -32,7 +35,7 @@ function secretEnvs(source: string): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const m of source.matchAll(ENV_CALL_RE)) {
     const env = m[1] ?? m[2]!;
-    if (!SECRET_NAME_RE.test(env) || PUBLIC_NAME_RE.test(env)) continue;
+    if (!DB_URL_ENV_RE.test(env) && (!SECRET_NAME_RE.test(env) || PUBLIC_NAME_RE.test(env))) continue;
     const vars = out.get(env) ?? [];
     const lineStart = source.lastIndexOf('\n', m.index!) + 1;
     const before = source.slice(lineStart, m.index!);
@@ -90,40 +93,69 @@ function blankStrings(src: string): string {
   return out;
 }
 
+const KEY_CONST_NAME_RE = /key|secret|token|pass|code|auth|access/i;
+
+/**
+ * The request is compared with a key that is written in the source (`const ACCESS_KEY = 'abc...'; if (key !== ACCESS_KEY) return 401`, or against a literal
+ * list of keys). Anyone who can read the repository has it, so it is not a caller check: it must not stop a secret-handout finding.
+ */
+export function comparesHardcodedKey(source: string): boolean {
+  const names: string[] = [];
+  for (const m of source.matchAll(/\b(?:const|let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*(['"`])([^'"`$\n]{8,})\2/g)) {
+    if (KEY_CONST_NAME_RE.test(m[1]!) && !/\s/.test(m[3]!) && !/^https?:\/\//.test(m[3]!)) names.push(m[1]!);
+  }
+  for (const n of names) {
+    if (new RegExp(`[!=]=(?:=)?\\s*(?:\`Bearer\\s*\\\${\\s*)?${n}\\b|\\b${n}\\s*[!=]=(?:=)?\\s*[\\w.]|\\[[^\\]]*\\b${n}\\b[^\\]]*\\]\\.includes\\(`).test(source)) return true;
+  }
+  // inline literal or a literal list of keys
+  if (/(?:headers\.get\([^)]*\)|\b\w*(?:key|token|secret|auth|bearer)\w*)\s*[!=]=(?:=)?\s*(?:`Bearer\s*)?(['"`])[^'"`$\s]{8,}\1/i.test(source)) return true;
+  if (/\[\s*(?:['"`][^'"`\s]{8,}['"`]\s*,?\s*)+\]\.includes\s*\(\s*\w*(?:key|token|secret|auth|bearer|header)\w*/i.test(source)) return true;
+  return false;
+}
+
 export function secretHandout(relPath: string, source: string): Finding[] {
   const m = FN_RE.exec(relPath);
   if (!m || m[1]!.startsWith('_') || !isJsPath(relPath)) return [];
   if (!/\bDeno\.serve\b|\bserve\s*\(|export\s+default/.test(source)) return [];
   const envs = secretEnvs(source);
-  if (envs.size === 0) return [];
+  const ENV_DUMP_RE = /Deno\.env\.toObject\s*\(|(?:Bun|process)\.env(?![\w.[])/;
+  if (envs.size === 0 && !ENV_DUMP_RE.test(source)) return [];
   const g = detectGuards(source);
   // A webhook signature, a shared-secret compare or an admin-only gate means the caller is trusted with the value.
-  if (g.signature || g.secretCompare || ADMIN_GATE_RE.test(source)) return [];
+  // A key that is written in the source itself is not a secret (the repository is public or shared): it does not count as a gate.
+  const staticKey = comparesHardcodedKey(source) && !comparesSecretEnv(source);
+  if (g.signature || (g.secretCompare && !staticKey) || ADMIN_GATE_RE.test(source)) return [];
   const responseRe = /\b(?:new\s+Response|Response\.json|\.json|jsonResponse|respond|ok)\s*\(/g;
   for (const r of source.matchAll(responseRe)) {
     const open = r.index! + r[0].length - 1;
     // Values that go to an upstream API inside the response expression (`new Response(await fetch(url, { headers: { Authorization: key } }))`) are not handed out.
     const strip = (t: string): string => t.replace(/\bfetch\s*\(/g, (x) => 'f' + 'x'.repeat(x.length - 2) + '(').replace(/(?:headers|Authorization|apikey|x-api-key)\s*:/gi, 'h:');
-    const rawArgs = strip(balanced(source, open));
+    // `Boolean(Deno.env.get('X'))`, `!!process.env.X`, `typeof ...` and `X ? 'set' : 'missing'` say whether it is configured, not what it is
+    const rawArgs = strip(balanced(source, open)).replace(/Boolean\(\s*(?:(?:Deno|Bun)\.env\.get\s*\([^)]*\)|process\.env\.\w+)\s*\)|!!\s*(?:(?:Deno|Bun)\.env\.get\s*\([^)]*\)|process\.env\.\w+)|typeof\s+\S+|(?:(?:Deno|Bun)\.env\.get\s*\([^)]*\)|process\.env\.\w+)\s*(?:\?[^.]|[!=]==?\s*(?:undefined|null))/g, ' ');
     // Names inside string literals (error text like "X_API_KEY not configured") are not values
     const args = strip(blankStrings(balanced(source, open)));
+    // The whole environment in the response (`Response.json(Deno.env.toObject())`): every secret the function can read.
+    if (ENV_DUMP_RE.test(args) && !/Object\.keys\s*\(\s*(?:Deno|process|Bun)\.env/.test(args)) envs.set('the whole environment', []);
     for (const [env, vars] of envs) {
+      if (env === 'the whole environment' && !ENV_DUMP_RE.test(args)) continue;
       const direct = new RegExp(`(?:Deno\\.env\\.get|Bun\\.env\\.get)\\s*\\(\\s*['"\`]${env}['"\`]\\s*\\)|process\\.env\\.${env}\\b`).test(rawArgs);
       // `Boolean(key)`, `!!key`, `key ? 'set' : 'missing'`, `key.length` say whether it is configured, not what it is
       const shown = (v: string): string => args.replace(new RegExp(`Boolean\\(\\s*${v}\\s*\\)|!!\\s*${v}\\b|\\b${v}\\s*\\?[^.]|typeof\\s+${v}\\b|\\b${v}\\s*[!=]==?\\s*(?:undefined|null)|\\b${v}\\.length`, 'g'), ' ');
       const viaVar = vars.some((v) => new RegExp(`(?<![\\w$.])${v}(?![\\w$])(?!\\s*\\()`).test(shown(v)) && !new RegExp(`\\$\\{\\s*${v}\\s*\\}`).test(args) && !new RegExp(`['"\`]\\s*\\+\\s*${v}`).test(args));
-      if (!direct && !viaVar) continue;
+      const dump = env === 'the whole environment';
+      if (!direct && !viaVar && !dump) continue;
       const line = source.slice(0, r.index!).split('\n').length;
       const anon = !g.user;
+      const gateText = staticKey ? 'The only check is a static access key written in the function source, which anyone who can read the repository (or a past copy of it) has, so it is not a caller check.' : anon ? 'The function does not check the caller, so every visitor can read it.' : 'The function only checks that the caller is signed in, and anyone can sign up, so every account holder can read it.';
       return [
         webFinding({
           rule: 'secret-handout',
-          title: `Edge Function "${m[1]}" returns the server secret ${env} to its caller`,
+          title: `Edge Function "${m[1]}" returns ${dump ? 'its whole environment (every server secret)' : `the server secret ${env}`} to its caller`,
           severity: 'critical',
           file: relPath,
           line,
           description:
-            `The response of /functions/v1/${m[1]} contains the value of ${env}, a server-side secret. ${anon ? 'The function does not check the caller, so every visitor can read it.' : 'The function only checks that the caller is signed in, and anyone can sign up, so every account holder can read it.'} ` +
+            `The response of /functions/v1/${m[1]} contains ${dump ? 'every environment variable the function can read, including its server-side secrets' : `the value of ${env}, a server-side secret`}. ${gateText} ` +
             'They can then use your key directly, outside your app and without your limits, and you pay for it or lose the account behind it.',
           recommendation:
             'Never return an app-level key to the browser. Make the upstream call inside the function and return only the result, or mint a short-lived, narrowly scoped token for that one user. Rotate the key that was exposed.',

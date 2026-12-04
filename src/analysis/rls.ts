@@ -200,6 +200,18 @@ function isLookupTable(t: TableState): boolean {
   return ![...t.columns].some((c) => /^(?:user_id|patient_id|patient_name|owner_id)$/i.test(c) || words(c).some((w) => STRONG_PRIVATE_COLUMN_WORDS.has(w)));
 }
 
+/** Columns that identify a person: an anonymous read of them is a privacy leak, not a catalogue. */
+const PII_COLUMN_RE = /(?:^|_)(?:e_?mail|phone|mobile|telephone|tel|address|street|dob|birth_?date|birthday|date_of_birth|ssn|social_security|national_id|passport)(?:$|_)|^(?:email|phone|address|dob|ssn)\w*$/i;
+/** Tables that hold people (profiles, users, members, customers, contacts, leads, patients, ...). */
+const PEOPLE_TABLE_RE = /(?:^|_)(?:profiles?|users?|members?|accounts?|customers?|people|persons?|contacts?|clients?|leads?|subscribers?|patients?|employees?|students?|attendees?|registrations?|applicants?|candidates?|riders?|drivers?|players?)(?:$|_)/i;
+
+/** The table is a people table with a personal-data column (proof: the columns are in the migration). */
+export function peopleTableWithPii(t: TableState): string | null {
+  if (!t.columns || !PEOPLE_TABLE_RE.test(t.name.replace(/[^a-z0-9]+/gi, '_'))) return null;
+  for (const c of t.columns) if (PII_COLUMN_RE.test(c)) return c;
+  return null;
+}
+
 export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue[] {
   const cfg = opts.config ?? {};
   const exposed = new Set((cfg.exposedSchemas ?? DEFAULT_EXPOSED).map((s) => s.trim().replace(/"/g, '')));
@@ -268,6 +280,9 @@ export function analyzeRlsModel(model: DbModel, opts: RlsOptions = {}): RlsIssue
       else if (pbd) severity = severity === 'critical' ? 'warning' : 'info';
       // An open INSERT by signed-in users into a table with no owner / parent column (a "create a household" sign-up step) cannot forge or touch anyone's rows.
       if (insertOnly && severity === 'warning' && roles0.every((r) => r === 'authenticated') && verdict.level !== 'sensitive' && !GRANTS_ACCESS_RE.test(t.name) && t.columns && t.columns.size > 0 && ![...t.columns].some((c) => /(?:^|_)(?:id|by|user|owner|uid)$/i.test(c) && c.toLowerCase() !== 'id')) severity = 'info';
+      // Proof: a people table (profiles, users, members, ...) with a personal-data column (email, phone, address, dob, ssn) that anon can read in full.
+      // A "viewable by everyone" policy name is not intent for contact details: critical whatever the public-by-design signal says.
+      if (severity !== 'critical' && list.some((o) => o.cmd === 'select' && o.role === 'anon') && peopleTableWithPii(t)) severity = 'critical';
       const relevant = verdict.level === 'public' ? writes : list;
       const roles = [...new Set(relevant.map((o) => o.role))];
       const commands = [...new Set(relevant.map((o) => o.cmd))];

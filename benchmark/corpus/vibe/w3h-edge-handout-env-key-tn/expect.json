@@ -1,0 +1,10 @@
+{
+  "description": "Same function, key held in an environment variable and only a configured flag returned: no handout",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "secret-handout",
+      "present": false
+    }
+  ]
+}

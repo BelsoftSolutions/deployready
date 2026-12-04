@@ -95,13 +95,13 @@ describe('w3g: static findings in dev / test / script code are info', () => {
     expect(await sevFor('src/api.js', src, 'sql-injection')).not.toContain('info');
     expect(await sevFor('src/mocks/api.js', src, 'sql-injection')).toEqual(['info']);
   });
-  it('a forged test secret in a mock dir is info; a live-shaped key in a mock dir stays', async () => {
+  it('a forged test secret in a mock dir is info; a live-shaped key in a mock dir is a warning, never critical', async () => {
     const fake = `const SECRET = '${'dummy' + '_'.repeat(2) + 'secret'}';\nconst jwt = require('jsonwebtoken');\nmodule.exports = jwt.sign({ role: 'admin' }, SECRET);\n`;
     const rules = (await scanFiles({ 'mocks/token.js': fake })).filter((f) => /secret|jwt/.test(f.rule)).map((f) => f.severity);
     expect(rules.every((s) => s === 'info')).toBe(true);
-    const live = `const k = '${'sk_' + 'live_' + 'x1'.repeat(14)}';\n`;
+    const live = `const k = '${'sk_' + 'live_' + 'a1B2c3D4e5F6g7H8i9J0k1L2'}';\n`;
     const out = (await scanFiles({ 'mocks/pay.js': live })).filter((f) => f.rule === 'hardcoded-secret').map((f) => f.severity);
-    expect(out).toEqual(['critical']);
+    expect(out).toEqual(['warning']);
   });
 });
 

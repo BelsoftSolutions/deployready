@@ -91,3 +91,64 @@ export function capRepeatedCriticals(findings: Finding[]): void {
   findings.length = w;
   findings.push(...notes);
 }
+
+const WARN_CAP_AFTER = 8;
+const WARN_CAP_SHOWN = 5;
+/** Secret / credential rules: each leaked value is its own problem, so they are never grouped. */
+const WARN_CAP_EXEMPT_RE = /secret|credential|password|api-?key|token|private-key|service-role|key-in-client|git-history/i;
+
+/** How much evidence a warning carries; higher is listed first when a noisy rule is capped. */
+function evidenceScore(f: Finding): number {
+  let s = 0;
+  if (f.proven) s += 4;
+  if (f.wouldBe === 'critical') s += 3;
+  if (f.evidence) s += 2;
+  if (f.line) s += 1;
+  if (/may be guarded elsewhere|could not be checked|no sign-in check in its handler/i.test(f.title)) s -= 2;
+  if (/^\s*(?:note|review)\b/i.test(f.title)) s -= 1;
+  return s;
+}
+
+/**
+ * One rule producing more than eight warnings in one app (the same missing-check pattern on dozens of routes) should not bury the rest of the report:
+ * the five with the most evidence stay, the others are replaced by one info note with the count and where they are. Only static findings are grouped;
+ * secret / credential rules are exempt (every leaked value counts). Run after capRepeatedCriticals. Mutates `findings` in place.
+ */
+export function capRepeatedWarnings(findings: Finding[]): void {
+  const byRule = new Map<string, Finding[]>();
+  for (const f of findings) {
+    if (f.severity !== 'warning' || f.note || f.source !== 'static' || CAP_EXEMPT.has(f.rule) || WARN_CAP_EXEMPT_RE.test(f.rule)) continue;
+    const g = byRule.get(f.rule);
+    if (g) g.push(f);
+    else byRule.set(f.rule, [f]);
+  }
+  const drop = new Set<Finding>();
+  const notes: Finding[] = [];
+  for (const [rule, g] of byRule) {
+    if (g.length <= WARN_CAP_AFTER) continue;
+    const ranked = g.map((f, i) => ({ f, i, s: evidenceScore(f) })).sort((a, b) => b.s - a.s || a.i - b.i);
+    const keep = new Set(ranked.slice(0, WARN_CAP_SHOWN).map((x) => x.f));
+    const rest = g.filter((f) => !keep.has(f));
+    for (const f of rest) drop.add(f);
+    const files = new Set(rest.map((f) => f.file ?? ''));
+    const where = rest.slice(0, MAX_LISTED).map((f) => (f.file ? `${f.file}${f.line ? ':' + f.line : ''}` : f.title)).join(', ') + (rest.length > MAX_LISTED ? `, and ${rest.length - MAX_LISTED} more` : '');
+    const head = g[0]!;
+    notes.push(
+      makeNote({
+        rule,
+        title: `${rest.length} more "${rule}" warnings of the same kind (grouped, ${files.size} file${files.size === 1 ? '' : 's'})`,
+        category: head.category,
+        source: head.source,
+        description: `"${rule}" produced ${g.length} warnings in this project; the ${WARN_CAP_SHOWN} with the most evidence are listed above and these ${rest.length} follow the same pattern: ${where}. Fix the pattern once (a shared guard, a middleware, a layout) and re-scan; if one of them is the real problem it will surface again.`,
+        recommendation: head.recommendation,
+        file: rest[0]!.file,
+        dedupeKey: `capped-warnings:${rule}`,
+      }),
+    );
+  }
+  if (drop.size === 0) return;
+  let w = 0;
+  for (const f of findings) if (!drop.has(f)) findings[w++] = f;
+  findings.length = w;
+  findings.push(...notes);
+}

@@ -1,0 +1,11 @@
+{
+  "description": "An imported device / session helper counts as an auth-like construct: warning, never critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

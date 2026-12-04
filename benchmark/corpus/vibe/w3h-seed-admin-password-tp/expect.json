@@ -1,0 +1,16 @@
+{
+  "description": "A seed edge function creates an admin account with a password written in the source: critical",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "seed-account-password",
+      "present": true,
+      "severity": "critical"
+    },
+    {
+      "rule": "edge-function-no-auth",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "description": "Same policy on a profiles table with no personal-data column: not critical (a display-name directory)",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "rls-permissive-policy",
+      "present": true,
+      "severity": "info"
+    }
+  ]
+}

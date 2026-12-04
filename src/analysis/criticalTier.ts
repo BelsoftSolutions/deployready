@@ -34,6 +34,7 @@ export const CRITICAL_ALLOWED: Readonly<Record<string, string>> = {
   'firebase-rules-open': 'proof: the rules text itself lets anyone write (or read everything via a recursive wildcard); clearly public content collections are emitted as warnings',
   'secret-handout': 'proof: an Edge Function puts a server-side secret env value into its response body (not behind an admin / signature / shared-secret gate)',
   'edge-function-token-vending': 'proof: public function mints a credential with the app secrets and returns it (no caller check, severity set by the rule)',
+  'seed-account-password': 'proof: an HTTP-reachable seed function creates an admin account with a password written in its source',
   'secret-prefix-leak': 'proof: the response carries the start of a named environment secret',
   'edge-function-no-auth': 'proof: public function that uses service/app secrets and checks no caller (includes token vending)',
 };

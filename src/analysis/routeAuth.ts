@@ -14,7 +14,8 @@
  */
 import type { Route } from '../types';
 import { comparesSecretEnv } from './vuln/secretCompare';
-import { EARLY_EXIT_RE, IDENTITY_SOURCE_RE, hasBeforeRequestGuard, hasEarlierGuardUse, helperGuardKind, mountGuarded } from './guardResolve';
+import { callsImportedGate } from './gateNames';
+import { EARLY_EXIT_RE, IDENTITY_SOURCE_RE, blankStrings, hasBeforeRequestGuard, hasEarlierGuardUse, helperGuardKind, mountGuarded } from './guardResolve';
 
 export interface UnauthRoute {
   route: Route;
@@ -443,7 +444,10 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     if (htext && IDENTITY_SOURCE_RE.test(htext) && EARLY_EXIT_RE.test(htext)) continue;
     const helper = htext ? helperGuardKind(htext, r.file, sources) : null;
     if (helper === 'guard') continue;
-    const unresolvedGuard = helper === 'weak';
+    // An imported helper with an auth / admin / session / guard-like name called before the handler's first data operation
+    // (`requireAdmin()`, `assertAdmin(req)`, `withAdmin(handler)`): its body is out of reach, but it is the caller check in all likelihood.
+    const gateByName = !!fileSrc && !!htext && (/(?:^|\/)route\.[jt]sx?$/.test(r.file) || /(?:^|\/)pages\/api\//.test(r.file)) && callsImportedGate(blankStrings(htext), fileSrc);
+    const unresolvedGuard = helper === 'weak' || gateByName;
     // Sign-in / error / not-allowed screens under /admin are public on purpose.
     if (admin && method === 'GET' && PUBLIC_ADMIN_PAGE_RE.test(r.path)) continue;
     if (middleware.some((re) => re.test(r.path))) continue;

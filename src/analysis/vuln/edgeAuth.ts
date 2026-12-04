@@ -105,7 +105,7 @@ export function callsImportedGuard(source: string): boolean {
 }
 
 
-const LOCAL_AUTH_IMPORT_NAME_RE = /auth|guard|verify|admin|caller|session|require|permission|role/i;
+const LOCAL_AUTH_IMPORT_NAME_RE = /auth|guard|verify|admin|caller|session|require|permission|role|device|token|member|staff|owner|tenant/i;
 const AUTH_LIKE_RE = new RegExp(
   [
     '\\.auth\\.\\w+\\s*\\(', // supabase.auth.getUser / getClaims / admin.*
@@ -285,7 +285,8 @@ const TOKEN_KEYS = 'access_?token|id_?token|refresh_?token|session_?token|sas_?t
 const RETURNS_TOKEN_RE = new RegExp(`(?:Response(?:\\.json)?\\s*\\(|\\breturn\\s+|json\\s*\\()[\\s\\S]{0,240}?(?:\\b(?:${TOKEN_KEYS})\\b\\s*(?:[:,}]|\\))|\\.\\s*(?:${TOKEN_KEYS})\\b|\\b(?:client_?secret|api_?key)\\s*:)`, 'i');
 const MINTS_TOKEN_RE = /auth\.admin\.generateLink|\bgenerateLink\s*\(|auth\.admin\.createSession|\bcreateSession\s*\(|\bnew\s+SignJWT\b|grant_type|client_credentials|\/oauth2?\/|\/token\b|\bSignJWT\b|\bjwt\.sign\s*\(|\bgenerate(?:Access)?Token\b|\bcreateSignedToken\b|\bgetAccessToken\s*\(/i;
 /** Endpoints that are public by design (health checks, feeds, unsubscribe links, webhooks). */
-const PUBLIC_NAME_RE = /(?:webhook|health|ping|public|unsubscribe|redirect|pixel|og-|sitemap|rss|feed)/i;
+// whole name parts only: `admin-replay-feedback` is not a feed, `mapping-tool` is not a ping, `blog-sync` is not an og- image
+const PUBLIC_NAME_RE = /(?:webhook|health|public|unsubscribe|redirect|pixel|sitemap)|(?:^|[-_])(?:ping|og|rss|feed)(?:$|[-_])/i;
 const GUEST_FLOW_NAME_RE = /(?:^|[-_])(?:coupon|promo|voucher|guest|checkout|order|cart|booking|quote|waitlist|subscribe|newsletter|contact)(?:$|[-_])/i;
 
 /** Flows that must work without a session: sign-up, password reset, OAuth callback, unsubscribe link, email confirm. */
@@ -302,6 +303,9 @@ const HONEYPOT_RE = /honeypot|honey_?pot|trap_?field|bot_?field/i;
 const LEAD_NAME_RE = /(?:^|[-_])(?:lead|leads|inquiry|enquiry|sponsor|feedback|contact|reply|apply|application|rsvp|survey|waitlist|interest|demo|hold|holds)(?:$|[-_])/i;
 /** Maintenance / cron sweeps. */
 const CLEANUP_NAME_RE = /(?:^|[-_])(?:clean|cleanup|expire|expired|expiry|sweep|prune|gc|cron|maintenance|release|housekeeping|reap)(?:$|[-_])/i;
+/** Admin / maintenance tools by name: they act on everyone's data and are meant for the owner only (not password-reset flows). */
+const ADMIN_ACTION_NAME_RE = /(?:^|[-_])admin(?:$|[-_])|(?:^|[-_])(?:replay|backfill|seed|migrate|migration|resync|reindex|rebuild|repair|purge|reset)(?:$|[-_])/i;
+const PASSWORD_FLOW_NAME_RE = /pass(?:word|wd)?[-_]?reset|reset[-_]?pass|forgot|recover/i;
 /** Names that wipe everything. */
 const DESTROY_ALL_NAME_RE = /(?:^|[-_])(?:delete|destroy|wipe|purge|drop|truncate|reset|clear|clean|remove|nuke)[-_]?(?:all|everything|database|db|data|users|accounts?)(?:$|[-_])|(?:^|[-_])delete[-_]?(?:account|user)s?(?:$|[-_])/i;
 /** Paid model APIs: an unauthenticated function calling these with the owner's key lets anyone spend the owner's money. */
@@ -460,6 +464,10 @@ export function edgeAuthVerdict(name: string, source: string, requireServe = tru
     const open = (relayFullyClientControlled(source) || (service && clientDrivenDb(source))) && protections.length === 0;
     severity = open ? 'critical' : 'warning';
     reason = 'mail-relay';
+  } else if (service && ADMIN_ACTION_NAME_RE.test(name) && !PASSWORD_FLOW_NAME_RE.test(name)) {
+    // An admin / maintenance tool (admin-*, replay, backfill, seed, migrate, reset) that holds the service-role key and checks no caller: whoever has the public anon key can run it.
+    severity = 'critical';
+    reason = 'admin-action';
   } else if (protections.length > 0 || (CLEANUP_NAME_RE.test(name) && !touchesUserData(source)) || guest) {
     severity = 'warning';
   } else if (service) {

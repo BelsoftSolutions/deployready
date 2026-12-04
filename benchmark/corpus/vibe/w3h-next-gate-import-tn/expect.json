@@ -1,0 +1,11 @@
+{
+  "description": "Hard negative: an imported admin gate helper is called at the top of an admin route handler: at most an info note, not a warning",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "missing-auth-route",
+      "present": true,
+      "severity": "info"
+    }
+  ]
+}

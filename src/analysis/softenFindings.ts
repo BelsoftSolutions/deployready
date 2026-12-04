@@ -109,6 +109,15 @@ function note(f: Finding, severity: Finding['severity'], text: string): void {
 const TEST_ENV_RE = /(?:^|\/)\.env\.(?:test|testing|ci|e2e)(?:\.[\w-]+)?$/i;
 /** A value in the shape of a live provider credential (not a placeholder): stays critical even in test code. */
 const LIVE_KEY_LINE_RE = /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}|\bAKIA(?!IOSFODNN7EXAMPLE)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}|\bxox[abprs]-[A-Za-z0-9-]{20,}/;
+/** The key-shaped part of the line, with enough variety to be a real credential (not `sk_live_xxxxxxxx` or a run of one character). */
+function liveShapedKey(line: string): boolean {
+  const m = LIVE_KEY_LINE_RE.exec(line);
+  if (!m) return false;
+  const body = m[0].replace(/^(?:sk|rk)_live_|^gh[pousr]_|^xox[abprs]-|^AKIA/, '');
+  return new Set(body.toLowerCase()).size >= 10 && !/(.)\1{5,}|example|dummy|fake|sample|placeholder|test|xxxx|1234/i.test(body);
+}
+/** Seed / demo / example code a developer runs by hand: sample data, never a request handler. */
+const SEED_DEMO_PATH_RE = /(?:^|\/)(?:seeds?|seeders?|seeding|demos?|examples?|samples?|stubs?|playground|sandbox)\/|(?:^|\/)(?:seed|seeds|demo|example|sample)[-_.][^/]*\.[\w.]+$|[-_.](?:seed|seeds|demo|example)\.[\w.]+$/i;
 /** Firebase / Google client configuration shipped inside every app build: an identifier, not a secret. */
 const FIREBASE_CLIENT_FILE_RE = /(?:^|\/)(?:google-services\.json|GoogleService-Info\.plist)$/;
 /** The public Azure Storage emulator (Azurite) account: its name and key are published in Microsoft's documentation. */
@@ -138,10 +147,14 @@ function softenSecretByContext(f: Finding, line: string, nextLine: string): bool
     note(f, 'info', 'a private-key header followed by an ellipsis is documentation text, not a key.');
     return true;
   }
-  if (isTestPath(file) || isTestishFileName(file) || TEST_ENV_RE.test(file) || QA_MOCK_SCRIPT_DIR_RE.test(file)) {
-    // A value shaped like a live provider key stays critical even here (a real key pasted into a test is still leaked).
-    if (LIVE_KEY_LINE_RE.test(line)) return false;
-    note(f, 'info', 'in test code or a test environment file (not deployed), so a value here is a fixture. Check it is not a real credential.');
+  if (isTestPath(file) || isTestishFileName(file) || TEST_ENV_RE.test(file) || QA_MOCK_SCRIPT_DIR_RE.test(file) || SEED_DEMO_PATH_RE.test(file)) {
+    // A value shaped like a live provider key (valid length and variety) is still worth a look here (a real key pasted into a test is leaked), but never critical:
+    // test, fixture, mock, seed and demo code is not deployed.
+    if (liveShapedKey(line)) {
+      note(f, 'warning', 'in test, fixture, mock, seed or demo code, but the value is shaped like a live provider key (valid length and variety). If it is real, it is leaked: rotate it and keep it out of the repository; if it is a fixture, use an obvious fake.');
+      return true;
+    }
+    note(f, 'info', 'in test, fixture, mock, seed or demo code (not deployed), so a value here is a fixture. Check it is not a real credential.');
     return true;
   }
   if (LOCAL_DEV_FILE_RE.test(file) && COMPOSE_DEV_CRED_RE.test(line.trim()) && !LIVE_KEY_LINE_RE.test(line)) {

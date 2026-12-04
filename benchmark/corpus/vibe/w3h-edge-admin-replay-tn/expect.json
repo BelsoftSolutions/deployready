@@ -1,0 +1,10 @@
+{
+  "description": "Same admin-style function with a caller check (auth.getUser): no finding",
+  "strict": true,
+  "expected": [
+    {
+      "rule": "edge-function-no-auth",
+      "present": false
+    }
+  ]
+}

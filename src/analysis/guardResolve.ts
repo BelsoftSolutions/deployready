@@ -49,7 +49,7 @@ export function looksLikeGuardName(name: string): boolean {
 // ---- text scanning helpers ----
 
 /** The text with string / template literal contents and comments blanked (same length, so indexes stay valid). */
-function blankStrings(text: string): string {
+export function blankStrings(text: string): string {
   let out = '';
   let q = '';
   for (let i = 0; i < text.length; i++) {
