@@ -8,6 +8,7 @@
  */
 import { comparesSecretEnv } from './secretCompare';
 import { parseCached, unwrap, walk, type N } from '../web/taint';
+import { privilegedColumnWrite } from './routeDestructive';
 
 export const SERVICE_RE = /SERVICE_ROLE|serviceRole|service_role|SUPABASE_SERVICE_KEY|SUPABASE_SECRET_KEY|\bsb_secret_|supabaseAdmin\b|createAdminClient/;
 export const AUTH_CHECK_RE =
@@ -512,6 +513,8 @@ export function edgeAuthVerdict(name: string, source: string, requireServe = tru
   const authLike = hasAuthLikeConstruct(source);
   // Whoever calls decides their own role: a service-role write of a role / admin flag taken from the request, with no caller check anywhere.
   if (service && !authLike && privilegeGrantFromRequest(source)) return { kind: 'no-auth', severity: 'critical', service, writes: true, secrets, reason: 'privilege-grant' };
+  // Credits / balance / plan changed through the service role for an account id the request names, with no caller check.
+  if (service && !authLike && privilegedColumnWrite(source)) return { kind: 'no-auth', severity: 'critical', service, writes: true, secrets, reason: 'client-keyed' };
   if (vends) return { kind: 'token-vending', severity: publicName && !/token|auth|session|login|credential/i.test(name) ? 'warning' : authLike ? 'warning' : 'critical', service, writes, secrets, ...(authLike ? { reason: 'unrecognized-auth' } : {}) };
   const publicFlow = PUBLIC_FLOW_NAME_RE.test(name) && (ONE_TIME_INPUT_RE.test(source) || RATE_LIMIT_RE.test(source));
   if (publicName) return { kind: 'no-auth', severity: 'info', service, writes, secrets, publicFlow };

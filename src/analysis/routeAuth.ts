@@ -15,7 +15,7 @@
 import type { Route } from '../types';
 import { comparesSecretEnv } from './vuln/secretCompare';
 import { callsImportedGate } from './gateNames';
-import { destructiveAdminWrite } from './vuln/routeDestructive';
+import { destructiveAdminWrite, privilegedColumnWrite } from './vuln/routeDestructive';
 import { EARLY_EXIT_RE, IDENTITY_SOURCE_RE, blankStrings, hasBeforeRequestGuard, hasEarlierGuardUse, helperGuardKind, mountGuarded } from './guardResolve';
 
 export interface UnauthRoute {
@@ -34,6 +34,8 @@ export interface UnauthRoute {
   guardUnseen?: boolean;
   /** Proof: a service-role / admin client deletes or changes rows picked by a request-supplied id and nothing looks at the caller. Critical. */
   destructiveAdmin?: boolean;
+  /** Proof: credits / balance / plan are changed for an id the request supplies and nothing looks at the caller. Critical. */
+  privilegedWrite?: boolean;
   /** The handler reads the session / account cookie itself and rejects callers without it: info (its own check, a shape we do not model). */
   cookieSession?: boolean;
   /** Proof: the handler takes the caller's identity from a request header any client can set (`x-user-id`) and nothing verifies it. Critical. */
@@ -59,7 +61,7 @@ function isHonoMount(src: string | undefined): boolean {
 function honoAppUsesAuth(sources: Map<string, string>): boolean {
   for (const src of sources.values()) {
     if (!/new\s+(?:OpenAPI)?Hono\b|\bHono\s*[<(]/.test(src)) continue;
-    if (/\.use\s*\([^)]{0,200}(?:session|auth|jwt|bearer|api-?key)/i.test(src) || GUARD_RE.test(src)) return true;
+    if (/\.use\s*\([^)]{0,200}(?:session|auth|jwt|bearer|api-?key)/i.test(src) || GUARD_RE.test(src) || EXTRA_GUARD_RE.test(src)) return true;
   }
   // Middleware defined in its own module and attached per route: `app.get('/x', withRequireSession, ...)`.
   return [...sources.values()].some((src) => /\bcreateMiddleware\s*\(/.test(src) && /(?:session|auth|jwt|bearer|api-?key)/i.test(src));
@@ -204,7 +206,7 @@ function handlerText(route: Route, source: string): string {
   return !route.line || /(?:^|\/)route\.[jt]sx?$/.test(route.file) || /(?:^|\/)pages\/api\//.test(route.file) ? source : handlerSource(route, source);
 }
 
-const GONE_STATUS_RE = /\bstatus(?:Code)?\s*[:(=]\s*(?:410|404|501)\b|\bsendStatus\s*\(\s*(?:410|404|501)\b|\.status\s*\(\s*(?:410|404|501)\s*\)|\b(?:HTTPException|abort)\s*\(\s*(?:status_code\s*=\s*)?(?:410|404|501)\b|\b(?:gone|not[ _-]implemented)\b/i;
+const GONE_STATUS_RE = /\bstatus(?:Code)?\s*[:(=]\s*(?:410|404|501)\b|\bsendStatus\s*\(\s*(?:410|404|501)\b|\.status\s*\(\s*(?:410|404|501)\s*\)|\b(?:HTTPException|abort)\s*\(\s*(?:status_code\s*=\s*)?(?:410|404|501)\b|,\s*(?:410|501)\s*\)|\.(?:code|status)\s*\(\s*(?:410|404|501)\b|\bwriteHead\s*\(\s*(?:410|404|501)\b|\b(?:gone|not[ _-]implemented)\b/i;
 const GONE_WORK_RE = /\.(?:insert|update|upsert|create|remove|destroy|save|delete(?:One|Many|ById)|findByIdAnd\w+)\w*\s*\(|(?<!\b(?:router|app|api|server|Router))\.delete\s*\(|\bfetch\s*\(|\.rpc\s*\(|\b(?:exec|spawn|writeFile\w*|unlink|sendMail)\b/;
 
 /** A handler that only reports "gone / not implemented" (410, 404, 501): no data is read or changed, so there is nothing to protect. */
@@ -409,6 +411,9 @@ const HTTP_CLIENT_RE = /\b(?:require\(\s*['"]|from\s+['"])(?:axios|ky|got|node-f
 
 /** A JS/TS file that calls other servers (axios / fetch wrapper, service client) and defines no server of its own: its `api.post('/x')` calls are not route definitions. */
 function isHttpClientFile(file: string, src: string | undefined): boolean {
+  // A React component / hook (`'use client'`, or a .tsx / .jsx file that is not a Next route or page) defines no server routes: `Request.Post('/x', cb)` there is a client helper.
+  if (src && /\.[jt]sx$/.test(file) && !/(?:^|\/)(?:route|page)\.[jt]sx$/.test(file) && !/(?:^|\/)pages\/api\//.test(file) && !SERVER_FRAMEWORK_RE.test(src)) return true;
+  if (src && /^\s*(?:\/\/[^\n]*\n\s*|\/\*[\s\S]*?\*\/\s*)*['"]use client['"]/.test(src) && !/(?:^|\/)route\.[jt]sx?$/.test(file) && !SERVER_FRAMEWORK_RE.test(src)) return true;
   if (!src || !/\.[cm]?[jt]sx?$/.test(file) || /(?:^|\/)(?:route|page)\.[jt]sx?$/.test(file) || /(?:^|\/)pages\/api\//.test(file)) return false;
   return HTTP_CLIENT_RE.test(src) && !SERVER_FRAMEWORK_RE.test(src);
 }
@@ -481,6 +486,8 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
   for (const r of code) {
     if (r.guarded) continue;
     if (isHttpClientFile(r.file, sources.get(r.file))) continue;
+    // A Next route file whose code (comments removed) exports nothing has no handler: there is no endpoint to protect.
+    if (/(?:^|\/)route\.[jt]sx?$/.test(r.file) && sources.has(r.file) && !/\bexport\b|module\.exports|\bapp\.(?:get|post|put|patch|delete|all)\b/.test(sources.get(r.file)!.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, ''))) continue;
     const method = r.method.toUpperCase();
     const admin = ADMIN_PATH_RE.test(r.path);
     // The caller's identity comes from a header the client sets (`x-user-id`) and no real check sits in the handler: anyone can act as anyone. Any method.
@@ -502,7 +509,9 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     if (!admin && !mutating) continue;
     const fileBasedRoute = /(?:^|\/)route\.[jt]sx?$/.test(r.file) || /(?:^|\/)pages\/api\//.test(r.file);
     const destructive = !opts.noAuthLocalApp && fileBasedRoute && !!sources.get(r.file) && destructiveAdminWrite(sources.get(r.file)!) !== null;
-    if (!admin && method !== 'DELETE' && !destructive && (!projectUsesAuth || PUBLIC_POST_RE.test(r.path))) continue;
+    // Credits / balance / plan changed for an id the request supplies, nobody checked: the same proof for any server route (not only service-role clients).
+    const privWrite = !opts.noAuthLocalApp && /\.[cm]?[jt]sx?$/.test(r.file) && !!sources.get(r.file) && privilegedColumnWrite(handlerText(r, sources.get(r.file)!)) !== null;
+    if (!admin && method !== 'DELETE' && !destructive && !privWrite && (!projectUsesAuth || PUBLIC_POST_RE.test(r.path))) continue;
     if (handlerHasGuard(r, sources.get(r.file), aliases)) continue;
     // A retired endpoint: the handler only answers 410 / 404 / 501 ("gone", "not implemented"), nothing runs.
     if (sources.get(r.file) && isGoneStub(handlerText(r, sources.get(r.file)!))) continue;
@@ -552,8 +561,8 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     }
     const reason = admin ? 'admin' : method === 'DELETE' ? 'delete' : 'mutating';
     // A service-role / admin client changes rows picked by a request id and nothing checks the caller: the database cannot refuse it either.
-    if (destructive && !signedIn) {
-      out.push({ route: r, severity: 'critical', reason, destructiveAdmin: true });
+    if ((destructive || privWrite) && !signedIn) {
+      out.push({ route: r, severity: 'critical', reason, destructiveAdmin: true, ...(privWrite && !destructive ? { privilegedWrite: true } : {}) });
       continue;
     }
     // Only touches tables whose RLS policies are all admin-only: a non-admin caller gets no rows / no writes from the database.

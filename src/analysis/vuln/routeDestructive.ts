@@ -89,3 +89,45 @@ export function destructiveAdminWrite(text: string): DestructiveWrite | null {
   }
   return null;
 }
+
+/** A column / field that holds what a user has paid for or is allowed to use: credits, balance, points, quota, plan, subscription, tier. */
+const PRIV_KEY = String.raw`(?:\w*(?:credits?|balance|points|quota)\w*|plan(?:_\w+)?|subscription\w*|\w*_tier|tier|(?:tokens?|usage)_(?:remaining|balance|left|used|count))`;
+const PRIV_PAYLOAD_RE = new RegExp(String.raw`['"\x60]?\b${PRIV_KEY}\b['"\x60]?\s*[:,}]`, 'i');
+const PRIV_RPC_RE = /\.rpc\s*\(\s*['"`](?:[a-z_]*(?:increment|decrement|add|deduct|spend|use|grant|set|update|consume|top_?up|reset)[a-z_]*(?:credits?|balance|points|quota|tokens|plan|subscription)[a-z_]*|[a-z_]*(?:credits?|balance|points|quota)[a-z_]*)['"`]/i;
+const PRIV_SQL_RE = new RegExp(String.raw`\bUPDATE\b[^;]{0,200}\bSET\b[^;]{0,200}\b${PRIV_KEY}\b`, 'i');
+const DB_CLIENT_RE = /\b(?:prisma|knex|drizzle|mongoose|sequelize|firestore|pool|sql)\b|\bdb\s*\.\s*(?:update|execute|query|collection)\b/i;
+const ID_KEY_RE = /^(?:\w*_)?(?:id|uid)$|^\w*(?:Id|ID)$|^(?:user|profile|account|owner|customer)\w*$/;
+
+/**
+ * An unauthenticated handler changes what a user may spend (credits, balance, points, quota, plan, subscription) on a row picked by an id the
+ * request supplies (`profile_id`, `user_id`, `account_id` in the body, query or params), through a service-role / server database client,
+ * and nothing in the handler looks at who is calling. Whoever calls it tops up (or drains) any account. Text-level, same function only.
+ */
+export function privilegedColumnWrite(text: string): DestructiveWrite | null {
+  const src = stripNoise(text);
+  const writes = /\.(?:update|upsert|insert|updateOne|updateMany|findOneAndUpdate|findByIdAndUpdate)\s*\(/.test(src) || PRIV_RPC_RE.test(src) || PRIV_SQL_RE.test(src) || /\.execute\s*\(|\.query\s*\(/.test(src);
+  if (!writes || !(ADMIN_CLIENT_RE.test(src) || DB_CLIENT_RE.test(src))) return null;
+  // The anon-key client is bound by Row-Level Security: not proof.
+  if (/\bANON_KEY\b/.test(src) && !ADMIN_CLIENT_RE.test(src)) return null;
+  if (looksAtCaller(src)) return null;
+  const names = requestNames(src);
+  if (names.size === 0 && !/\b(?:req|request)\.(?:query|params|body)\b|\bsearchParams\.get\s*\(/.test(src)) return null;
+  const idFrom = (region: string): boolean => {
+    for (const c of region.matchAll(/['"`]?([A-Za-z_$][\w$]*)['"`]?\s*(?::|,)\s*((?:await\s+)?[A-Za-z_$][\w$.]*(?:\.get\s*\(|\(\s*\))?)/g)) {
+      if (ID_KEY_RE.test(c[1]!) && isRequestValue(c[2]!, names)) return true;
+    }
+    for (const c of region.matchAll(/[{,]\s*([A-Za-z_$][\w$]*)\s*(?=[,}])/g)) if (ID_KEY_RE.test(c[1]!) && names.has(c[1]!)) return true;
+    // `${profile_id}` / `$1` with the id passed as a query parameter
+    for (const c of region.matchAll(/\[\s*([^\]]{1,120})\]/g)) if (c[1]!.split(',').some((p) => isRequestValue(p, names))) return true;
+    return false;
+  };
+  const sites: number[] = [];
+  for (const m of src.matchAll(/\.(?:update|upsert|updateOne|updateMany|findOneAndUpdate|findByIdAndUpdate)\s*\(|\.rpc\s*\(|\bUPDATE\b/gi)) sites.push(m.index!);
+  for (const at of sites) {
+    const region = src.slice(at, at + 700);
+    const head = region.slice(0, 500);
+    if (!(PRIV_PAYLOAD_RE.test(head) || PRIV_RPC_RE.test(region) || PRIV_SQL_RE.test(region))) continue;
+    if (idFrom(region)) return { line: src.slice(0, at).split('\n').length };
+  }
+  return null;
+}
