@@ -1,0 +1,1 @@
+{"description":"Browser code writes to Firestore and the project commits no security rules file","expected":[{"rule":"firebase-rules-not-committed","present":true,"severity":"warning","file":"src/lib/notes.ts"}]}

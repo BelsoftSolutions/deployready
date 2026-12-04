@@ -11,7 +11,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { Finding } from '../types';
 import { isExamplePath, isTestPath } from '../utils/pathContext';
-import { SCANNER_FIXTURE_PATH_RE, isSecurityToolRepo, verifySecretLine } from '../secrets/verifiedShape';
+import { SCANNER_FIXTURE_PATH_RE, isSecurityToolRepo, lineHasLiveServiceRoleJwt, verifySecretLine } from '../secrets/verifiedShape';
 import { isTestishFileName } from '../utils/fixtureNames';
 
 const JWT_RE = /\beyJ[\w-]{5,}\.(eyJ[\w-]{5,})\.[\w-]{10,}/g;
@@ -148,6 +148,13 @@ function softenSecretByContext(f: Finding, line: string, nextLine: string): bool
     note(f, 'info', 'a private-key header followed by an ellipsis is documentation text, not a key.');
     return true;
   }
+  // A committed service_role JWT that could be live is public in the repository wherever it sits (scripts/, tools/, dev/, db/, seed files, even test folders):
+  // only a stand-in (example / local / test project, the local demo key, expired) is demoted. Judged by the payload, not the path.
+  if (lineHasLiveServiceRoleJwt(line)) return false;
+  const scriptLike = !isTestPath(file) && !isExamplePath(file) && !isTestishFileName(file) && !TEST_ENV_RE.test(file);
+  // Scripts, QA and seed code a developer runs are committed and public too: a value with the verified shape of a live provider key is not demoted there
+  // (the shape check below decides critical or warning). Test, fixture, mock and docs-example paths keep the warning cap.
+  if (scriptLike && !SEED_DEMO_PATH_RE.test(file) && liveShapedKey(line)) return false;
   if (isTestPath(file) || isExamplePath(file) || isTestishFileName(file) || TEST_ENV_RE.test(file) || QA_MOCK_SCRIPT_DIR_RE.test(file) || SEED_DEMO_PATH_RE.test(file)) {
     // A value shaped like a live provider key (valid length and variety) is still worth a look here (a real key pasted into a test is leaked), but never critical:
     // test, fixture, mock, seed and demo code is not deployed.

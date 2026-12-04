@@ -1,0 +1,1 @@
+{"description":"Edge Function updates any order with the service role and checks nobody (an X-API-Key header that is never looked up does not count)","expected":[{"rule":"edge-function-no-auth","present":true,"severity":"critical"}]}

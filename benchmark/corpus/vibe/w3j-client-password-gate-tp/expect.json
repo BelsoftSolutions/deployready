@@ -1,0 +1,1 @@
+{"description":"Admin page guarded only by a password constant compared with what the visitor typed (the literal ships in the browser bundle)","expected":[{"rule":"hardcoded-secret","present":true,"severity":"critical","file":"app/admin/page.tsx"}]}

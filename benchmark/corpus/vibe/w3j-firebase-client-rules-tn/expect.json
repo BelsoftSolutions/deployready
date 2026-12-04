@@ -1,0 +1,1 @@
+{"description":"Browser writes to Firestore with owner-scoped rules committed","strict":true,"expected":[{"rule":"firebase-rules-not-committed","present":false}]}

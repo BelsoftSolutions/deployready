@@ -1,0 +1,1 @@
+{"description":"A documented public view that lists only display name and avatar is not a leak","strict":true,"expected":[{"rule":"view-rls-bypass","present":false,"severity":"critical"},{"rule":"view-rls-bypass","present":false,"severity":"warning"}]}

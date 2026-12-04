@@ -24,6 +24,10 @@ export const FIREBASE_RULES: Record<string, RuleTemplate> = {
     what: 'Your Firebase rules allow anyone on the internet, signed in or not, to read and write this data.',
     fix: { generic: `Require sign-in and ownership instead of \`if true\`:\n${FS_SNIPPET}\nThen deploy with \`firebase deploy --only firestore:rules\`.`, firebase: `Require sign-in and ownership instead of \`if true\`:\n${FS_SNIPPET}\nThen deploy with \`firebase deploy --only firestore:rules,storage\`.` },
   },
+  'firebase-rules-not-committed': {
+    what: 'Your app writes to Firebase straight from the browser, and no security rules file is in the project, so nothing here shows who is allowed to read or change that data.',
+    fix: { generic: `Keep the rules in the repo and deploy them, so they can be reviewed:\n${FS_SNIPPET}\nThen deploy with \`firebase deploy --only firestore:rules,storage\`, and check in the Firebase console that the live rules are not test mode.` },
+  },
   'firebase-rules-open-read': {
     what: 'Anyone can read this data without signing in, so a stranger can download every document or file in it.',
     fix: { generic: `Allow public reads only for data that is truly public, and require ownership for the rest:\n${FS_SNIPPET}` },

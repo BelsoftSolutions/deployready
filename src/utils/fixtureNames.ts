@@ -7,9 +7,9 @@ function norm(relPath: string): string {
   return relPath.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
-const ENV_TEMPLATE_ANYWHERE = /(?:^|\/)\.env(?:\.[\w-]+)*\.(?:example|sample|template|tpl|dist)(?:\.[\w-]+)*$/i;
+const ENV_TEMPLATE_ANYWHERE = /(?:^|\/)\.env(?:\.[\w-]+)*\.(?:example|sample|template|tpl|dist|demo)(?:\.[\w-]+)*$|(?:^|\/)\.?env(?:\.[\w-]+)?\.(?:example|sample|template|tpl|dist|demo)$|(?:^|\/)(?:example|sample|demo|template)\.env$/i;
 
-/** `.env.template`, `.env.example`, `.env.sample`, `.env.dist`, `.env.template.production`, `.env.staging.template`. */
+/** `.env.demo`, `env.example` (no dot), `example.env`, `.env.template`, `.env.example`, `.env.sample`, `.env.dist`, `.env.template.production`, `.env.staging.template`. */
 export function isEnvTemplateName(relPath: string): boolean {
   return ENV_TEMPLATE_ANYWHERE.test(norm(relPath));
 }

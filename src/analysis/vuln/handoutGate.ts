@@ -18,7 +18,7 @@ const SECRET_NAME_RE = /secret|token|key|password|passwd|credential|private/i;
 const PUBLIC_NAME_RE = /public|publishable|anon|mapbox|maps|sentry|dsn|posthog|analytics|site_?key|client_?id|app_?id|url|host|endpoint|region|vapid_?public|firebase_?api/i;
 /** Env names that hold a database connection string / URL with credentials: a secret even though the name ends in URL. */
 const DB_URL_ENV_RE = /^(?:(?:SUPABASE_)?DB_URL|DATABASE_URL|DIRECT_URL|SUPABASE_DB_URL|POSTGRES_URL\w*|POSTGRESQL_URL|PG_URL|MONGO\w*_(?:URL|URI)|MYSQL_URL|REDIS_URL)$|CONNECTION_STRING|(?:^|_)DB_(?:URL|URI|DSN)$/i;
-const ADMIN_GATE_RE = /\bis_?admin\b|\bisAdmin\b|has_?role|\brole\s*(?:===?|!==?|<>)\s*['"`](?:admin|owner|super)|['"`]admin['"`]\s*\)?\s*\.?\s*(?:includes|has)|requireAdmin|assertAdmin|app_metadata\??\.\s*role|user_roles|\bprofiles?\b[\s\S]{0,80}\brole\b/i;
+export const ADMIN_GATE_RE = /\bis_?admin\b|\bisAdmin\b|has_?role|\brole\s*(?:===?|!==?|<>)\s*['"`](?:admin|owner|super)|['"`]admin['"`]\s*\)?\s*\.?\s*(?:includes|has)|requireAdmin|assertAdmin|app_metadata\??\.\s*role|user_roles|\bprofiles?\b[\s\S]{0,80}\brole\b/i;
 
 function balanced(source: string, open: number): string {
   let depth = 0;
@@ -171,6 +171,10 @@ export function secretHandout(relPath: string, source: string): Finding[] {
 
 const PW_NAME_RE = /(?:^|_)(?:password|passwd|pass|passphrase|passcode|pwd|pin|access_?code|secret_?code)(?:$|_)|(?:Password|Passwd|Passphrase|Passcode|Pwd|Pin|AccessCode)(?:$|[A-Z_])|^(?:pass|pwd|pin)$/i;
 const INPUT_NAME_RE = /^(?:\w*[_.])?(?:password|passwd|pwd|passcode|passphrase|pin|code|input|value|entered\w*|typed\w*|attempt\w*|guess\w*)\w*$/i;
+const ADMIN_SECRET_NAME_RE = /^admin[_-]?(?:key|secret|token|code|pass|pw)$|^ADMIN(?:KEY|SECRET|TOKEN|CODE)$|^(?:\w+[_.])?(?:ADMIN|MASTER|SUPER)[_.](?:KEY|SECRET|TOKEN|CODE|PASS\w*|PW)$|^(?:admin|master)(?:Key|Secret|Token|Code|Pass\w*|Pw)$/;
+/** A route path (`/auth/change-password`) or a lower-case word identifier (`reset-password`, `change_password`): a name, not a password. */
+const ROUTE_OR_NAME_RE = /^\/[\w\-./:[\]]*$|^[a-z]+(?:[-_.][a-z]+)+$/;
+const PLACEHOLDER_PW_RE = /^(?:your|enter|type|input|replace|change)[-_ ]|^<.*>$|^[.*•]+$/i;
 const WEAK_WORDS_RE = /^(?:password|text|hidden|number|submit|none|true|false|admin|user|email|code|pin)$/i;
 
 function nameOf(n: N): string | null {
@@ -190,14 +194,26 @@ export function passwordGate(relPath: string, source: string): Finding[] {
   const ast = parseCached(relPath, source);
   if (!ast) return [];
   const consts = new Map<string, { line: number; len: number }>();
+  const addConst = (name: string, v: N, line: number): void => {
+    const labelLike = /(?:label|text|placeholder|hint|title|msg|message|error|prompt|header|button|btn|caption|tooltip|description|desc|i18n|translation)$/i.test(name) || /\s/.test(v.type === 'StringLiteral' ? v.value : '');
+    const commented = /^\s*(?:\/\/|\*|\/\*|#)/.test(source.split('\n')[line - 1] ?? '');
+    if (v.type === 'StringLiteral' && !labelLike && !commented && v.value.length >= 4 && (PW_NAME_RE.test(name) || ADMIN_SECRET_NAME_RE.test(name)) && !/^(?:password|secret|changeme|your[-_ ].*|x+|\*+)$/i.test(v.value) && !/\s{2,}|^\w+(?:\s\w+){3,}$/.test(v.value) && !PLACEHOLDER_PW_RE.test(v.value) && !ROUTE_OR_NAME_RE.test(v.value)) {
+      consts.set(name, { line, len: v.value.length });
+    }
+  };
   walk(ast.program, (n) => {
-    if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) {
-      const v = unwrap(n.init);
-      const labelLike = /(?:label|text|placeholder|hint|title|msg|message|error|prompt|header|button|btn|caption|tooltip|description|desc|i18n|translation)$/i.test(n.id.name) || /\s/.test(v.type === 'StringLiteral' ? v.value : '');
-      const commented = /^\s*(?:\/\/|\*|\/\*|#)/.test(source.split('\n')[n.loc.start.line - 1] ?? '');
-      if (v.type === 'StringLiteral' && !labelLike && !commented && v.value.length >= 4 && PW_NAME_RE.test(n.id.name) && !/^(?:password|secret|changeme|your[-_ ].*|x+|\*+)$/i.test(v.value) && !/\s{2,}|^\w+(?:\s\w+){3,}$/.test(v.value)) {
-        consts.set(n.id.name, { line: n.loc.start.line, len: v.value.length });
+    // `const ADMIN = { username: 'boss', password: '...' }`: the property is the constant (`ADMIN.password`).
+    if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init && unwrap(n.init).type === 'ObjectExpression') {
+      for (const pr of (unwrap(n.init) as { properties: N[] }).properties) {
+        const key = pr.type === 'ObjectProperty' && !pr.computed ? (pr.key.type === 'Identifier' ? pr.key.name : pr.key.type === 'StringLiteral' ? pr.key.value : null) : null;
+        if (key) addConst(`${n.id.name}.${key}`, unwrap(pr.value), pr.loc.start.line);
       }
+    }
+    if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) {
+      let v = unwrap(n.init);
+      // `process.env.X || 'fallback'`: the fallback literal is shipped (and used whenever the variable is unset).
+      if (v.type === 'LogicalExpression' && (v.operator === '||' || v.operator === '??') && /\benv\b/.test(source.slice(v.left.start ?? 0, v.left.end ?? 0))) v = unwrap(v.right);
+      addConst(n.id.name, v, n.loc.start.line);
     }
   });
   const out: Finding[] = [];
@@ -228,16 +244,17 @@ export function passwordGate(relPath: string, source: string): Finding[] {
     if (n.type !== 'BinaryExpression' || !/^[!=]==?$/.test(n.operator)) return;
     const [a, b] = [unwrap(n.left), unwrap(n.right)];
     for (const [x, y] of [[a, b], [b, a]] as [N, N][]) {
-      if (x.type === 'Identifier' && consts.has(x.name) && y.type !== 'StringLiteral' && y.type !== 'NumericLiteral' && !(y.type === 'Identifier' && consts.has(y.name))) {
-        const c = consts.get(x.name)!;
-        report(c.line, (lines[c.line - 1] ?? '').trim().replace(/(['"`])[^'"`]*\1/, "'«REDACTED»'").slice(0, 120), edge ? 'an Edge Function' : 'browser code');
+      const xName = x.type === 'Identifier' ? x.name : (x.type === 'MemberExpression' || x.type === 'OptionalMemberExpression') && unwrap(x.object).type === 'Identifier' ? `${(unwrap(x.object) as { name: string }).name}.${x.computed ? (x.property.type === 'StringLiteral' ? x.property.value : '') : x.property.type === 'Identifier' ? x.property.name : ''}` : '';
+      if (xName !== '' && consts.has(xName) && y.type !== 'StringLiteral' && y.type !== 'NumericLiteral' && !(y.type === 'Identifier' && consts.has(y.name))) {
+        const c = consts.get(xName)!;
+        report(c.line, (lines[c.line - 1] ?? '').trim().replace(/(['"`])(?:\\.|(?!\1).)*\1/g, "'«REDACTED»'").slice(0, 120), edge ? 'an Edge Function' : 'browser code');
         return;
       }
       if (x.type === 'StringLiteral' && x.value.length >= 4 && !WEAK_WORDS_RE.test(x.value) && !/\s/.test(x.value)) {
         const nm = nameOf(y);
-        if (nm && /^(?:password|passwd|pwd|passcode|passphrase|pin|\w*Password|\w*_password|entered\w*Password|\w*Passcode)$/i.test(nm) && INPUT_NAME_RE.test(nm)) {
+        if (nm && /^(?:password|passwd|pwd|pw|pass|passcode|passphrase|pin|\w*Password|\w*_password|\w*Pw|\w*Pass|entered\w*Password|\w*Passcode)$/i.test(nm) && (INPUT_NAME_RE.test(nm) || (/^(?:pw|pass|\w*Pw|\w*Pass)$/i.test(nm) && /\d|[^A-Za-z]/.test(x.value)))) {
           const line = n.loc.start.line;
-          report(line, (lines[line - 1] ?? '').trim().replace(/(['"`])[^'"`]*\1/, "'«REDACTED»'").slice(0, 120), edge ? 'an Edge Function' : 'browser code');
+          report(line, (lines[line - 1] ?? '').trim().replace(/(['"`])(?:\\.|(?!\1).)*\1/g, "'«REDACTED»'").slice(0, 120), edge ? 'an Edge Function' : 'browser code');
           return;
         }
       }

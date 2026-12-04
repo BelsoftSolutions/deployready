@@ -38,7 +38,7 @@ export interface Guards {
 }
 
 const USER_RE = /\.auth\.getUser\s*\(|\.auth\.getClaims\s*\(|\bgetSession\s*\(|\bjwtVerify\s*\(|\bjwt\.verify\s*\(|\bverify\s*\(\s*(?:token|jwt)|auth\.admin\.getUserById|\b(?:verifyAuth|requireAuth|requireUser|checkAuth|assertUser|getAuthUser|authenticate\w*|withAuth|isAuthenticated|ensureLoggedIn)\s*\(|\brequire(?:Admin|Moderator|Staff|Auth|User|Role|Mobile|Service|Session|Client|Caller|Org)\w*\s*\(|\bverif(?:y|icar)\w*(?:token|jwt|auth)\w*\s*\(/i;
-const SIGNATURE_RE = /constructEvent(?:Async)?\s*\(|\bnew\s+Webhook\s*\(|\bverifySignature|crypto\.subtle\.(?:verify|sign)|\bcreateHmac\b|\btimingSafeEqual\b|\bsvix\b|stripe-signature|x-hub-signature|x-signature|x-shopify-hmac|x-slack-signature|x-twilio-signature/i;
+const SIGNATURE_RE = /constructEvent(?:Async)?\s*\(|\bverifyWebhook\w*\s*\(|\.webhooks\.(?:verify|unwrap)\w*\s*\(|\bcreate\w*Webhook\w*Handler\s*\(|\bwebhook\w*\.verify\s*\(|\bwh\.verify\s*\(|\bnew\s+Webhook\s*\(|\bverifySignature|crypto\.subtle\.(?:verify|sign)|\bcreateHmac\b|\btimingSafeEqual\b|\bsvix\b|stripe-signature|x-hub-signature|x-signature|x-shopify-hmac|x-slack-signature|x-twilio-signature/i;
 
 /** A share / invite / reset token that is validated, looked up and checked for expiry or revocation. */
 export function isTokenGated(source: string): boolean {
@@ -282,11 +282,18 @@ export function namedSecretCompared(source: string): boolean {
   return false;
 }
 
+/** `x-api-key` header read, hashed, and looked up in a table (`.eq('key_hash', hash)`, `where key_hash = $1`) with a rejection when nothing matches: the key is the caller check. */
+const KEY_HASH_LOOKUP_RE = /\.(?:eq|match|filter)\s*\(\s*(?:['"`][\w.]*(?:key|token|secret)_?hash(?:ed)?[\w.]*['"`]|\{[^}]*(?:key|token|secret)_?hash[^}]*\})|\bwhere\s+[\w."]*(?:key|token|secret)_?hash\w*\s*=|\.rpc\s*\(\s*['"`][^'"`]*(?:verify|validate|check|lookup|resolve)[\w]*(?:api_?)?key[^'"`]*['"`]/i;
+const API_KEY_HEADER_RE = /headers\.get\(\s*['"`](?:x-[\w-]*(?:api|key|token)[\w-]*|apikey|api-key)['"`]\s*\)|headers\s*\[\s*['"`](?:x-[\w-]*(?:api|key)[\w-]*|apikey)['"`]\s*\]/i;
+export function hashedKeyLookup(source: string): boolean {
+  return API_KEY_HEADER_RE.test(source) && KEY_HASH_LOOKUP_RE.test(source) && REJECT_RE.test(source);
+}
+
 /** Which kinds of caller check a function's code contains. */
 export function detectGuards(source: string): Guards {
   const user = USER_RE.test(source) || callsImportedGuard(source);
   const signature = SIGNATURE_RE.test(source) || VERIFIER_CALL_RE.test(source) && /hmac|signature|sig\b/i.test(source);
-  const secretCompare = comparesSecretEnv(source) || comparesSecretHeader(source) || (VERIFIER_CALL_RE.test(source) && REJECT_RE.test(source));
+  const secretCompare = comparesSecretEnv(source) || comparesSecretHeader(source) || hashedKeyLookup(source) || (VERIFIER_CALL_RE.test(source) && REJECT_RE.test(source));
   const capabilityToken = isTokenGated(source);
   const any = user || signature || secretCompare || AUTH_CHECK_RE.test(source) || namedSecretCompared(source) || (AUTH_HEADER_RE.test(source) && !authHeaderPresenceOnly(source));
   return { user, signature, secretCompare, capabilityToken, any };

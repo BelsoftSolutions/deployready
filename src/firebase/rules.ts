@@ -91,6 +91,16 @@ export function scanFirebaseRules(relPath: string, source: string): Finding[] {
     );
   };
 
+  // Cloud Storage that is publicly readable on a recursive wildcard while every write is gated (site images, avatars, downloads) and no path names user data:
+  // public assets by design, so a warning to confirm, not an open bucket.
+  const publicStorageAssets = (a: AllowStatement): boolean =>
+    storage &&
+    a.recursive &&
+    a.methods.length > 0 &&
+    a.methods.every((m) => !WRITE_METHODS.has(m)) &&
+    !parsed.allows.some((o) => USER_DATA_RE.test(o.path.replace(/^\/b\/\{[^}]*\}\/o/, ''))) &&
+    !parsed.allows.some((o) => o.methods.some((m) => WRITE_METHODS.has(m)) && classifyCondition(o.condition === undefined ? undefined : inlineFunctions(o.condition, parsed.functions)).kind === 'open');
+
   for (const a of parsed.allows) {
     const cond = a.condition === undefined ? undefined : inlineFunctions(a.condition, parsed.functions);
     const cls = classifyCondition(cond);
@@ -121,7 +131,7 @@ export function scanFirebaseRules(relPath: string, source: string): Finding[] {
           a,
           'firebase-rules-open',
           // Proof-based critical (criticalTier): the rule text itself shows anyone can write. Only a clearly public content collection stays a warning.
-          (createOnly && INTAKE_PATH_RE.test(at)) || (!a.recursive && publicContentPath(a.path)) ? 'warning' : 'critical',
+          (createOnly && INTAKE_PATH_RE.test(at)) || (!a.recursive && publicContentPath(a.path)) || publicStorageAssets(a) ? 'warning' : 'critical',
           a.recursive ? `${where} rules open to everyone on a recursive wildcard` : `${where} rules let anyone ${methods}`,
           `\`allow ${methods}\` on ${at} ${bare}, so anyone with your public Firebase config (it ships in every client) can ${methods} ${a.recursive ? 'every document/file under this path' : 'here'} without signing in.`,
           `Require sign-in and ownership instead of an open rule:\n${fix}`,

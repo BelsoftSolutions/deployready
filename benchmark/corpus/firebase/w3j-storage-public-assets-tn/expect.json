@@ -1,0 +1,1 @@
+{"description":"Public read of site images on a recursive wildcard with admin-only writes","expected":[{"rule":"firebase-rules-open","present":false,"severity":"critical","file":"storage.rules"},{"rule":"firebase-rules-open","present":true,"severity":"warning","file":"storage.rules"}]}

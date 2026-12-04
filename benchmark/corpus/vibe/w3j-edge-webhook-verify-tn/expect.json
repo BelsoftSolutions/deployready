@@ -1,0 +1,1 @@
+{"description":"Webhook handler that verifies the provider signature through the provider library before using the service role","strict":true,"expected":[{"rule":"edge-function-no-auth","present":false}]}

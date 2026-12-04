@@ -80,11 +80,39 @@ function dbUrlVerified(line: string, s: SecretSpan): boolean {
   return true;
 }
 
+/** A payload marker that says the key is a stand-in (`ref: "example"`, `iss: "supabase-demo"`, a localhost stack). */
+const FAKE_JWT_CLAIM_RE = /example|localhost|local|demo|test|dummy|fake|sample|placeholder|mock|your[-_]/i;
+
+/**
+ * A Supabase service_role JWT that could be live: role service_role, a supabase issuer or a project ref, a signature segment, not expired,
+ * and no claim that names it a stand-in. Pure classification of the payload; the value is never stored or printed.
+ */
+export function isLiveServiceRoleJwt(token: string, checkExpiry = true, nowSec = Date.now() / 1000): boolean {
+  const p = jwtPayload(token);
+  if (!p || p.role !== 'service_role') return false;
+  const iss = typeof p.iss === 'string' ? p.iss : '';
+  const ref = typeof p.ref === 'string' ? p.ref : '';
+  if (!/supabase/i.test(iss) && ref === '') return false;
+  if (FAKE_JWT_CLAIM_RE.test(iss) || FAKE_JWT_CLAIM_RE.test(ref)) return false;
+  const sig = token.split('.')[2] ?? '';
+  if (sig.length < 20 || distinct(sig) < 10) return false;
+  if (checkExpiry && typeof p.exp === 'number' && p.exp < nowSec) return false;
+  return true;
+}
+
+/** Does the line hold a service_role JWT that could be live (see isLiveServiceRoleJwt)? */
+export function lineHasLiveServiceRoleJwt(line: string): boolean {
+  for (const m of line.matchAll(/\beyJ[\w-]{5,}\.eyJ[\w-]{5,}\.[\w-]{10,}/g)) if (isLiveServiceRoleJwt(m[0])) return true;
+  return false;
+}
+
 /** Why `s` is not a verified live-credential shape, or null when it is. */
 export function verifySpan(relPath: string, lines: string[], i: number, s: SecretSpan): string | null {
   const line = lines[i] ?? '';
   const v = s.value;
   if (KNOWN_EXAMPLE_RE.test(v)) return 'a documented example or placeholder value';
+  // A bearer / basic / connection-string value inside a comment describes how auth works (`// Authorization: Bearer <token>`); a provider-shaped key there is still judged below.
+  if ((s.kind === 'url-credentials' || (s.kind === 'shape' && (s.id === 'bearer-token' || s.id === 'basic-auth-header' || s.id === 'jwt'))) && /^\s*(?:\/\/|#|\*|\/\*|--|<!--)/.test(line)) return 'a comment that describes authentication';
   if (s.kind === 'url-credentials') return dbUrlVerified(line, s) ? null : 'a connection string whose password or host is a placeholder or a weak default';
   if (s.kind !== 'shape') return null;
   if (insideSlugOrPath(line, s.start, s.end)) return 'text inside a URL slug, path or identifier';
@@ -127,7 +155,8 @@ export function verifySpan(relPath: string, lines: string[], i: number, s: Secre
       return v.length >= 10 + 20 && distinct(v) >= 12 ? null : 'too short for a Supabase secret key';
     case 'supabase-service-role-jwt': {
       const p = jwtPayload(v);
-      return p?.role === 'service_role' ? null : 'a JWT whose role is not service_role';
+      if (p?.role !== 'service_role') return 'a JWT whose role is not service_role';
+      return isLiveServiceRoleJwt(v, false) ? null : 'a service_role JWT that is unsigned or marked as a stand-in (example / local / test project)';
     }
     case 'private-key':
       return pemBodyLines(lines, i) ? null : 'a private-key header with no key body behind it';

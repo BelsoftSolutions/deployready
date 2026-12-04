@@ -8,6 +8,7 @@ import { edgeFunctionNoAuth, supabaseFilterInjection } from '../vuln/edgeFn';
 import { secretHandout, passwordGate } from '../vuln/handoutGate';
 import { seedAccountPassword } from '../vuln/seedPassword';
 import { idorServerActions } from '../vuln/idorAction';
+import { firebaseNoRulesFile } from '../vuln/firebaseNoRules';
 
 const isPy = (p: string): boolean => /\.py$/i.test(p);
 
@@ -25,6 +26,9 @@ const fileChecks: FileCheck[] = [
   { id: 'vuln/supabase-filter-injection', appliesTo: (p) => /(?:^|\/)supabase\/functions\//.test(p) && isJsPath(p), run: ({ relPath, source }) => supabaseFilterInjection(relPath, source) },
 ];
 
-const projectChecks: ProjectCheck[] = [{ id: 'vuln/idor-server-action', run: ({ sources }) => idorServerActions(sources) }];
+const projectChecks: ProjectCheck[] = [
+  { id: 'vuln/idor-server-action', run: ({ sources }) => idorServerActions(sources) },
+  { id: 'vuln/firebase-no-rules-file', run: ({ root, sources }) => firebaseNoRulesFile(root, sources) },
+];
 
 export const vulnChecks: CheckModule = { fileChecks, projectChecks };

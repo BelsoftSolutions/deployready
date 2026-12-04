@@ -716,13 +716,18 @@ function viewExposesPrivate(v: ViewState): boolean {
   return false;
 }
 
+/** Views named as public on purpose: `public_profiles`, `profiles_public`, `public_listing_view`. */
+const PUBLIC_VIEW_NAME_RE = /^public_|_public(?:_|$)/i;
+
 function viewIssue(v: ViewState, readers: Role[], worst: { t: TableState; level: Sensitivity; reason: string }, exposesPrivate: boolean): DeepIssue {
   const name = qn(v.schema, v.name);
   const tname = qn(worst.t.schema, worst.t.name);
   return {
     rule: 'view-rls-bypass',
     title: `${v.materialized ? 'Materialized view' : 'View'} ${name} exposes ${tname} without its RLS policies`,
-    severity: worst.level === 'sensitive' && exposesPrivate ? 'critical' : 'warning',
+    // A view that lists only plain public-looking columns (no email / phone / address / token / secret / money / per-user id, no `select *`) over a table with RLS is the
+    // usual "public profile" pattern; rated info, to check that the columns are meant to be public. A named public view (public_*, *_public) gets the same.
+    severity: worst.level === 'sensitive' && exposesPrivate ? 'critical' : !exposesPrivate && (v.outputs.names.length > 0 || PUBLIC_VIEW_NAME_RE.test(v.name)) && !v.outputs.star && !v.outputs.aggregate ? 'info' : 'warning',
     proven: worst.level === 'sensitive' && exposesPrivate && (readers.includes('anon') || !!v.grants.get('public')?.has('select')),
     file: v.loc.file,
     line: v.loc.line,

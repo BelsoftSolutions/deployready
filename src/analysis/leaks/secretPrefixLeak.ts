@@ -5,6 +5,8 @@
  */
 import type { Finding } from '../../types';
 import { webFinding } from '../web/common';
+import { ADMIN_GATE_RE } from '../vuln/handoutGate';
+import { detectGuards } from '../vuln/edgeAuth';
 import { chainOf, enclosingFunction, isJsPath, lineOf, parseCached, scopeChain, snippet, unwrap, walk, type N, type Scope } from '../web/taint';
 
 const PREFILTER = /\.(?:substring|substr|slice)\s*\(\s*0\s*,\s*\d/;
@@ -85,6 +87,8 @@ export function secretPrefixLeakJs(relPath: string, source: string): Finding[] {
   if (!ast) return [];
   const out: Finding[] = [];
   const seen = new Set<number>();
+  // A key preview behind a caller check and an admin / role gate (admin settings page showing `sk-a...`): the caller is the owner of the key, so only a review item.
+  const adminGated = ADMIN_GATE_RE.test(source) && detectGuards(source).user;
   walk(ast.program, (n, ancestors) => {
     if (n.type !== 'CallExpression' && n.type !== 'OptionalCallExpression') return;
     const c = unwrap(n.callee);
@@ -102,7 +106,7 @@ export function secretPrefixLeakJs(relPath: string, source: string): Finding[] {
       webFinding({
         rule: 'secret-prefix-leak',
         title: src.env ? 'Secret prefix returned in an HTTP response' : 'Secret-named value prefix returned in an HTTP response',
-        severity: src.env ? 'critical' : 'warning',
+        severity: adminGated ? 'info' : src.env ? 'critical' : 'warning',
         file: relPath,
         line,
         description: `The response includes the first ${a1.value} characters of ${src.env ? `the environment secret ${src.name}` : `a secret-named value (${src.name})`}. A prefix identifies the credential and its provider, shrinks a brute force, and is often enough to match it against a leaked list. Anyone who can call this endpoint reads it.`,

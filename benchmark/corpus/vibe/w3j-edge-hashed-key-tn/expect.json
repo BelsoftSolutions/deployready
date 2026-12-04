@@ -1,0 +1,1 @@
+{"description":"Edge Function authenticates callers by looking up the hash of the X-API-Key header in a table and rejecting unknown keys","strict":true,"expected":[{"rule":"edge-function-no-auth","present":false}]}

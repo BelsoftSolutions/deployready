@@ -1,0 +1,1 @@
+{"description":"Route-path constants named PASSWORD are not passwords","strict":true,"expected":[{"rule":"hardcoded-secret","present":false},{"rule":"possible-hardcoded-secret","present":false}]}

@@ -20,8 +20,9 @@ export class SeverityScorer {
           ? f
           : { ...f, severity: 'info', unverified: true, suggestedSeverity: f.suggestedSeverity ?? f.severity };
       }
-      // A detector that rated a hardcoded-secret match info on purpose (a dummy value in test code) keeps that.
-      const severity: Severity = ALWAYS_CRITICAL.has(f.rule) && f.severity !== 'info' ? 'critical' : f.severity;
+      // A detector or softenFindings that rated a hardcoded-secret match info or warning on purpose (a dummy value in test code, a value without a verified
+      // live-credential shape) keeps that; only a finding with no such verdict (an engine hit at another severity) is raised.
+      const severity: Severity = ALWAYS_CRITICAL.has(f.rule) && f.severity !== 'info' && f.severity !== 'warning' ? 'critical' : f.severity;
       return tierFinding(severity === f.severity ? f : { ...f, severity });
     });
   }
