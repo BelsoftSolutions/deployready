@@ -6,7 +6,10 @@ Live-testing release. It closes the gaps the 0.8.1 IDOR pilot found on real apps
 
 ### Write-type IDOR with the record id in the body (stateful, loopback only)
 - New active tests for collection writes such as `PUT /api/expenses {"id": …}`, `DELETE /api/expenses {"id": …}` and `POST /api/chats/delete {"chatId": …}`: user A names user B's record id in the body, and the test counts as a violation only when B's read-back (the item GET, or B's own list) shows the change or the deletion. Rule `authz-unauthorized-write`, classes `cross-write` / `cross-delete`.
-- Policy routes take `idField` (the body field, default `id`; a dotted path such as `json.id` for tRPC + superjson) and `op` (`update` / `delete`).
+- Policy routes take `idField` (the body field, default `id`; a dotted path such as `json.id` for tRPC + superjson; a trailing `[]`, as in `id[]`, sends the id as a one-element array for handlers like `DELETE { id: [id] }`) and `op` (`update` / `delete`).
+- A write or delete the app did not accept at all (HTTP 400, 422 or 5xx with the record unchanged) is **inconclusive** with a hint to check the body shape, never "denied as expected"; only 2xx-ignored or 401/403/404/405/409/410 count as a refusal. A test record the owner could not remove afterwards is named in the result.
+- `auth supabase` writes the cookie format the app's own Supabase package reads: `@supabase/ssr` ≥ 0.5 (`base64-` cookies), older `@supabase/ssr` (raw JSON) and `@supabase/auth-helpers-*` (the array format). `--cookie-encoding auto` (the default) reads it from `package.json`.
+- Supabase coverage that is "failed" or "untested" names the first 8 not-tested tables in the summary and says how many more there are; the scan notes list them all.
 - Safety: these tests run only at `--safety-level stateful` (which already requires `"disposableEnvironment": true` and a loopback or owned host) **and** only against a loopback target; an owned remote host is not enough. The engine re-checks the level before every write case. Updates touch one text field of the owner's declared record and restore it; deletes only ever target a record the owner created for the test. `read-only` (the default), `controlled-active` and `passive` never send them. See docs/AUTHZ.md.
 
 ### Browser login for OAuth, Google and magic-link apps

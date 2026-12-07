@@ -142,6 +142,17 @@ describe('two-user test on a chatsage-shaped project', () => {
     expect(crossUserState(res.crossUser)).toBe('untested');
   });
 
+  it('names every skipped table or says how many more: none is dropped from the coverage line (trainer had 16)', () => {
+    const skipped = Array.from({ length: 11 }, (_, i) => ({ table: `t${i}`, reason: 'no owner column recognised' }));
+    const base = { staticFindings: [], liveFindings: [], notes: [], detected: true, liveRan: true, crossUserRequested: true } as unknown as Parameters<typeof supabaseCoverage>[0];
+    const failed = supabaseCoverage({ ...base, crossUser: { tested: ['a'], leaked: ['a'], skipped, excluded: [] } } as typeof base, true);
+    expect(failed.live.state).toBe('failed');
+    expect(failed.live.reason).toMatch(/11 table\(s\) NOT tested: t0 .*t7 \(no owner column recognised\); … \+3 more/);
+    const clean = supabaseCoverage({ ...base, crossUser: { tested: ['a'], leaked: [], skipped, excluded: [] } } as typeof base, true);
+    expect(clean.live.state).toBe('untested');
+    expect(clean.live.reason).toMatch(/11 NOT tested: .*… \+3 more/);
+  });
+
   it('declaring the lookup table not user-owned lets a complete clean run pass', async () => {
     writeCfg({ supabase: { tableOwners: { countries: 'none' } } });
     const res = await runSupabase(dir, { live: true, crossUser: true, delayMs: 0 }, { env, transport: chatsage().transport });

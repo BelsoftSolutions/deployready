@@ -601,7 +601,7 @@ async function crossUserRead(
       }),
     );
   }
-  const list = (xs: { table: string; reason: string }[]) => xs.slice(0, 15).map((x) => `${redact(x.table)} (${x.reason})`).join('; ') + (xs.length > 15 ? `; … +${xs.length - 15} more` : '');
+  const list = (xs: { table: string; reason: string }[]) => xs.slice(0, 50).map((x) => `${redact(x.table)} (${x.reason})`).join('; ') + (xs.length > 50 ? `; … +${xs.length - 50} more` : '');
   notes.push(
     `Cross-user test: ${out.tested.length} table(s) tested, ${out.leaked.length} leaked${out.excluded.length ? `, ${out.excluded.length} excluded by config` : ''}${out.skipped.length ? `, ${out.skipped.length} NOT tested (untested, not passed)` : ''}.`,
   );

@@ -460,11 +460,13 @@ export function supabaseCoverage(res: SupabaseRunResult, liveRequested: boolean,
     // incomplete test leaves the area untested (0.8.1 reported "passed" while every owner table was silently skipped).
     if (res.crossUserRequested) {
       const cu = res.crossUser;
-      const skippedText = (cu?.skipped ?? []).slice(0, 8).map((x) => `${redact(x.table)} (${x.reason})`).join('; ');
+      const skippedAll = cu?.skipped ?? [];
+      // Name the first 8; never drop the rest silently (the count is always given).
+      const skippedText = `${skippedAll.slice(0, 8).map((x) => `${redact(x.table)} (${x.reason})`).join('; ')}${skippedAll.length > 8 ? `; … +${skippedAll.length - 8} more (all are listed in the scan notes)` : ''}`;
       if (!cu || cu.notRun) {
         live = { state: 'untested', reason: `Read-only anon checks ran, but the two-user test did NOT run: ${cu?.notRun ?? 'no result'}.`, requested: true };
       } else if (cu.leaked.length) {
-        live = { state: 'failed', reason: `Two-user test: user A could read user B's rows in ${cu.leaked.map((t) => redact(t)).join(', ')}.${cu.skipped.length ? ` Not tested: ${skippedText}.` : ''}`, requested: true };
+        live = { state: 'failed', reason: `Two-user test: user A could read user B's rows in ${cu.leaked.map((t) => redact(t)).join(', ')}.${cu.skipped.length ? ` ${cu.skipped.length} table(s) NOT tested: ${skippedText}.` : ''}`, requested: true };
       } else if (cu.tested.length === 0 || cu.skipped.length) {
         live = {
           state: 'untested',
