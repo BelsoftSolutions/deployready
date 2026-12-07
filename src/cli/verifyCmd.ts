@@ -15,6 +15,7 @@ import * as crypto from 'crypto';
 import type { Command } from 'commander';
 import { Orchestrator } from '../core/Orchestrator';
 import { Verifier, activeContextFromEnv } from '../core/Verifier';
+import { treeFingerprint, UNCHANGED_DETAIL } from '../core/treeFingerprint';
 import type { VerifyContext } from '../core/Verifier';
 import { assertLoopback } from '../dynamic/httpClient';
 import { redact } from '../utils/redact';
@@ -87,15 +88,38 @@ function deriveId(f: Pick<Finding, 'category' | 'rule' | 'file' | 'line' | 'endp
   return crypto.createHash('sha1').update(key).digest('hex').slice(0, 12);
 }
 
-function loadOriginal(file: string, query: string): Finding | undefined {
+interface Original {
+  finding?: Finding;
+  /** More than one finding in the report has this id (0.8.0 silently picked the first one). */
+  ambiguous?: number;
+  /** When the scan behind the report started (ms since epoch), if the report says. */
+  startedAtMs?: number;
+}
+
+export function loadOriginal(file: string, query: string): Original {
   const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<ScanReport>;
-  // `analyze --json` findings carry no `id` field; the id is a hash of the finding's location (see utils/finding.ts).
+  // Older reports carry no `id` field on findings; the id is a hash of the finding's location (see utils/finding.ts).
   const all = (Array.isArray(parsed.findings) ? parsed.findings : []).map((f) => ({ ...f, id: f.id ?? deriveId(f) }));
-  return all.find((f) => f.id === query) ?? all.find((f) => f.rule === query);
+  const started = typeof parsed.startedAt === 'string' ? Date.parse(parsed.startedAt) : NaN;
+  const base: Original = Number.isFinite(started) ? { startedAtMs: started } : {};
+  const byId = all.filter((f) => f.id === query);
+  if (byId.length > 1) return { ...base, ambiguous: byId.length };
+  return { ...base, finding: byId[0] ?? all.find((f) => f.rule === query) };
+}
+
+/** No file in the project was modified after the original scan started: nothing can have been fixed. */
+export function projectUnchangedSince(target: string, startedAtMs: number | undefined, reportFile?: string): boolean {
+  if (startedAtMs === undefined) return false;
+  const fp = treeFingerprint(target, reportFile ? [reportFile] : []);
+  return fp !== undefined && fp.newestMtimeMs > 0 && fp.newestMtimeMs < startedAtMs;
 }
 
 async function run(query: string, target: string, opts: { from?: string; url?: string; json?: boolean }): Promise<VerifyReport> {
-  const original = opts.from ? loadOriginal(opts.from, query) : undefined;
+  const loaded = opts.from ? loadOriginal(opts.from, query) : undefined;
+  if (loaded?.ambiguous) {
+    return outcome('INCONCLUSIVE', query, `${loaded.ambiguous} findings in ${opts.from} share the id "${query}", so it is not clear which one to check. Verify by rule name, or re-scan and use the new ids.`);
+  }
+  const original = loaded?.finding;
   if (opts.from && !original) {
     return outcome('INCONCLUSIVE', query, `"${query}" is not in ${opts.from}, so there is nothing to compare against.`);
   }
@@ -106,7 +130,18 @@ async function run(query: string, target: string, opts: { from?: string; url?: s
       throw new Error(`--url must be a loopback address (localhost, 127.0.0.1 or [::1]); ${(err as Error).message}`);
     }
   }
+  const unchanged = projectUnchangedSince(target, loaded?.startedAtMs, opts.from);
   const report = await Orchestrator.analyze(target, { yes: true, json: true, noAi: true, noDynamic: true });
+  const guard = (r: VerifyReport): VerifyReport => (r.outcome === 'FIXED' && unchanged ? outcome('INCONCLUSIVE', query, UNCHANGED_DETAIL, original) : r);
+  if (original && original.source.startsWith('engine:')) {
+    // A dependency / engine finding: the full re-scan above re-ran the engines; gone counts only when they completed.
+    const deps = (report.coverage ?? []).find((c) => c.kind === 'dependencies' || c.id === 'dependencies');
+    const res = judgeStatic(query, report.findings, original);
+    if (res.outcome === 'FIXED' && deps?.state !== 'passed') {
+      return outcome('INCONCLUSIVE', query, `The ${original.source.slice('engine:'.length)} engine did not complete on this re-scan (${deps ? deps.state : 'not run'}), so a missing finding is not proof of a fix.`, original);
+    }
+    return guard(res);
+  }
   if (original && original.source !== 'static') {
     if (!opts.url) {
       return outcome('INCONCLUSIVE', query, 'This is a live finding. Re-checking it sends requests to your running app, so pass --url http://127.0.0.1:<port> to allow that.', original);
@@ -118,7 +153,7 @@ async function run(query: string, target: string, opts: { from?: string; url?: s
     const o: VerifyOutcome = res.status === 'fixed' ? 'FIXED' : res.status === 'still-present' ? 'STILL PRESENT' : 'INCONCLUSIVE';
     return outcome(o, query, res.detail ?? (o === 'FIXED' ? 'The live re-check no longer reproduces it.' : 'Re-checked live.'), original);
   }
-  return judgeStatic(query, report.findings, original);
+  return guard(judgeStatic(query, report.findings, original));
 }
 
 export function registerVerify(program: Command): void {

@@ -23,6 +23,9 @@
  * - ai findings: inferred, not mechanically checkable → inconclusive.
  */
 import { VulnerabilityDetector } from '../analysis/VulnerabilityDetector';
+import { scanGitHistory } from '../secrets/history';
+import { scanSupabaseStatic } from '../supabase/static';
+import { scanFirebaseStatic } from '../firebase/static';
 import { DynamicTester } from '../dynamic/DynamicTester';
 import { assertLoopback } from '../dynamic/httpClient';
 import { LocalhostDetector } from '../dynamic/LocalhostDetector';
@@ -108,13 +111,40 @@ export class Verifier {
       return verifyAuthzFinding(finding, ctx.target, base);
     }
     if (finding.source === 'dynamic') return Verifier.verifyDynamic(finding, ctx);
+    if (finding.source.startsWith('engine:')) {
+      // 0.8.0 said "AI-inferred finding" here, also for dependency advisories with AI off.
+      return inconclusive(`This finding comes from the ${finding.source.slice('engine:'.length)} engine (for example a dependency advisory), which verify does not re-run on its own. Update the package or config, then run a full scan (\`deployready analyze\`, or scan over MCP) and check that it is gone.`);
+    }
     return inconclusive('AI-inferred finding — re-run `ai` or `scan` to re-check.');
+  }
+
+  /** Every static finding the scanners behind this finding produce today (code, git history, Supabase and Firebase static checks). */
+  private static async freshStatic(finding: Finding, target: string): Promise<Finding[]> {
+    const fresh = await VulnerabilityDetector.scan(target);
+    if (/git-history/.test(finding.rule)) {
+      fresh.push(...(await scanGitHistory(target)).findings);
+    }
+    if (!fresh.some((f) => f.rule === finding.rule)) {
+      // Supabase / Firebase static rules come from their own steps, not from the code scanner. Without them every such
+      // finding looked "fixed" (0.8.0). Static only: nothing is sent anywhere.
+      try {
+        fresh.push(...(await scanSupabaseStatic(target)).findings);
+      } catch {
+        /* reported as inconclusive below when it matters */
+      }
+      try {
+        fresh.push(...(await scanFirebaseStatic(target)).findings);
+      } catch {
+        /* same */
+      }
+    }
+    return fresh;
   }
 
   private static async verifyStatic(finding: Finding, ctx: VerifyContext): Promise<VerifyResult> {
     let fresh: Finding[];
     try {
-      fresh = await VulnerabilityDetector.scan(ctx.target);
+      fresh = await Verifier.freshStatic(finding, ctx.target);
     } catch (err) {
       return inconclusive((err as Error).message);
     }

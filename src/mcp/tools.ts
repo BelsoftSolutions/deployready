@@ -9,6 +9,7 @@
  * even if called directly; no tool argument can change the profile. Every `path` argument is
  * confined to the server root (see paths.ts).
  */
+import { treeFingerprint, UNCHANGED_DETAIL, type TreeFingerprint } from '../core/treeFingerprint';
 import { Orchestrator } from '../core/Orchestrator';
 import { Verifier, activeContextFromEnv, tokensFromEnv } from '../core/Verifier';
 import type { VerifyContext } from '../core/Verifier';
@@ -42,6 +43,8 @@ interface CachedScan {
   known: Map<string, Finding>;
   /** Latest verify() status per finding id this session. */
   verified: Map<string, string>;
+  /** Fingerprint of the project tree when this scan started: a finding cannot be "fixed" if nothing changed since. */
+  fingerprint?: TreeFingerprint;
 }
 
 export interface FindingSummary {
@@ -111,6 +114,7 @@ export class DeployReadyTools {
   private async runScan(target: string, dynamic: boolean): Promise<CachedScan> {
     // Active (token-based) checks run only when DEPLOYREADY_TOKEN is set in the server env.
     const tokens = dynamic ? tokensFromEnv() : undefined;
+    const fingerprint = treeFingerprint(target);
     const report = await Orchestrator.analyze(target, {
       yes: true,
       json: true,
@@ -121,7 +125,7 @@ export class DeployReadyTools {
     const known = this.cache.get(target)?.known ?? new Map<string, Finding>();
     for (const f of report.findings) known.set(f.id, f);
     const verified = this.cache.get(target)?.verified ?? new Map<string, string>();
-    const entry: CachedScan = { target, dynamic, report, known, verified };
+    const entry: CachedScan = { target, dynamic, report, known, verified, ...(fingerprint ? { fingerprint } : {}) };
     this.cache.set(target, entry);
     return entry;
   }
@@ -240,7 +244,10 @@ export class DeployReadyTools {
     }
     const active = activeContextFromEnv(entry.report.dynamic?.baseUrl, entry.report.graph.routes);
     if (active) ctx.active = active;
-    const res = await Verifier.verify(finding, ctx);
+    let res = await Verifier.verify(finding, ctx);
+    if (res.status === 'fixed' && finding.source === 'static' && unchangedSince(entry.fingerprint, entry.target)) {
+      res = { status: 'inconclusive', detail: UNCHANGED_DETAIL };
+    }
     entry.verified.set(finding.id, res.status);
     return redactDeep({ id: finding.id, status: res.status, detail: res.detail, ...(res.proof ? { proof: res.proof } : {}) });
   }
@@ -317,6 +324,7 @@ export class DeployReadyTools {
     const before = this.cache.get(target);
     if (!before) throw new Error('No scan yet for this path. Call scan first.');
     const previous = [...before.known.values()].filter((f) => !isNonScored(f));
+    const unchanged = unchangedSince(before.fingerprint, target);
     const entry = await this.runScan(target, before.dynamic);
     const fresh = entry.report.findings;
     const results = previous.map((f) => {
@@ -327,8 +335,20 @@ export class DeployReadyTools {
         (f.source === 'static' && fresh.some((g) => g.rule === f.rule && g.file === f.file && (f.evidence ? g.evidence === f.evidence : true)));
       if (stillThere) {
         status = 'still-present';
+      } else if (unchanged) {
+        status = 'inconclusive';
+        detail = UNCHANGED_DETAIL;
       } else if (f.source === 'static') {
         status = 'fixed';
+      } else if (f.source.startsWith('engine:')) {
+        // A dependency / engine finding is only gone for real when that engine ran on this re-scan.
+        const deps = (entry.report.coverage ?? []).find((c) => c.kind === 'dependencies' || c.id === 'dependencies');
+        if (deps?.state === 'passed') {
+          status = 'fixed';
+        } else {
+          status = 'inconclusive';
+          detail = `The ${f.source.slice('engine:'.length)} engine did not complete on this re-scan (${deps ? deps.state : 'not run'}), so a missing finding is not proof of a fix.`;
+        }
       } else if (!before.dynamic || !this.profile.allowLive) {
         status = 'inconclusive';
         detail = 'Live finding: a static re-scan cannot prove it is fixed. Use verify with --allow-live.';
@@ -419,4 +439,11 @@ function renderFile(content: string, line?: number): string {
   const lines = text.split(/\r?\n/);
   const width = String(lines.length).length;
   return lines.map((l, i) => `${i + 1 === line ? '>' : ' '} ${String(i + 1).padStart(width)} | ${l}`).join('\n');
+}
+
+/** True when the project tree has the same fingerprint as when the scan started (unknown fingerprint: false, the old behaviour). */
+function unchangedSince(before: TreeFingerprint | undefined, target: string): boolean {
+  if (!before) return false;
+  const now = treeFingerprint(target);
+  return now !== undefined && now.hash === before.hash;
 }
