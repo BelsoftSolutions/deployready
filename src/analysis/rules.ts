@@ -1590,7 +1590,11 @@ const GENERIC_RULES: LineRule[] = [
     category: 'config',
     re: /\b(?:app\.debug\s*=\s*True|DEBUG\s*=\s*True|debug\s*:\s*true)\b/,
     // A vulture "whitelist" lists names so dead-code detection ignores them (`DEBUG = True  # unused variable`): not a setting.
-    skip: ({ relPath }) => /(?:^|\/)\.?(?:vulture|deadcode)[\w.-]*(?:whitelist|ignore)[\w.-]*\.py$|(?:^|\/)\.?(?:whitelist|vulture)[\w.-]*\.py$/i.test(relPath),
+    // 0.8.1: `debug: true` in an i18next setup or a bundler config (Vite / webpack plugin options) only adds build or console
+    // logging; it is not a server debug mode.
+    skip: ({ relPath, match }) =>
+      /(?:^|\/)\.?(?:vulture|deadcode)[\w.-]*(?:whitelist|ignore)[\w.-]*\.py$|(?:^|\/)\.?(?:whitelist|vulture)[\w.-]*\.py$/i.test(relPath) ||
+      (/^debug\s*:/.test(match) && BUILD_OR_I18N_CONFIG_RE.test(relPath)),
     owasp: 'A02:2025',
     cwe: 'CWE-489',
     recommendation:
@@ -1702,6 +1706,9 @@ const GENERIC_RULES: LineRule[] = [
     category: 'security',
     re: /["'`]http:\/\/(?!localhost|127\.0\.0\.1|0\.0\.0\.0|www\.w3\.org|schemas?\.)[a-z0-9.-]+/i,
     context: 'any', // the match starts at the opening quote of a string
+    // 0.8.1: tests and translation files never ship a request over that URL, and a namespace IRI (JSON-LD `@context`,
+    // `xmlns=`, a WebFinger `rel`) is an identifier that is never fetched. 489 of the 489 reviewed hits in the polyglot benchmark.
+    skip: ({ relPath, line, index }) => isTestPath(relPath) || isTestishFileName(relPath) || I18N_PATH_RE.test(relPath) || isNamespaceIri(line, index),
     owasp: 'A02:2025',
     cwe: 'CWE-319',
     recommendation:
@@ -1709,5 +1716,20 @@ const GENERIC_RULES: LineRule[] = [
     evidence: true,
   },
 ];
+
+/** Translation / locale files: UI text, not code that makes requests. */
+const I18N_PATH_RE = /(?:^|\/)(?:lang|langs|locale|locales|i18n|l10n|translations?|intl)\/|\.(?:po|pot|xlf|xliff|arb)$/i;
+/** Bundler / build-tool configs and i18n setup modules (JS family). */
+const BUILD_OR_I18N_CONFIG_RE = /(?:^|\/)(?:vite|webpack|rollup|esbuild|tsup|rspack|babel|vitest|jest|playwright|astro|svelte|nuxt|quasar|electron\.vite)\.config\.[cm]?[jt]s$|(?:^|\/)i18n(?:ext)?(?:[./-][\w.-]*)?\.[cm]?[jt]sx?$|(?:^|\/)i18n\/[^/]+\.[cm]?[jt]sx?$/i;
+/** Hosts that publish RDF / XML vocabularies: their http:// IRIs are names, never fetched. */
+const VOCAB_HOST_RE = /^(?:purl\.org|ostatus\.org|activitystrea\.ms|schema\.org|ogp\.me|xmlns\.com|rdfs\.org|www\.sitemaps\.org|docs\.oasis-open\.org|webfinger\.net|nodeinfo\.diaspora\.software|json-schema\.org|cv\.iptc\.org|www\.opengis\.net|ns\.adobe\.com|creativecommons\.org|joinmastodon\.org|www\.iana\.org\/assignments|search\.yahoo\.com\/mrss)(?:[\/:#]|$)/i;
+/** Is the http:// URL starting after the quote at `index` a namespace IRI rather than an address the app talks to? */
+export function isNamespaceIri(line: string, index: number): boolean {
+  const url = /^http:\/\/[^\s"'`<>]*/.exec(line.slice(index + 1))?.[0] ?? '';
+  const rest = url.slice('http://'.length);
+  if (/#$/.test(url) || /\/ns(?:[#/]|$)/.test(rest) || VOCAB_HOST_RE.test(rest)) return true;
+  const before = line.slice(0, index);
+  return /(?:xmlns(?::[\w-]+)?\s*=\s*|["']?(?:@context|@id|@type|@vocab|\$schema|rel)["']?\s*(?:=>|:|=)\s*)$/.test(before);
+}
 
 export const LINE_RULES: LineRule[] = [...JS_RULES, ...PY_RULES, ...GENERIC_RULES];

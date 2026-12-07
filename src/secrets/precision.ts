@@ -9,7 +9,7 @@ import { detectionConfidence, scanLine, type SecretSpan } from './scan';
 import { entropy, isPasswordKey } from './placeholder';
 
 /** Folders and file names that hold sample / demo / stub data rather than deployed code. */
-const NON_PROD_PATH_RE = /(?:^|\/)(?:mocks?|__mocks__|fixtures?|__fixtures__|demos?|examples?|samples?|stubs?|seeds?|storybook|stories|playground|sandbox)(?:\/|$)|(?:^|\/)\.github\/(?:workflows|actions)\/|(?:^|\/)(?:[^/]*[._-])?(?:mock|mocks|fixture|fixtures|demo|stub|seed|seeds)(?:[._-][^/]*)?\.[a-z]+$|(?:^|\/)(?:test|spec)[-_.][^/]*\.[a-z]+$|(?:^|\/)[^/]+[._-](?:tests?|spec)\.[cm]?[jt]sx?$|(?:^|\/)[a-z]*(?:Example|Sample|Demo|Mock|Fixture|Dummy)[A-Za-z]*\.[a-z]+$|(?:^|\/)(?:example|sample|dummy)[A-Z][^/]*\.[a-z]+$/i;
+const NON_PROD_PATH_RE = /(?:^|\/)(?:mocks?|__mocks__|fixtures?|__fixtures__|demos?|examples?|samples?|stubs?|seeds?|storybook|stories|playground|sandbox)(?:\/|$)|(?:^|\/)\.github\/(?:workflows|actions)\/|(?:^|\/)\.(?:ci|circleci|buildkite|woodpecker)\/|(?:^|\/)\.(?:gitlab-ci|travis)\.ya?ml$|(?:^|\/)(?:docker-)?compose[._-](?:ci|test|tests|testing|e2e|visual-tests?)(?:[._-][\w-]+)?\.ya?ml$|(?:^|\/)(?:[^/]*[._-])?(?:mock|mocks|fixture|fixtures|demo|stub|seed|seeds)(?:[._-][^/]*)?\.[a-z]+$|(?:^|\/)(?:test|spec)[-_.][^/]*\.[a-z]+$|(?:^|\/)[^/]+[._-](?:tests?|spec)\.[cm]?[jt]sx?$|(?:^|\/)[a-z]*(?:Example|Sample|Demo|Mock|Fixture|Dummy)[A-Za-z]*\.[a-z]+$|(?:^|\/)(?:example|sample|dummy)[A-Z][^/]*\.[a-z]+$/i;
 /** Variable names that say the value is made up. */
 const NON_PROD_KEY_RE = /(?:^|[_.-]|(?<=[a-z0-9]))(?:demo|mock|fake|dummy|sample|example|test|testing|placeholder|stub|fixture)(?:[_.-]|(?=[A-Z])|$)/i;
 /** Words that mean the value is a placeholder, wherever they sit in it. */
@@ -49,11 +49,14 @@ export function isNonProdPath(relPath: string): boolean {
 export function looksLikeRealSecret(s: SecretSpan): boolean {
   const v = s.value.trim();
   if (s.kind === 'query') return !/^(?:pk|pub)_/.test(v); // publishable keys are public by design
+  // PHP `Cookie::forget('dark-mode')` read as a `Cookie:` header: a static method call, not a header value.
+  if (s.kind === 'header' && CALL_VALUE_RE.test(v.replace(/^:{1,2}/, ''))) return false;
   if (s.kind !== 'kv') return true;
   const key = (s.key ?? '').replace(/^["'`$@]+|["'`]+$/g, '');
   if (NON_PROD_KEY_RE.test(key) || NAME_OF_KEY_RE.test(key)) return false;
   if (PUBLIC_WIDGET_NAME_RE.test(key) && !/secret|private|service|admin|password/i.test(key)) return false;
   if (PLACEHOLDER_WORD_RE.test(v) || IDENTIFIER_VALUE_RE.test(v)) return false;
+  if (isValidationRuleString(v) || isCodeNotValue(key, v)) return false;
   if (/\)\s*\[|\]\s*\?\.|\?\.|=>|&&|\|\|/.test(v)) return false; // a code fragment caught between two quotes, not a literal
   if (PREFIX_ONLY_RE.test(v)) return false;
   if (NAME_VALUE_RE.test(v)) return false;
@@ -66,6 +69,48 @@ export function looksLikeRealSecret(s: SecretSpan): boolean {
   const password = isPasswordKey(key);
   if (new Set(v).size < (password ? 5 : 6)) return false;
   return entropy(v) >= (password ? 2.5 : 3);
+}
+
+/**
+ * Laravel / Lumen validation rules (`'password' => 'required|string|min:8|confirmed'`, `'token' => 'required|uuid'`): a list of
+ * rule names separated by `|`, not a value (0.8.1, 89 of 89 such findings in the polyglot benchmark were this). Every piece must be
+ * a rule-like identifier (optionally `name:args`), and at least one must be a known core rule, so a real password with a pipe in it
+ * is still judged as a value.
+ */
+const LARAVEL_RULES = new Set(['required', 'nullable', 'sometimes', 'bail', 'string', 'confirmed', 'min', 'max', 'email', 'uuid', 'ulid', 'same', 'different',
+  'current_password', 'not_array', 'notin', 'not_in', 'in', 'integer', 'numeric', 'boolean', 'array', 'alpha', 'alpha_num', 'alpha_dash', 'regex',
+  'unique', 'exists', 'size', 'between', 'digits', 'digits_between', 'filled', 'present', 'prohibited', 'required_if', 'required_with',
+  'required_without', 'url', 'date', 'json', 'password', 'accepted', 'starts_with', 'ends_with', 'lowercase', 'uppercase', 'ascii', 'hex_color']);
+export function isValidationRuleString(v: string): boolean {
+  if (!v.includes('|')) return false;
+  const parts = v.split('|').map((x) => x.trim());
+  const named = parts.filter((x) => x !== '');
+  if (named.length === 0) return false;
+  // `'confirmed|'.Setting::rules()` / `'required|notIn:["'.$user->email…`: the literal ends where PHP concatenates code, so the last piece may be cut.
+  const last = parts[parts.length - 1]!;
+  const cut = /^[A-Za-z_]+:[[("'\s]*$/.test(last) ? 1 : 0;
+  if (!named.every((x, i) => (i >= named.length - cut ? /^[A-Za-z_]+:/.test(x) : /^[A-Za-z_]+(?::[\w,.:\/-]*)?$/.test(x)))) return false;
+  return named.some((x) => LARAVEL_RULES.has(x.split(':')[0]!.toLowerCase()));
+}
+
+/**
+ * Not a literal at all: a call (`trans('auth.password.new')`, `.$request->input(`), a string built only from interpolated
+ * variables (`"{$driver}:dbname={$name};host={$host}"`), or a browser cookie set to a name and a flag (`document.cookie = "seen=true;"`).
+ */
+const CALL_VALUE_RE = /^\.?\$?[A-Za-z_][\w$]*(?:(?:->|::|\.)[A-Za-z_]\w*)*\s*\(/;
+function isCodeNotValue(key: string, v: string): boolean {
+  if (CALL_VALUE_RE.test(v) && !/\s/.test(v.replace(/\(.*$/, ''))) return true;
+  // A PHP / Blade expression bound to an attribute: `:allow-password-manager="! $field->is_sensitive"`.
+  if (/^!?\s*\$[A-Za-z_]\w*(?:->[A-Za-z_]\w*)+$/.test(v)) return true;
+  const holes = /\{\$[^{}]*\}|\$\{[^{}]*\}|\{\{[^{}]*\}\}/g;
+  if (new RegExp(holes.source).test(v)) {
+    const rest = v.replace(holes, ' ');
+    if (!/[A-Za-z0-9+/=_-]{12,}/.test(rest)) return true;
+    // `"{{ $object_type }}-FileUploadsTable"`: the literal parts are words, so this is a generated name.
+    if (rest.split(/[^A-Za-z0-9]+/).every((w) => w === '' || /^[a-z]+$/i.test(w) || isWordIdentifier(w))) return true;
+  }
+  if (/(?:^|\.)cookie$/i.test(key) && /^[\w-]+=(?:true|false|yes|no|on|off|\d{1,3}|[a-z-]{1,20})?;?$/i.test(v)) return true;
+  return false;
 }
 
 /** A long, random-looking literal: worth a note even in test / demo code, because real keys get pasted there too. */
