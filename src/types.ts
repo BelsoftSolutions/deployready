@@ -81,7 +81,8 @@ export interface ModuleNode {
 }
 
 /** Where a route came from: parsed source code (default) or the project's own OpenAPI/Swagger file on disk. */
-export type RouteSource = 'code' | 'openapi';
+/** 'table': declared in a route table (Django URLconf, DRF router, Flask add_url_rule / add_resource, Werkzeug Rule) whose handler lives elsewhere. */
+export type RouteSource = 'code' | 'openapi' | 'table';
 
 /** A discovered HTTP route from static analysis. */
 export interface Route {

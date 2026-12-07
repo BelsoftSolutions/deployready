@@ -232,7 +232,7 @@ export class CodeParser {
             if (merged.length) prior.guardNames = merged;
             continue;
           }
-          const route: Route = { method: r.method, path: full, file: relPath, line: r.line, guarded };
+          const route: Route = { method: r.method, path: full, file: relPath, line: r.line, guarded, ...(r.table ? { source: 'table' as const } : {}) };
           const guardNames = [...new Set([...mount.names, ...(r.guardNames ?? [])])];
           if (guardNames.length) route.guardNames = guardNames;
           seen.set(key, route);

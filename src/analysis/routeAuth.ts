@@ -471,7 +471,8 @@ function identityHeaderRead(htext: string, helpers: Set<string>): string | null 
 }
 
 export function unauthenticatedRoutes(routes: Route[], sources: Map<string, string>, opts: RouteAuthOptions = {}): UnauthRoute[] {
-  const code = routes.filter((r) => r.source !== 'openapi');
+  // Route-table routes (Django URLconf, Flask add_url_rule, …) point at a handler elsewhere: auth is not judged from them.
+  const code = routes.filter((r) => r.source !== 'openapi' && r.source !== 'table');
   const projectUsesAuth = code.some((r) => r.guarded) || [...sources.values()].some((s) => GUARD_RE.test(s) || AUTH_MODEL_RE.test(s));
   const aliases = authAliases(sources);
   const middleware = [...nextMiddlewareGuards(sources), ...plainMiddlewareGuards(sources)];

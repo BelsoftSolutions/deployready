@@ -14,6 +14,8 @@ export interface RouteHit {
   guardNames?: string[];
   /** The path already contains a Flask Blueprint `url_prefix` that a registration with its own `url_prefix` would replace. */
   ownPrefix?: boolean;
+  /** Declared in a route table (Django URLconf, DRF router, Flask add_url_rule / add_resource, Werkzeug Rule): the handler lives elsewhere, so auth is not judged from it. */
+  table?: boolean;
   /** Declared by a NestJS controller: dropped when the project changes every controller path globally (setGlobalPrefix, RouterModule, versioning). */
   nest?: boolean;
 }

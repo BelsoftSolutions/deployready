@@ -30,6 +30,8 @@ const DEPENDS_RE = /\b(?:Depends|Security)\s*\(/g;
 const PY_NON_NAMES = new Set(['True', 'False', 'None']);
 const DEF_RE = /^\s*def\s+(\w+)\s*\(/;
 const MAX_DECORATOR_LINES = 12;
+const TEST_FILE_RE = /(?:^|\/)(?:tests?|testing)\/|(?:^|\/)(?:test_[^/]*|[^/]*_tests?|conftest)\.py$/;
+const MOCK_RECEIVER_RE = /^(?:mock|mocker|patch|unittest|monkeypatch)$/i;
 
 /** Identifiers and string-literal words inside each `Depends(...)` / `Security(...)` call of a text. */
 function dependsCalls(line: string): { ids: string[]; strings: string[] }[] {
@@ -269,7 +271,7 @@ interface PrefixEntry {
 export class PythonAdapter implements ParserAdapter {
   readonly extensions = new Set(['.py']);
 
-  parse(_relPath: string, source: string): ParseResult {
+  parse(relPath: string, source: string): ParseResult {
     const imports = new Set<string>();
     const exports = new Set<string>();
     const routes: RouteHit[] = [];
@@ -326,7 +328,10 @@ export class PythonAdapter implements ParserAdapter {
       }
 
       const route = ROUTE_RE.exec(line);
-      if (route) {
+      // `@mock.patch('pkg.mod.fn')` / `@patch.object(...)` in tests are not routes (0.8.0 read them as PATCH routes).
+      if (route && (MOCK_RECEIVER_RE.test(route[1]!) || (!route[3]!.startsWith('/') && /^[\w.]+$/.test(route[3]!) && route[3]!.includes('.')))) {
+        // not a route
+      } else if (route) {
         const verb = route[2]!.toLowerCase();
         const callText = extractCall(lines, idx, route.index + route[0].indexOf('('));
         // The decorator's own `dependencies=[Depends(auth)]` (even across lines) and `@login_required` style decorators stacked below it.
@@ -376,6 +381,11 @@ export class PythonAdapter implements ParserAdapter {
       const def = DEF_RE.exec(line);
       if (def && def[1]) exports.add(def[1]);
     });
+
+    // Route tables: Django URLconf / DRF routers, Flask `add_url_rule` / Flask-RESTful `add_resource` / Werkzeug `Rule`.
+    const tables = TEST_FILE_RE.test(relPath) ? { recs: [], mounts: [] } : tableRoutes(lines, bindings);
+    routeRecs.push(...tables.recs);
+    mounts.push(...tables.mounts);
 
     // Prefixes in front of the routes registered on `name`: its own prefix plus the same-file registrations above it. Empty = unreadable, skip.
     const prefixesOf = (name: string, depth = 0): PrefixEntry[] => {
@@ -463,4 +473,162 @@ export class PythonAdapter implements ParserAdapter {
     }
     return [];
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Route tables (0.8.1). The handler lives elsewhere (a view, a Resource class), so these routes are marked `table`:
+// they feed route discovery, coverage and live checks, but auth is never judged from them (no new missing-auth
+// findings). Paths are only taken from string literals; a regex the code cannot turn into a plain path is skipped.
+// ---------------------------------------------------------------------------------------------------------------
+
+const DJANGO_CALL_RE = /\b(re_path|path|url)\s*\(/g;
+const DRF_ROUTER_DEF_RE = /^\s*(\w+)\s*=\s*(?:[\w.]+\.)?(\w*Router)\s*\(/;
+const DRF_REGISTER_RE = /\b(\w+)\.register\s*\(/;
+const FLASK_RULE_CALL_RE = /\b(?:([\w.]*\w)\.)?(add_url_rule|add_resource|register_view|Rule)\s*\(/g;
+const TUPLE_METHOD_PATH_RE = /\(\s*['"](GET|POST|PUT|PATCH|DELETE)['"]\s*,\s*['"](\/[^'"\s]*)['"]\s*\)/g;
+const TUPLE_PATH_RESOURCE_RE = /\(\s*['"](\/[^'"\s]*)['"]\s*,\s*([A-Z]\w*(?:Resource|View|Handler|Api|API|Endpoint))\s*,?\s*\)/g;
+const FLASKISH_IMPORT_RE = /^\s*(?:from|import)\s+(?:flask|flask_restful|flask_restx|flask_smorest|werkzeug)\b/m;
+const DJANGO_IMPORT_RE = /^\s*from\s+(?:django\.urls|django\.conf\.urls|rest_framework)\b/m;
+
+/** A Python string literal (r'', u'', b'' prefixes allowed), or null. */
+function pyLiteral(text: string): string | null {
+  const m = /^[rRuUbB]{0,2}(['"])((?:(?!\1)[^\n])*)\1$/.exec(text.trim());
+  return m ? m[2]! : null;
+}
+
+/** Django `path()` route (`users/<int:pk>/`) to a URL path (`/users/<pk>/`). */
+export function djangoPath(route: string): string {
+  return `/${route.replace(/^\/+/, '')}`.replace(/<(?:\w+:)?(\w+)>/g, '<$1>');
+}
+
+/** Django `re_path()` / `url()` regex to a plain path, or null when it is not a simple literal-with-named-groups pattern. */
+export function djangoRegexPath(rx: string): string | null {
+  let p = rx.replace(/^\^/, '').replace(/\$$/, '');
+  // Named groups (one level of nested parentheses) become parameters.
+  p = p.replace(/\(\?P<(\w+)>(?:[^()]|\([^()]*\))*\)/g, '<$1>');
+  // Optional trailing slash and common escapes.
+  p = p.replace(/\/\?$/, '/').replace(/\\([./-])/g, '$1');
+  if (/[()[\]*+?|\\{}^$]/.test(p)) return null;
+  return djangoPath(p);
+}
+
+function methodsOf(kwargs: Map<string, string>): string[] {
+  const raw = kwargs.get('methods');
+  if (!raw) return ['ALL'];
+  const ms = [...raw.matchAll(/['"]([A-Za-z]+)['"]/g)].map((m) => m[1]!.toUpperCase());
+  return ms.length ? [...new Set(ms)] : ['ALL'];
+}
+
+function tableHit(method: string, p: string, line: number): RouteHit {
+  return { method, path: p, line, guarded: false, table: true };
+}
+
+function tableRoutes(lines: string[], bindings: Map<string, string[]>): { recs: PyRouteRec[]; mounts: MountHit[] } {
+  const recs: PyRouteRec[] = [];
+  const mounts: MountHit[] = [];
+  const text = lines.join('\n');
+  const django = DJANGO_IMPORT_RE.test(text) || /^\s*urlpatterns\s*[+]?=/m.test(text);
+  const flaskish = FLASKISH_IMPORT_RE.test(text);
+  if (!django && !flaskish) return { recs, mounts };
+
+  // DRF routers defined in this file, and the prefix they are included at (`path('api/', include(router.urls))`).
+  const drfRouters = new Set<string>();
+  const drfPrefix = new Map<string, string[]>();
+  if (django) {
+    for (const line of lines) {
+      const d = DRF_ROUTER_DEF_RE.exec(line);
+      if (d) drfRouters.add(d[1]!);
+    }
+  }
+
+  lines.forEach((line, idx) => {
+    if (line.length > 2000 || /^\s*#/.test(line)) return;
+    if (django) {
+      for (const m of line.matchAll(DJANGO_CALL_RE)) {
+        const inner = extractCall(lines, idx, m.index! + m[0].length - 1);
+        if (inner === null) continue;
+        const call = parseCall(inner);
+        const first = call.positional[0] ?? call.kwargs.get('route');
+        const lit = first === undefined ? null : pyLiteral(first);
+        if (lit === null) continue;
+        const p = m[1] === 'path' ? djangoPath(lit) : djangoRegexPath(lit);
+        if (p === null) continue;
+        const target = (call.positional[1] ?? call.kwargs.get('view') ?? '').trim();
+        const inc = /^include\s*\(\s*\(?\s*([^,()]+)/.exec(target);
+        if (inc) {
+          const arg = inc[1]!.trim();
+          const mod = pyLiteral(arg);
+          const routerUrls = /^(\w+)\.urls$/.exec(arg);
+          if (mod !== null) mounts.push({ prefix: p, source: moduleToPath(mod) });
+          else if (routerUrls && drfRouters.has(routerUrls[1]!)) drfPrefix.set(routerUrls[1]!, [...(drfPrefix.get(routerUrls[1]!) ?? []), p]);
+          else if (/^[\w.]+$/.test(arg) && !/admin\.site\.urls/.test(arg)) {
+            const resolved = resolveBinding(arg, bindings);
+            for (const src of resolved) mounts.push({ prefix: p, source: src });
+          }
+          continue;
+        }
+        if (!target || /admin\.site\.urls/.test(target)) continue;
+        recs.push({ obj: '', hit: tableHit('ALL', p, idx + 1) });
+      }
+      const reg = DRF_REGISTER_RE.exec(line);
+      if (reg && drfRouters.has(reg[1]!)) {
+        const inner = extractCall(lines, idx, reg.index + reg[0].length - 1);
+        const first = inner === null ? undefined : parseCall(inner).positional[0];
+        const lit = first === undefined ? null : pyLiteral(first);
+        if (lit !== null) {
+          const base = djangoPath(lit.replace(/^\^/, '').replace(/\$$/, ''));
+          if (!/[()[\]*+?|\\{}]/.test(base)) {
+            recs.push({ obj: `drf:${reg[1]}`, hit: tableHit('ALL', `${base.replace(/\/$/, '')}/`, idx + 1) });
+            recs.push({ obj: `drf:${reg[1]}`, hit: tableHit('ALL', `${base.replace(/\/$/, '')}/<pk>/`, idx + 1) });
+          }
+        }
+      }
+    }
+    if (flaskish) {
+      for (const m of line.matchAll(FLASK_RULE_CALL_RE)) {
+        const kind = m[2]!;
+        const inner = extractCall(lines, idx, m.index! + m[0].length - 1);
+        if (inner === null) continue;
+        const call = parseCall(inner);
+        const obj = m[1] ?? '';
+        let paths: string[] = [];
+        if (kind === 'add_url_rule' || kind === 'Rule') {
+          const lit = call.positional[0] === undefined ? null : pyLiteral(call.positional[0]);
+          if (lit !== null) paths = [lit];
+        } else if (kind === 'add_resource') {
+          paths = call.positional.slice(1).map(pyLiteral).filter((x): x is string => x !== null);
+        } else {
+          const raw = call.kwargs.get('routes') ?? call.positional[1];
+          if (raw) paths = [...raw.matchAll(/['"](\/[^'"]*)['"]/g)].map((x) => x[1]!);
+        }
+        for (const p of paths.filter((x) => x.startsWith('/'))) {
+          for (const method of methodsOf(call.kwargs)) recs.push({ obj: kind === 'Rule' ? '' : obj, hit: tableHit(method, p, idx + 1) });
+        }
+      }
+      for (const m of line.matchAll(TUPLE_METHOD_PATH_RE)) recs.push({ obj: '', hit: tableHit(m[1]!, m[2]!, idx + 1) });
+      for (const m of line.matchAll(TUPLE_PATH_RESOURCE_RE)) recs.push({ obj: '', hit: tableHit('ALL', m[1]!, idx + 1) });
+    }
+  });
+
+  // DRF router routes sit under the prefix the router is included at in this file ('' when added with `urlpatterns += router.urls`).
+  const out: PyRouteRec[] = [];
+  for (const r of recs) {
+    if (!r.obj.startsWith('drf:')) {
+      out.push(r);
+      continue;
+    }
+    const prefixes = drfPrefix.get(r.obj.slice(4)) ?? [''];
+    for (const pre of prefixes) out.push({ obj: '', hit: { ...r.hit, path: pre ? joinPath(pre, r.hit.path) + (r.hit.path.endsWith('/') ? '/' : '') : r.hit.path } });
+  }
+  return { recs: out, mounts };
+}
+
+/** Candidate module paths for a bound name (`from app import urls as app_urls` → app/urls). */
+function resolveBinding(arg: string, bindings: Map<string, string[]>): string[] {
+  const parts = arg.split('.');
+  for (let i = parts.length; i >= 1; i--) {
+    const hit = bindings.get(parts.slice(0, i).join('.'));
+    if (hit) return hit;
+  }
+  return [];
 }
