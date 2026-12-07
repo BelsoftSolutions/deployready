@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.8.1
+
+A trust release, driven by a hand-labelled run of 0.8.0 on 100 public apps (Supabase/Lovable, Node, Python and other stacks). It fixes places where DeployReady said more than it had checked, cuts the largest source of false criticals, and finds routes in more Python apps. No new runtime dependencies, no breaking changes.
+
+### `feedback` never prints a key
+- `deployready feedback` cut long lines **before** redacting them. A Supabase JWT on a long `.env` line lost its signature, no longer matched a key shape, and was printed (and put into the pre-filled issue link) while the text said "secrets redacted". Lines are now redacted whole and shortened afterwards.
+- A last check masks any JWT or JWT fragment and any long random-looking token in the issue body and link, even when no secret pattern recognised it. Public keys are masked too: a feedback issue never needs a key's value.
+
+### `verify` / `verify_all` no longer report "fixed" without proof
+- If nothing in the project changed since the scan (MCP: a file-tree fingerprint taken when the scan started; CLI `--from`: no file newer than the report's `startedAt`), a finding that is missing from the re-check is reported **inconclusive** with the reason, never fixed.
+- MCP `verify` on Supabase, Firebase and git-history findings now re-runs those scanners. In 0.8.0 it only re-ran the code scanner, so those findings always came back "fixed".
+- `verify --from` with an id shared by several findings (for example two git-history findings) is reported as ambiguous instead of silently checking the first one.
+- Dependency / engine findings: no more "AI-inferred finding" message with AI off. `verify_all` and `verify --from` call them fixed only when the dependency audit completed on the re-scan, and say so otherwise.
+
+### Fewer false criticals from Gitleaks hits
+- When Gitleaks is installed, each hit is now checked against the flagged line (Gitleaks runs with `--redact`, so DeployReady reads the value from the file). In 0.8.0 every non-generic Gitleaks hit was critical, and most of the false criticals in the benchmark were Supabase anon keys.
+  - Lines whose only key-like values are public by design (a JWT with `role: anon`, publishable keys) are dropped, the same as the built-in detectors already did.
+  - `curl` examples whose auth header value is a placeholder (`YOUR_API_KEY`, `<token>`, `your-api-key`, `${TOKEN}`) are dropped. Only the lines that carry the credential count.
+  - Hits in test, mock, example or CI code that DeployReady's own detectors do not confirm are warnings (`possible-hardcoded-secret`), not critical.
+  - `service_role` JWTs and values DeployReady's own detectors confirm stay critical.
+- On the 20 Supabase/Lovable apps of the benchmark, Gitleaks criticals went from 65 to 2. Both remaining ones are committed `service_role` keys.
+
+### Route discovery for Python route tables
+- Django URLconf: `path()`, `re_path()` / `url()` (simple patterns with named groups), `include('app.urls')` across files, and Django REST Framework routers (`router.register`, list and detail routes under the `include(router.urls)` prefix).
+- Flask `add_url_rule` (with `methods=` and the blueprint's `url_prefix`), Flask-RESTful `add_resource`, Werkzeug `Rule`, and literal route tables such as `("/path", SomeResource)` or `("GET", "/path")`.
+- These routes are marked `source: "table"`: they count for route discovery, coverage and live checks, but auth is never judged from them (the handler lives elsewhere), so they add no `missing-auth-route` or IDOR findings.
+- `@mock.patch('pkg.module.fn')` in tests is no longer read as a PATCH route.
+- Example, on the benchmark's Python apps: Django apps that showed 0 routes now show 16–228 (babybuddy 109, healthchecks 143, Tandoor 144, linkding 57); isso 0 → 19, flaskbb 0 → 117; wger's 27 bogus PATCH routes from test mocks are gone (228 real routes found).
+
+### Known limits (unchanged in this release)
+- Node mount prefixes through re-exported router modules (for example `app.use('/api', routes.api)` where `routes` is an index file) are not followed yet.
+- Go, Ruby, PHP and Elixir code still gets no code analysis, and the dependency coverage line can still say "passed" when an audit tool did not run. See docs/WHAT-WE-DONT-CHECK.md.
+
 ## 0.8.0
 
 **BREAKING:** CI now fails on critical findings by default. `--ci`, `--json` and `--sarif` runs use `--fail-on critical` (exit code 2, `passed: false`); pass `--fail-on none` to keep the old report-only behaviour. A plain interactive `analyze` still exits 0 but prints a `Gate` line. See docs/CI.md.
