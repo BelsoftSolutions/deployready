@@ -28,6 +28,7 @@
 import { decodeJwt } from './jwt';
 import { PlaywrightSessionProvider } from '../auth/provider';
 import { assertSessionName } from '../auth/session';
+import { buildSupabaseSessionState, signInSupabaseUser } from '../auth/supabaseSession';
 
 /** What the engine needs from an identity. Implemented by static/env tokens here and by session providers elsewhere. */
 export interface IdentityProvider {
@@ -76,7 +77,7 @@ export interface SessionConfig {
 /** Builds a session identity from its config; registered by the module that implements it. */
 export type SessionProviderFactory = (
   identity: IdentityConfig,
-  ctx: { baseUrl?: string; projectPath?: string; ownedHosts?: readonly string[] },
+  ctx: { baseUrl?: string; projectPath?: string; ownedHosts?: readonly string[]; env?: NodeJS.ProcessEnv },
 ) => Promise<IdentityProvider>;
 
 /** Built-in: a session saved by `deployready auth record|login` (.deployready/sessions/<name>.json). */
@@ -103,7 +104,84 @@ const playwrightFactory: SessionProviderFactory = async (identity, ctx) => {
   };
 };
 
-const sessionFactories = new Map<string, SessionProviderFactory>([['playwright', playwrightFactory]]);
+/**
+ * Built-in (0.8.2): a Supabase TEST user signed in at scan time, for apps whose
+ * UI only offers Google/OAuth or magic links. Nothing is saved to disk.
+ *
+ *   "session": { "provider": "supabase", "emailEnv": "ALICE_EMAIL", "passwordEnv": "ALICE_PASSWORD",
+ *                "supabaseUrlEnv": "SUPABASE_URL", "anonKeyEnv": "SUPABASE_ANON_KEY" }
+ *
+ * Env var names are checked so an unrelated secret can never be sent: the email
+ * var must mention EMAIL/USER, the password var PASSWORD/PASS, the key var
+ * ANON/PUBLISHABLE, the URL var URL. The Supabase URL must be loopback or a
+ * host you declared you own.
+ */
+const SUPA_ENV_RULES: Record<string, { re: RegExp; what: string; fallback: string[] }> = {
+  emailEnv: { re: /EMAIL|USER/i, what: 'EMAIL or USER', fallback: [] },
+  passwordEnv: { re: /PASSWORD|PASS/i, what: 'PASSWORD or PASS', fallback: [] },
+  anonKeyEnv: { re: /ANON|PUBLISHABLE/i, what: 'ANON or PUBLISHABLE', fallback: ['SUPABASE_ANON_KEY', 'NEXT_PUBLIC_SUPABASE_ANON_KEY', 'VITE_SUPABASE_ANON_KEY', 'SUPABASE_PUBLISHABLE_KEY'] },
+  supabaseUrlEnv: { re: /URL/i, what: 'URL', fallback: ['SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL', 'VITE_SUPABASE_URL'] },
+};
+
+function supaEnv(s: SessionConfig, key: keyof typeof SUPA_ENV_RULES, env: NodeJS.ProcessEnv): string {
+  const rule = SUPA_ENV_RULES[key]!;
+  const named = typeof s[key] === 'string' ? (s[key] as string).trim() : '';
+  if (named) {
+    if (!ENV_NAME_RE.test(named) || !rule.re.test(named)) throw new Error(`session.${key} "${named}" must be an env var name containing ${rule.what}`);
+    const v = env[named]?.trim();
+    if (!v) throw new Error(`environment variable ${named} is not set`);
+    return v;
+  }
+  for (const f of rule.fallback) {
+    const v = env[f]?.trim();
+    if (v) return v;
+  }
+  throw new Error(`session.${key} is required (an env var name containing ${rule.what})`);
+}
+
+const supabaseFactory: SessionProviderFactory = async (identity, ctx) => {
+  if (!ctx.baseUrl) throw new Error('no target URL to produce session headers for');
+  const env = ctx.env ?? process.env;
+  const s = identity.session ?? {};
+  const supabaseUrl = typeof s.supabaseUrl === 'string' && s.supabaseUrl.trim() ? s.supabaseUrl.trim() : supaEnv(s, 'supabaseUrlEnv', env);
+  const session = await signInSupabaseUser({
+    supabaseUrl,
+    anonKey: supaEnv(s, 'anonKeyEnv', env),
+    email: supaEnv(s, 'emailEnv', env),
+    password: supaEnv(s, 'passwordEnv', env),
+    ownedHosts: ctx.ownedHosts ?? [],
+  });
+  const state = buildSupabaseSessionState({
+    appUrl: ctx.baseUrl,
+    supabaseUrl,
+    session,
+    ...(typeof s.storageKey === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(s.storageKey) ? { storageKey: s.storageKey } : {}),
+    ...(s.cookieEncoding === 'raw' ? { cookieEncoding: 'raw' as const } : {}),
+  });
+  const p = new PlaywrightSessionProvider({
+    name: identity.name,
+    role: identity.role,
+    ...(identity.tenant ? { tenant: identity.tenant } : {}),
+    target: ctx.baseUrl,
+    ownedHosts: ctx.ownedHosts ?? [],
+    state,
+  });
+  const problem = await p.check();
+  if (problem) throw new Error(problem);
+  const claims = decodeJwt(session.access_token)?.payload;
+  return {
+    name: identity.name,
+    role: identity.role,
+    ...(identity.tenant ? { tenant: identity.tenant } : {}),
+    ...(claims ? { claims } : {}),
+    headers: () => p.headers(),
+  };
+};
+
+const sessionFactories = new Map<string, SessionProviderFactory>([
+  ['playwright', playwrightFactory],
+  ['supabase', supabaseFactory],
+]);
 
 /** Register a provider for `session` identities (e.g. "playwright"). Re-registering replaces it. */
 export function registerSessionProvider(kind: string, factory: SessionProviderFactory): void {
@@ -114,6 +192,7 @@ export function registerSessionProvider(kind: string, factory: SessionProviderFa
 export function clearSessionProviders(): void {
   sessionFactories.clear();
   sessionFactories.set('playwright', playwrightFactory);
+  sessionFactories.set('supabase', supabaseFactory);
 }
 
 export const ANONYMOUS_ROLE = 'anonymous';
@@ -326,7 +405,7 @@ export async function resolveIdentities(configs: IdentityConfig[], opts: Resolve
         continue;
       }
       try {
-        const p = await factory(c, { baseUrl: opts.baseUrl, projectPath: opts.projectPath, ownedHosts: opts.ownedHosts });
+        const p = await factory(c, { baseUrl: opts.baseUrl, projectPath: opts.projectPath, ownedHosts: opts.ownedHosts, env });
         out.push({ ...base, provider: { ...p, params: p.params ?? c.params, objects: p.objects ?? c.objects } as IdentityProvider });
       } catch (err) {
         out.push({ ...base, unavailable: `session unusable: ${(err as Error).message}` });

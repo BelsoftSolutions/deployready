@@ -46,7 +46,7 @@ import { generateSbom } from '../sbom';
 import { registerDiff } from './diffMode';
 import { registerTelemetry } from './telemetryCmd';
 import { registerFeedback } from './feedbackCmd';
-import { describeSession, loadSession, recordSession, scriptedLogin } from '../auth';
+import { describeSession, loadSession, magicLinkLogin, recordSession, resolveInstallMode, scriptedLogin, supabaseLogin, verifySessionInBrowser } from '../auth';
 import { exportAiFlags } from '../ai/aiSettings';
 
 const VERSION = getVersion();
@@ -465,7 +465,8 @@ export function buildProgram(): Command {
     .requiredOption('--url <loginUrl>', 'login page URL (loopback, or a host you own)')
     .option('--i-own-this-target <host>', 'confirm you own a non-loopback host (repeatable, comma-separated)', collect, [] as string[])
     .option('--root <dir>', 'project root that holds .deployready/', '.')
-    .action(async (name: string, opts: { url: string; iOwnThisTarget: string[]; root: string }) => {
+    .option('--install-browser', 'install Playwright + Chromium into ~/.deployready/runtime if missing (no prompt)', false)
+    .action(async (name: string, opts: { url: string; iOwnThisTarget: string[]; root: string; installBrowser?: boolean }) => {
       await guard(async () => {
         const file = await recordSession({
           root: opts.root,
@@ -473,6 +474,7 @@ export function buildProgram(): Command {
           url: opts.url,
           ownedHosts: parseOwnedHosts(opts.iOwnThisTarget),
           log: (m) => logger.info(m),
+          install: resolveInstallMode(opts.installBrowser),
         });
         logger.success(`Session "${name}" saved to ${file} (values are not shown).`);
         logger.info(describeSession(loadSession(opts.root, name)));
@@ -491,6 +493,7 @@ export function buildProgram(): Command {
     .option('--submit-selector <css>', 'CSS selector of the submit button')
     .option('--i-own-this-target <host>', 'confirm you own a non-loopback host (repeatable, comma-separated)', collect, [] as string[])
     .option('--root <dir>', 'project root that holds .deployready/', '.')
+    .option('--install-browser', 'install Playwright + Chromium into ~/.deployready/runtime if missing (no prompt)', false)
     .action(
       async (
         name: string,
@@ -503,6 +506,7 @@ export function buildProgram(): Command {
           submitSelector?: string;
           iOwnThisTarget: string[];
           root: string;
+          installBrowser?: boolean;
         },
       ) => {
         await guard(async () => {
@@ -521,8 +525,101 @@ export function buildProgram(): Command {
             ...(opts.passwordSelector ? { passwordSelector: opts.passwordSelector } : {}),
             ...(opts.submitSelector ? { submitSelector: opts.submitSelector } : {}),
             ownedHosts: parseOwnedHosts(opts.iOwnThisTarget),
+            install: resolveInstallMode(opts.installBrowser),
           });
           logger.success(`Session "${name}" saved to ${file} (values are not shown).`);
+          logger.info(describeSession(loadSession(opts.root, name)));
+        });
+      },
+    );
+
+  auth
+    .command('magic-link')
+    .description('Open an emailed sign-in link (magic link / OTP link) in a headless browser and save the session: for passwordless and OAuth-only apps')
+    .argument('<name>', 'session name')
+    .requiredOption('--url <appUrl>', 'the app base URL the link redirects to (loopback, or a host you own)')
+    .requiredOption('--link-env <VAR>', 'env var holding the sign-in link (it is a secret; never passed as a flag)')
+    .option('--i-own-this-target <host>', 'confirm you own a non-loopback host (repeatable, comma-separated)', collect, [] as string[])
+    .option('--root <dir>', 'project root that holds .deployready/', '.')
+    .option('--install-browser', 'install Playwright + Chromium into ~/.deployready/runtime if missing (no prompt)', false)
+    .action(async (name: string, opts: { url: string; linkEnv: string; iOwnThisTarget: string[]; root: string; installBrowser?: boolean }) => {
+      await guard(async () => {
+        const link = process.env[opts.linkEnv]?.trim();
+        if (!link) throw new Error(`Set the ${opts.linkEnv} environment variable to the sign-in link (links are never taken from flags).`);
+        const file = await magicLinkLogin({
+          root: opts.root,
+          name,
+          url: opts.url,
+          link,
+          ownedHosts: parseOwnedHosts(opts.iOwnThisTarget),
+          install: resolveInstallMode(opts.installBrowser),
+        });
+        logger.success(`Session "${name}" saved to ${file} (values are not shown).`);
+        logger.info(describeSession(loadSession(opts.root, name)));
+      });
+    });
+
+  auth
+    .command('supabase')
+    .description('Sign a Supabase TEST user in (email + password from env vars) and save the session as supabase-js/@supabase/ssr store it: no login form or browser needed')
+    .argument('<name>', 'session name')
+    .requiredOption('--url <appUrl>', 'the app base URL (loopback, or a host you own)')
+    .requiredOption('--email-env <VAR>', 'env var holding the test user email')
+    .requiredOption('--password-env <VAR>', 'env var holding the test user password')
+    .option('--supabase-url <url>', 'Supabase API URL (default: $SUPABASE_URL / $NEXT_PUBLIC_SUPABASE_URL / $VITE_SUPABASE_URL)')
+    .option('--anon-key-env <VAR>', 'env var holding the anon/publishable key (default: SUPABASE_ANON_KEY, NEXT_PUBLIC_…, VITE_…)')
+    .option('--storage-key <key>', 'override the storage/cookie key (default sb-<project-ref>-auth-token)')
+    .option('--cookie-encoding <enc>', 'base64url (@supabase/ssr ≥0.5, default) or raw', 'base64url')
+    .option('--verify-in-browser', 'also open the app in headless Chromium with the session and save what the app keeps (needs Playwright)', false)
+    .option('--i-own-this-target <host>', 'confirm you own a non-loopback host, e.g. your staging Supabase host (repeatable)', collect, [] as string[])
+    .option('--root <dir>', 'project root that holds .deployready/', '.')
+    .option('--install-browser', 'with --verify-in-browser: install Playwright + Chromium if missing (no prompt)', false)
+    .action(
+      async (
+        name: string,
+        opts: {
+          url: string;
+          emailEnv: string;
+          passwordEnv: string;
+          supabaseUrl?: string;
+          anonKeyEnv?: string;
+          storageKey?: string;
+          cookieEncoding: string;
+          verifyInBrowser?: boolean;
+          iOwnThisTarget: string[];
+          root: string;
+          installBrowser?: boolean;
+        },
+      ) => {
+        await guard(async () => {
+          const env = process.env;
+          const email = env[opts.emailEnv]?.trim();
+          const password = env[opts.passwordEnv];
+          if (!email || !password) throw new Error(`Set the ${opts.emailEnv} and ${opts.passwordEnv} environment variables (credentials are never taken from flags).`);
+          const supabaseUrl = opts.supabaseUrl ?? env.SUPABASE_URL ?? env.NEXT_PUBLIC_SUPABASE_URL ?? env.VITE_SUPABASE_URL;
+          if (!supabaseUrl) throw new Error('Pass --supabase-url or set SUPABASE_URL.');
+          const keyVars = opts.anonKeyEnv ? [opts.anonKeyEnv] : ['SUPABASE_ANON_KEY', 'NEXT_PUBLIC_SUPABASE_ANON_KEY', 'VITE_SUPABASE_ANON_KEY', 'SUPABASE_PUBLISHABLE_KEY'];
+          const anonKey = keyVars.map((k) => env[k]?.trim()).find(Boolean);
+          if (!anonKey) throw new Error(`Set ${keyVars.join(' or ')} to the project's anon/publishable key.`);
+          if (opts.cookieEncoding !== 'base64url' && opts.cookieEncoding !== 'raw') throw new Error('--cookie-encoding must be base64url or raw.');
+          const ownedHosts = parseOwnedHosts(opts.iOwnThisTarget);
+          const { file, state } = await supabaseLogin({
+            root: opts.root,
+            name,
+            appUrl: opts.url,
+            supabaseUrl,
+            anonKey,
+            email,
+            password,
+            ownedHosts,
+            ...(opts.storageKey ? { storageKey: opts.storageKey } : {}),
+            cookieEncoding: opts.cookieEncoding,
+          });
+          let saved = file;
+          if (opts.verifyInBrowser) {
+            saved = await verifySessionInBrowser({ root: opts.root, name, url: opts.url, state, ownedHosts, install: resolveInstallMode(opts.installBrowser) });
+          }
+          logger.success(`Session "${name}" saved to ${saved} (values are not shown).`);
           logger.info(describeSession(loadSession(opts.root, name)));
         });
       },
