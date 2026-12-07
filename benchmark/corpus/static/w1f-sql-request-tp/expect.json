@@ -4,7 +4,7 @@
     {
       "rule": "sql-injection",
       "present": true,
-      "severity": "warning"
+      "severity": "critical"
     }
   ]
 }
