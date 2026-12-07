@@ -10,7 +10,9 @@
  *     are not reported);
  *   - auth: the public /auth/v1/settings document.
  * Optional two-user cross-read (opt-in, test accounts only) uses the same
- * HEAD/count technique. No writes are performed.
+ * HEAD/count technique; to follow one foreign key (chat_logs -> chatbots) user
+ * B reads the key column of its OWN parent rows (as B, at most 50 keys, never
+ * reported). No writes are performed.
  */
 import { makeFinding } from '../utils/finding';
 import { redact } from '../utils/redact';
@@ -33,6 +35,35 @@ export interface LiveContext {
   maxTables?: number;
   /** Opt-in two-user cross-read test. */
   crossUser?: { a: TestUser; b: TestUser };
+  /** Owner columns / per-table owners / public tables for the two-user test (from .deployready.json). */
+  ownerConfig?: OwnerConfig;
+}
+
+export interface OwnerConfig {
+  ownerColumns?: string[];
+  tableOwners?: Record<string, string>;
+  publicTables?: string[];
+}
+
+/** What the two-user test really covered. "passed" is only possible when every candidate table was tested. */
+/** One-word state of the two-user test: only "passed" when every candidate table was tested clean. */
+export function crossUserState(o: CrossUserOutcome | undefined): 'passed' | 'failed' | 'untested' {
+  if (!o || o.notRun) return 'untested';
+  if (o.leaked.length) return 'failed';
+  return o.tested.length > 0 && o.skipped.length === 0 ? 'passed' : 'untested';
+}
+
+export interface CrossUserOutcome {
+  /** Tables where user B's rows were visible to B and A's view was checked. */
+  tested: string[];
+  /** Tables that leaked. */
+  leaked: string[];
+  /** Tables that could not be tested, and why. */
+  skipped: { table: string; reason: string }[];
+  /** Tables excluded by configuration (tableOwners "none" or publicTables). */
+  excluded: string[];
+  /** Set when the whole test could not run (sign-in failed, same account, ...). */
+  notRun?: string;
 }
 
 export interface LiveResult {
@@ -40,6 +71,8 @@ export interface LiveResult {
   /** Plain progress / could-not-check lines for the user (no secrets). */
   notes: string[];
   tablesChecked: number;
+  /** Present when the two-user test was requested. */
+  crossUser?: CrossUserOutcome;
 }
 
 interface Schema {
@@ -47,6 +80,8 @@ interface Schema {
   rpc: string[];
   /** table -> column names */
   columns: Record<string, string[]>;
+  /** table -> column -> referenced table/column (PostgREST marks foreign keys in column descriptions) */
+  fks?: Record<string, Record<string, { table: string; column: string }>>;
 }
 
 const OWNER_COLUMNS = ['user_id', 'owner_id', 'owner', 'created_by', 'author_id', 'profile_id', 'account_id', 'uid'];
@@ -92,14 +127,22 @@ export function parseOpenApi(bodyText: string): Schema | undefined {
     else if (/^\/[^/]+$/.test(p)) tables.push(p.slice(1));
   }
   const columns: Record<string, string[]> = {};
+  const fks: Record<string, Record<string, { table: string; column: string }>> = {};
   const defs = doc.definitions;
   if (defs && typeof defs === 'object') {
     for (const [name, def] of Object.entries(defs as Record<string, unknown>)) {
       const props = (def as { properties?: unknown })?.properties;
-      if (props && typeof props === 'object') columns[name] = Object.keys(props as object);
+      if (props && typeof props === 'object') {
+        columns[name] = Object.keys(props as object);
+        for (const [col, pdef] of Object.entries(props as Record<string, unknown>)) {
+          const desc = (pdef as { description?: unknown })?.description;
+          const m = typeof desc === 'string' ? /<fk table='([^']+)' column='([^']+)'\/>/.exec(desc) : null;
+          if (m) (fks[name] ??= {})[col] = { table: m[1]!, column: m[2]! };
+        }
+      }
     }
   }
-  return { tables, rpc, columns };
+  return { tables, rpc, columns, ...(Object.keys(fks).length ? { fks } : {}) };
 }
 
 /** Reproducible curl; keys appear only as ${ENV_VAR} placeholders (which redact leaves readable). */
@@ -124,6 +167,7 @@ export async function runLiveChecks(ctx: LiveContext): Promise<LiveResult> {
   const { http, anonKey } = ctx;
   const base = http.origin;
   let tablesChecked = 0;
+  let crossUser: CrossUserOutcome | undefined;
 
   try {
     // ---- 1. Schema discovery ----
@@ -143,6 +187,7 @@ export async function runLiveChecks(ctx: LiveContext): Promise<LiveResult> {
       notes.push(`No readable OpenAPI schema; checking ${tables.length} table(s) found in local SQL migrations.`);
     }
     const columns = { ...(anonSchema?.columns ?? {}), ...(serviceSchema?.columns ?? {}) };
+    const fks = { ...(anonSchema?.fks ?? {}), ...(serviceSchema?.fks ?? {}) };
     const max = ctx.maxTables ?? 50;
     if (tables.length > max) {
       notes.push(`Checking the first ${max} of ${tables.length} tables (cap).`);
@@ -336,7 +381,8 @@ export async function runLiveChecks(ctx: LiveContext): Promise<LiveResult> {
 
     // ---- 6. Two-user cross-read (opt-in) ----
     if (ctx.crossUser) {
-      const r = await crossUserRead(ctx, tables, columns, count);
+      crossUser = { tested: [], leaked: [], skipped: [], excluded: [] };
+      const r = await crossUserRead(ctx, tables, columns, fks, count, crossUser);
       findings.push(...r.findings);
       notes.push(...r.notes);
     }
@@ -345,7 +391,10 @@ export async function runLiveChecks(ctx: LiveContext): Promise<LiveResult> {
     else notes.push(`Live Supabase checks stopped: ${redact((err as Error).message)}`);
   }
 
-  return { findings, notes, tablesChecked };
+  if (crossUser && crossUser.tested.length === 0 && !crossUser.notRun && crossUser.skipped.length === 0 && crossUser.excluded.length === 0) {
+    crossUser.notRun = 'the live checks stopped before the two-user test ran';
+  }
+  return { findings, notes, tablesChecked, ...(crossUser ? { crossUser } : {}) };
 }
 
 type CountFn = (
@@ -353,6 +402,7 @@ type CountFn = (
   headers: Record<string, string>,
   filter?: Record<string, string>,
 ) => Promise<{ status: number; count?: number }>;
+
 
 async function signIn(http: SupabaseHttp, anonKey: string, user: TestUser): Promise<{ jwt: string; id: string } | undefined> {
   const res = await http.request({
@@ -372,44 +422,160 @@ async function signIn(http: SupabaseHttp, anonKey: string, user: TestUser): Prom
   return undefined;
 }
 
-export function ownerColumn(table: string, cols: string[] | undefined): string | undefined {
+/** Column names that often hold the owner's auth user id beyond the built-in list (user_auth_id, auth_id, creator_id, …). */
+const OWNER_COLUMN_RE = /^(?:(?:auth_)?(?:user|owner|author|creator|account|member)_?(?:auth_)?(?:id|uid|uuid)|auth_?(?:user_?)?(?:id|uid)|uid)$/i;
+
+export type OwnerPath =
+  | { kind: 'column'; column: string }
+  | { kind: 'fk'; column: string; parent: string; parentColumn: string; ownerColumn: string }
+  | { kind: 'excluded'; reason: string }
+  | { kind: 'none'; reason: string };
+
+function directOwner(table: string, cols: string[] | undefined, cfg: OwnerConfig): string | undefined {
   if (!cols) return undefined;
-  const hit = OWNER_COLUMNS.find((c) => cols.includes(c));
+  const configured = cfg.ownerColumns ?? [];
+  const hit = [...configured, ...OWNER_COLUMNS].find((c) => cols.includes(c));
   if (hit) return hit;
+  const pattern = cols.find((c) => OWNER_COLUMN_RE.test(c));
+  if (pattern) return pattern;
   if (SELF_ID_TABLES.has(table) && cols.includes('id')) return 'id';
   return undefined;
+}
+
+/** The built-in direct owner column of a table (kept for callers of 0.8.1). */
+export function ownerColumn(table: string, cols: string[] | undefined, cfg: OwnerConfig = {}): string | undefined {
+  return directOwner(table, cols, cfg);
+}
+
+const FK_SPEC = /^([A-Za-z_][\w$]*)\s*->\s*([A-Za-z_][\w$]*)\.([A-Za-z_][\w$]*)$/;
+
+/**
+ * How a table's rows tie to a user: a configured owner, a direct owner column,
+ * or one foreign-key hop to a table that has one (chat_logs.chatbot_id ->
+ * chatbots.user_auth_id). Never guesses beyond one hop.
+ */
+export function resolveOwnerPath(
+  table: string,
+  columns: Record<string, string[]>,
+  fks: Record<string, Record<string, { table: string; column: string }>>,
+  cfg: OwnerConfig = {},
+): OwnerPath {
+  const declared = cfg.tableOwners?.[table];
+  if (declared !== undefined) {
+    if (/^none$/i.test(declared)) return { kind: 'excluded', reason: 'declared not user-owned (tableOwners: "none")' };
+    const fk = FK_SPEC.exec(declared);
+    if (fk) return { kind: 'fk', column: fk[1]!, parent: fk[2]!, parentColumn: fks[table]?.[fk[1]!]?.column ?? 'id', ownerColumn: fk[3]! };
+    if (/^[A-Za-z_][\w$]*$/.test(declared)) return { kind: 'column', column: declared };
+    return { kind: 'none', reason: `tableOwners entry "${redact(declared)}" is not "column" or "fk_column -> table.owner_column"` };
+  }
+  if ((cfg.publicTables ?? []).some((t) => t === table || t.endsWith(`.${table}`))) return { kind: 'excluded', reason: 'declared public (publicTables)' };
+  const direct = directOwner(table, columns[table], cfg);
+  if (direct) return { kind: 'column', column: direct };
+  for (const [col, ref] of Object.entries(fks[table] ?? {})) {
+    if (ref.table === table) continue;
+    const parentOwner = cfg.tableOwners?.[ref.table];
+    const owner = parentOwner && /^[A-Za-z_][\w$]*$/.test(parentOwner) && !/^none$/i.test(parentOwner) ? parentOwner : directOwner(ref.table, columns[ref.table], cfg);
+    if (owner) return { kind: 'fk', column: col, parent: ref.table, parentColumn: ref.column, ownerColumn: owner };
+  }
+  if (!columns[table]) return { kind: 'none', reason: 'its columns are not in the readable schema' };
+  return { kind: 'none', reason: 'no owner column recognised (set supabase.ownerColumns or supabase.tableOwners in .deployready.json)' };
+}
+
+const MAX_PARENT_KEYS = 50;
+
+/** PostgREST `in.(...)` value: quote anything that is not a plain token. */
+function pgrstValue(v: string): string {
+  return /^[A-Za-z0-9_.:-]+$/.test(v) ? v : `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/** Keys of user B's own parent rows (read as B, at most 50, key column only). undefined = could not read. */
+async function ownParentKeys(ctx: LiveContext, path: Extract<OwnerPath, { kind: 'fk' }>, b: { jwt: string; id: string }): Promise<string[] | undefined> {
+  const res = await ctx.http.request({
+    method: 'GET',
+    path: `/rest/v1/${encodeURIComponent(path.parent)}`,
+    query: { select: path.parentColumn, [path.ownerColumn]: `eq.${b.id}`, limit: MAX_PARENT_KEYS },
+    headers: userHeaders(ctx.anonKey, b.jwt),
+  });
+  if (res.status !== 200) return undefined;
+  try {
+    const rows = JSON.parse(res.bodyText) as unknown;
+    if (!Array.isArray(rows)) return undefined;
+    return rows
+      .map((r) => (r && typeof r === 'object' ? (r as Record<string, unknown>)[path.parentColumn] : undefined))
+      .filter((v): v is string | number => typeof v === 'string' || typeof v === 'number')
+      .map(String);
+  } catch {
+    return undefined;
+  }
 }
 
 async function crossUserRead(
   ctx: LiveContext,
   tables: string[],
   columns: Record<string, string[]>,
+  fks: Record<string, Record<string, { table: string; column: string }>>,
   count: CountFn,
+  out: CrossUserOutcome,
 ): Promise<{ findings: Finding[]; notes: string[] }> {
   const findings: Finding[] = [];
   const notes: string[] = [];
   const { http, anonKey } = ctx;
+  const cfg = ctx.ownerConfig ?? {};
   const a = await signIn(http, anonKey, ctx.crossUser!.a);
   const b = await signIn(http, anonKey, ctx.crossUser!.b);
   if (!a || !b) {
-    notes.push(`Cross-user test skipped: could not sign in test user ${!a ? 'A' : 'B'} with email/password.`);
+    out.notRun = `could not sign in test user ${!a ? 'A' : 'B'} with email/password`;
+    notes.push(`Cross-user test NOT run (untested): ${out.notRun}.`);
     return { findings, notes };
   }
   if (a.id === b.id) {
-    notes.push('Cross-user test skipped: test users A and B are the same account.');
+    out.notRun = 'test users A and B are the same account';
+    notes.push(`Cross-user test NOT run (untested): ${out.notRun}.`);
     return { findings, notes };
   }
-  let candidates = 0;
   for (const table of tables) {
-    const col = ownerColumn(table, columns[table]);
-    if (!col) continue;
-    candidates++;
-    const filter = { [col]: `eq.${b.id}` };
+    const path = resolveOwnerPath(table, columns, fks, cfg);
+    if (path.kind === 'excluded') {
+      out.excluded.push(table);
+      continue;
+    }
+    if (path.kind === 'none') {
+      out.skipped.push({ table, reason: path.reason });
+      continue;
+    }
+    // Filter for "rows owned by B": a direct column, or one foreign-key hop. For the hop, user B
+    // reads the keys of its OWN parent rows (as B, keys only, never reported), and both users then
+    // count the child rows that point at them: HEAD + count, no child row content is transferred.
+    // (An embedded inner join would hide the leak: A cannot see B's parent row, so the join drops it.)
+    let filter: Record<string, string>;
+    if (path.kind === 'column') filter = { [path.column]: `eq.${b.id}` };
+    else {
+      const keys = await ownParentKeys(ctx, path, b);
+      if (keys === undefined) {
+        out.skipped.push({ table, reason: `user B's own ${path.parent} rows could not be read to follow ${path.column} (check tableOwners)` });
+        continue;
+      }
+      if (keys.length === 0) {
+        out.skipped.push({ table, reason: `user B owns no ${path.parent} rows (${path.parent}.${path.ownerColumn} = B); seed one so the test has something to look for` });
+        continue;
+      }
+      filter = { [path.column]: `in.(${keys.map(pgrstValue).join(',')})` };
+    }
+    const via = path.kind === 'column' ? `${path.column} = B` : `${path.column} -> ${path.parent}.${path.ownerColumn} = B`;
     const control = await count(table, userHeaders(anonKey, b.jwt), filter);
-    if (!control.count) continue; // B owns no visible rows here: nothing to prove
+    if (control.count === undefined) {
+      out.skipped.push({ table, reason: `user B's own rows could not be counted (HTTP ${control.status}${path.kind === 'fk' ? '; check the foreign key in tableOwners' : ''})` });
+      continue;
+    }
+    if (control.count === 0) {
+      out.skipped.push({ table, reason: `user B owns no rows here (${via}); seed one so the test has something to look for` });
+      continue;
+    }
     const leak = await count(table, userHeaders(anonKey, a.jwt), filter);
+    out.tested.push(table);
     if (!leak.count) continue;
-    const url = http.buildUrl(`/rest/v1/${encodeURIComponent(table)}`, { select: '*', limit: 1, [col]: `eq.${b.id}` });
+    out.leaked.push(table);
+    const url = http.buildUrl(`/rest/v1/${encodeURIComponent(table)}`, { select: '*', limit: 1, ...filter });
     findings.push(
       makeFinding({
         rule: 'supabase-cross-user-read',
@@ -420,9 +586,12 @@ async function crossUserRead(
         endpoint: `${http.origin}/rest/v1/${table}#cross-user`,
         owasp: 'A01:2025',
         cwe: 'CWE-639',
-        evidence: `signed in as A: ${leak.count} row(s) where ${col} = B`,
-        description: `Signed in as test user A, ${leak.count} row(s) of "${redact(table)}" owned by test user B (${col} = B) are visible. RLS does not scope reads to the owner. Row contents were not fetched.`,
-        recommendation: `Add/repair the SELECT policy on "${table}": USING (auth.uid() = ${col}). Check that no permissive policy such as USING (true) for "authenticated" remains.`,
+        evidence: `signed in as A: ${leak.count} row(s) where ${via}`,
+        description: `Signed in as test user A, ${leak.count} row(s) of "${redact(table)}" owned by test user B (${via}) are visible. RLS does not scope reads to the owner. Row contents were not fetched.`,
+        recommendation:
+          path.kind === 'column'
+            ? `Add/repair the SELECT policy on "${table}": USING (auth.uid() = ${path.column}). Check that no permissive policy such as USING (true) for "authenticated" remains.`
+            : `Add/repair the SELECT policy on "${table}" so it only returns rows whose ${path.parent} row belongs to the caller, e.g. USING (EXISTS (SELECT 1 FROM ${path.parent} p WHERE p.${path.parentColumn} = ${path.column} AND p.${path.ownerColumn} = auth.uid())).`,
         proof: {
           request: curl('HEAD', url, [ANON_H, 'Prefer: count=exact'], '--oauth2-bearer "${USER_A_ACCESS_TOKEN}"'),
           status: leak.status,
@@ -432,6 +601,10 @@ async function crossUserRead(
       }),
     );
   }
-  if (candidates === 0) notes.push('Cross-user test: no table with an owner column (user_id, owner_id, …) was found in the schema.');
+  const list = (xs: { table: string; reason: string }[]) => xs.slice(0, 15).map((x) => `${redact(x.table)} (${x.reason})`).join('; ') + (xs.length > 15 ? `; … +${xs.length - 15} more` : '');
+  notes.push(
+    `Cross-user test: ${out.tested.length} table(s) tested, ${out.leaked.length} leaked${out.excluded.length ? `, ${out.excluded.length} excluded by config` : ''}${out.skipped.length ? `, ${out.skipped.length} NOT tested (untested, not passed)` : ''}.`,
+  );
+  if (out.skipped.length) notes.push(`Cross-user NOT tested: ${list(out.skipped)}.`);
   return { findings, notes };
 }

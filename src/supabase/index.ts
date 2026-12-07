@@ -22,6 +22,7 @@ import { fetchDeployedFunctions, findDeployedExport, jwtDriftFindings, readDeplo
 import * as fsp from 'fs/promises';
 import * as nodePath from 'path';
 import type { CoverageState, Finding } from '../types';
+import type { CrossUserOutcome } from './live';
 
 export interface SupabaseOptions {
   /** Run the live (network) checks. */
@@ -94,6 +95,9 @@ export interface SupabaseRunResult {
   driftFindings?: Finding[];
   /** Edge Function verify_jwt drift outcome: undefined when not requested and no export file exists. */
   jwtDrift?: { state: 'passed' | 'failed' | 'untested'; reason: string };
+  /** Two-user test: requested at all (even when it could not run), and what it covered. */
+  crossUserRequested?: boolean;
+  crossUser?: CrossUserOutcome;
 }
 
 export const ENV = {
@@ -225,12 +229,15 @@ export async function runSupabase(
 
   let crossUser: { a: TestUser; b: TestUser } | undefined;
   if (opts.crossUser) {
+    result.crossUserRequested = true;
     if (creds.users) crossUser = creds.users;
-    else
-      notes.push(
-        `Cross-user test skipped: set ${ENV.userAEmail}, ${ENV.userAPassword}, ${ENV.userBEmail} and ${ENV.userBPassword} (two test accounts you own).`,
-      );
+    else {
+      const why = `set ${ENV.userAEmail}, ${ENV.userAPassword}, ${ENV.userBEmail} and ${ENV.userBPassword} (two test accounts you own)`;
+      result.crossUser = { tested: [], leaked: [], skipped: [], excluded: [], notRun: why };
+      notes.push(`Cross-user test NOT run (untested): ${why}.`);
+    }
   }
+  const rlsCfg = crossUser ? await loadRlsConfig(projectPath).catch(() => ({}) as Awaited<ReturnType<typeof loadRlsConfig>>) : undefined;
 
   // A service key is only used once the gate has validated it for this project.
   const serviceKey = gate.mode === 'service-role' || gate.mode === 'local' ? creds.serviceKey : undefined;
@@ -240,7 +247,17 @@ export async function runSupabase(
     serviceKey: serviceKey && classifyKey(serviceKey).kind === 'service_role' ? serviceKey : undefined,
     fallbackTables: detected.migrationTables,
     crossUser,
+    ...(rlsCfg
+      ? {
+          ownerConfig: {
+            ...(rlsCfg.ownerColumns ? { ownerColumns: rlsCfg.ownerColumns } : {}),
+            ...(rlsCfg.tableOwners ? { tableOwners: rlsCfg.tableOwners } : {}),
+            ...(rlsCfg.publicTables ? { publicTables: rlsCfg.publicTables } : {}),
+          },
+        }
+      : {}),
   });
+  if (live.crossUser) result.crossUser = live.crossUser;
   result.liveFindings.push(...live.findings);
   result.liveRan = true;
   notes.push(...live.notes);
@@ -439,6 +456,25 @@ export function supabaseCoverage(res: SupabaseRunResult, liveRequested: boolean,
       : { state: 'not-applicable', reason: 'No Supabase project detected.' };
   } else if (res.liveRan) {
     live = { state: 'passed', reason: 'Read-only live checks ran against the owned project.', requested: true };
+    // The two-user test never makes this area "passed" by being skipped: anything it did not test is said, and an
+    // incomplete test leaves the area untested (0.8.1 reported "passed" while every owner table was silently skipped).
+    if (res.crossUserRequested) {
+      const cu = res.crossUser;
+      const skippedText = (cu?.skipped ?? []).slice(0, 8).map((x) => `${redact(x.table)} (${x.reason})`).join('; ');
+      if (!cu || cu.notRun) {
+        live = { state: 'untested', reason: `Read-only anon checks ran, but the two-user test did NOT run: ${cu?.notRun ?? 'no result'}.`, requested: true };
+      } else if (cu.leaked.length) {
+        live = { state: 'failed', reason: `Two-user test: user A could read user B's rows in ${cu.leaked.map((t) => redact(t)).join(', ')}.${cu.skipped.length ? ` Not tested: ${skippedText}.` : ''}`, requested: true };
+      } else if (cu.tested.length === 0 || cu.skipped.length) {
+        live = {
+          state: 'untested',
+          reason: `Read-only anon checks ran; the two-user test is incomplete: ${cu.tested.length} table(s) tested clean, ${cu.skipped.length} NOT tested${skippedText ? `: ${skippedText}` : ''}. Seed rows for user B or set supabase.ownerColumns / tableOwners in .deployready.json.`,
+          requested: true,
+        };
+      } else {
+        live = { state: 'passed', reason: `Read-only live checks ran; the two-user test covered ${cu.tested.length} table(s) with no cross-user read${cu.excluded.length ? ` (${cu.excluded.length} excluded by config)` : ''}.`, requested: true };
+      }
+    }
   } else if (res.declined) {
     live = { state: 'untested', reason: 'Declined at the prompt.', requested: false };
   } else {

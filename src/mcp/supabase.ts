@@ -8,6 +8,7 @@
  */
 import * as path from 'path';
 import { runSupabase, type SupabaseRunDeps } from '../supabase';
+import { crossUserState } from '../supabase/live';
 import type { Finding } from '../types';
 import { redactDeep } from '../utils/redact';
 
@@ -25,6 +26,8 @@ export interface SupabaseCheckResult {
   refused: boolean;
   findings: Pick<Finding, 'id' | 'rule' | 'severity' | 'title' | 'source' | 'file' | 'line' | 'endpoint' | 'evidence' | 'proof'>[];
   notes: string[];
+  /** Two-user test (when requested): "passed" only when every candidate table was tested; skipped tables are listed. */
+  crossUser?: { state: 'passed' | 'failed' | 'untested'; tested: string[]; leaked: string[]; notTested: { table: string; reason: string }[]; excluded: string[]; notRun?: string };
 }
 
 export async function supabaseCheck(
@@ -47,5 +50,16 @@ export async function supabaseCheck(
     evidence: f.evidence,
     proof: f.proof,
   }));
-  return redactDeep({ target, live, refused: res.refused === true, findings, notes: res.notes });
+  const cu = res.crossUser;
+  const crossUser = res.crossUserRequested || cu
+    ? {
+        state: crossUserState(cu),
+        tested: cu?.tested ?? [],
+        leaked: cu?.leaked ?? [],
+        notTested: cu?.skipped ?? [],
+        excluded: cu?.excluded ?? [],
+        ...(cu?.notRun ? { notRun: cu.notRun } : !cu ? { notRun: 'the live checks did not reach the two-user test' } : {}),
+      }
+    : undefined;
+  return redactDeep({ target, live, refused: res.refused === true, findings, notes: res.notes, ...(crossUser ? { crossUser } : {}) });
 }

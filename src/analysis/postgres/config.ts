@@ -47,8 +47,20 @@ export function parseRlsConfig(raw: unknown): RlsProjectConfig {
   if (sens) cfg.sensitiveTables = sens;
   if (ten) cfg.tenantColumns = ten;
   if (exp) cfg.exposedSchemas = exp;
+  // Two-user live test settings: under "supabase" (preferred) or at the top level.
+  const supa = o.supabase && typeof o.supabase === 'object' ? (o.supabase as Record<string, unknown>) : {};
+  const ownerCols = strings(supa.ownerColumns ?? src.ownerColumns)?.filter((c) => COLUMN_RE.test(c));
+  if (ownerCols?.length) cfg.ownerColumns = ownerCols;
+  const owners = supa.tableOwners ?? src.tableOwners;
+  if (owners && typeof owners === 'object' && !Array.isArray(owners)) {
+    const out: Record<string, string> = {};
+    for (const [t, v] of Object.entries(owners as Record<string, unknown>)) if (typeof v === 'string' && v.trim() && COLUMN_RE.test(t)) out[t] = v.trim();
+    if (Object.keys(out).length) cfg.tableOwners = out;
+  }
   return cfg;
 }
+
+const COLUMN_RE = /^[A-Za-z_][A-Za-z0-9_$.]{0,62}$/;
 
 /** `[api] schemas = ["public", "graphql_public", "api"]` from supabase/config.toml (array may span lines). */
 export function exposedSchemasFromToml(toml: string): string[] | undefined {

@@ -20,6 +20,17 @@ export interface RlsProjectConfig {
   publicBuckets?: string[];
   /** Storage buckets that hold private files regardless of their name. */
   sensitiveBuckets?: string[];
+  /**
+   * Extra column names that hold the owning user's auth id, for the live two-user test
+   * (e.g. `user_auth_id`, `auth_id`). Added in front of the built-in list.
+   */
+  ownerColumns?: string[];
+  /**
+   * Per-table owner for the live two-user test: a column (`"user_auth_id"`), a one-hop
+   * foreign key (`"chatbot_internal_id -> chatbots.user_auth_id"`), or `"none"` (not
+   * user-owned, e.g. a lookup table). Tables listed in `publicTables` are skipped too.
+   */
+  tableOwners?: Record<string, string>;
 }
 
 export type Sensitivity = 'sensitive' | 'public' | 'unknown';
