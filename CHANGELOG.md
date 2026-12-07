@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.8.2
+
+Live-testing release. It closes the gaps the 0.8.1 IDOR pilot found on real apps: writes that name the record in the JSON body, apps you can only sign in to through OAuth, Google or an emailed link, Supabase tables whose owner sits one foreign key away, and tRPC / query-parameter routes that needed a hand-written policy. No new runtime dependencies (Playwright stays optional and is installed on demand), no breaking changes.
+
+### Write-type IDOR with the record id in the body (stateful, loopback only)
+- New active tests for collection writes such as `PUT /api/expenses {"id": …}`, `DELETE /api/expenses {"id": …}` and `POST /api/chats/delete {"chatId": …}`: user A names user B's record id in the body, and the test counts as a violation only when B's read-back (the item GET, or B's own list) shows the change or the deletion. Rule `authz-unauthorized-write`, classes `cross-write` / `cross-delete`.
+- Policy routes take `idField` (the body field, default `id`; a dotted path such as `json.id` for tRPC + superjson) and `op` (`update` / `delete`).
+- Safety: these tests run only at `--safety-level stateful` (which already requires `"disposableEnvironment": true` and a loopback or owned host) **and** only against a loopback target; an owned remote host is not enough. The engine re-checks the level before every write case. Updates touch one text field of the owner's declared record and restore it; deletes only ever target a record the owner created for the test. `read-only` (the default), `controlled-active` and `passive` never send them. See docs/AUTHZ.md.
+
+### Browser login for OAuth, Google and magic-link apps
+- Playwright is optional and installed on demand: `--install-browser` (or `DEPLOYREADY_INSTALL_BROWSER=1`) installs it into `~/.deployready/runtime` (never into your project) and downloads Chromium on first use. Interactive terminals are asked first; CI is never installed into silently.
+- `auth record` on a machine without a display now stops at once and lists the headless alternatives.
+- New `deployready auth magic-link <name> --url --link-env`: opens an emailed sign-in link from an environment variable in a headless browser and saves the session once the app's origin holds it.
+- New `deployready auth supabase <name>`: signs a Supabase test user in (password grant) and saves the session in the browser format (supabase-js localStorage entry and `@supabase/ssr` cookies), optionally checked in a browser. Identities can also use `"provider": "supabase"` to sign in at scan time without saving anything.
+
+### Supabase cross-user test: configurable owners, foreign keys, and no false "passed"
+- **Fix:** when the two-user test skipped tables (no owner column found), coverage still said "passed". It now says **untested**, lists every skipped table with the reason, and says "passed" only when every table in scope was tested and none leaked. A real leak in a table whose owner was one foreign key away was reported as passed in 0.8.1.
+- Owner columns: `supabase.ownerColumns` (extra names) and `supabase.tableOwners` (`"chat_logs": "chatbot_id -> chatbots.user_id"`, a column name, or `"none"` for public-by-design tables) in `.deployready.json`, plus more built-in names (`user_auth_id`, `creator_id`, …).
+- One foreign-key hop: a table without an owner column whose foreign key points at an owned table is tested through the parent (user B's own parent keys, then A's count under them).
+- MCP `supabase_check_live` returns a `crossUser` result (`state`, `tested`, `leaked`, `notTested`, `excluded`, `notRun`).
+
+### Route discovery: tRPC procedures and query parameters
+- tRPC routers are read statically and every procedure becomes a route (`GET /api/trpc/session.getById`, `POST /api/trpc/session.rename`) with its input keys and transformer. tRPC procedures are used for `policy init` and the active test; they add no static missing-auth findings.
+- Handlers' query parameters (`searchParams.get('userId')`, `req.query.userId`, `request.args.get(...)`) are recorded.
+- `policy init` drafts them directly: `GET /api/trpc/session.getById?input={"json":{"id":":id"}}`, body-id writes for mutations that name their own record, and `GET /api/rate-limits?userId=:userId`. The tRPC catch-all handler and auth procedures are excluded. Policy query values can be JSON templates (`":name"` placeholders).
+- tRPC answers (`{"result":{"data":{"json":…}}}`) are unwrapped when records are read back.
+
 ## 0.8.1
 
 A trust release, driven by a hand-labelled run of 0.8.0 on 100 public apps (Supabase/Lovable, Node, Python and other stacks). It fixes places where DeployReady said more than it had checked, cuts the largest source of false criticals, and finds routes in more Python apps. No new runtime dependencies, no breaking changes.
