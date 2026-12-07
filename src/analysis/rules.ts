@@ -321,6 +321,23 @@ const ESCAPED_LT_RE = /\.replace\s*\(\s*\/<|u003c/i;
 /** Backup / scratch copies of a file (`x.backup.js`, `x-test.js`, `backup/x.js`): not what ships, the live file is reported instead. */
 const COPY_PATH_RE = /(?:^|\/)(?:backups?|bak|old|_old)\/|[.\-_](?:backup|bak|orig|old)(?:\.[\w-]+)?\.[cm]?[jt]sx?$|[-_]test\.[cm]?[jt]sx?$/i;
 
+/**
+ * A direct read of HTTP request input in the text: `req.query.x`, `req.body`, `request.args`, `searchParams.get(…)`, …
+ * Stricter than REQUESTISH_RE (no bare `params` / `input`): used to promote injection findings to a proven critical, where the
+ * untrusted value reaches the sink on the very same line.
+ */
+const DIRECT_REQUEST_INPUT_RE =
+  /\b(?:req|request|ctx|ctx\.request)\.(?:query|body|params|headers|cookies)\b|\brequest\.(?:args|form|values|json|data|GET|POST|get_json|query_params|path_params)\b|\bsearchParams\.get\s*\(|\bc\.req\.(?:query|param|json)\s*\(/;
+
+export function hasDirectRequestInput(text: string): boolean {
+  return DIRECT_REQUEST_INPUT_RE.test(text);
+}
+
+/** Proven critical for an injection sink fed straight from the request (0.8.1: these were capped at warning, so the verdict said READY). */
+function provenInjection(title: string): RuleRefinement {
+  return { severity: 'critical', proven: true, title };
+}
+
 function requestish(x: string): boolean {
   const code = dynamicCode(x);
   return code === null ? STRICT_REQUESTISH_RE.test(x) : REQUESTISH_RE.test(code);
@@ -561,6 +578,11 @@ const JS_RULES: LineRule[] = [
       }
       if (isScriptPath(c.relPath) || ROOT_SCRIPT_RE.test(c.relPath)) {
         return { severity: 'info', title: 'eval() / new Function() in a build or check script (runs your own code, not a visitor\'s input)' };
+      }
+      if (c.source[open] === '(') {
+        const close = closeParen(c.source, open);
+        const args = close > open ? c.source.slice(open, close) : c.line;
+        if (hasDirectRequestInput(args)) return provenInjection('eval() / new Function() on request input (remote code execution)');
       }
       return undefined;
     },
@@ -1159,7 +1181,7 @@ const PY_RULES: LineRule[] = [
     // exec() of the project's own source (a handler file it loads, a literal) is a loader, not an injection point; critical
     // stays for code that comes from a request, an uploaded file or an LLM answer.
     skip: (c) => inPyTextOrComment(c.source, c.offset), // docstring / comment / message text that mentions exec( or eval(
-    refine: refinePyExec,
+    refine: (c) => (hasDirectRequestInput(c.line.slice(c.index)) && !isScriptPath(c.relPath) ? provenInjection('eval() / exec() on request input (remote code execution)') : refinePyExec(c)),
     owasp: 'A05:2025',
     cwe: 'CWE-95',
     recommendation: 'Avoid eval()/exec(). Parse data with ast.literal_eval or json.loads and use explicit logic.',
@@ -1213,7 +1235,7 @@ const PY_RULES: LineRule[] = [
     cwe: 'CWE-89',
     recommendation: 'Use parameterized queries (cursor.execute(sql, params)) instead of building SQL with f-strings/format.',
     evidence: true,
-    refine: (c) => refinePySqlFstring(c),
+    refine: (c) => (hasDirectRequestInput(c.line) && !isScriptPath(c.relPath) ? provenInjection('SQL query built from request input with an f-string / format (SQL injection)') : refinePySqlFstring(c)),
   },
   {
     rule: 'py-yaml-load',
@@ -1548,7 +1570,9 @@ const GENERIC_RULES: LineRule[] = [
     // Critical only when a value from outside reaches the string (a request read, or a function parameter that a caller can fill);
     // a string built from the program's own constants and state is the same bad habit but nobody visible controls it.
     refine: (c) =>
-      JS_FAMILY_RE.test(c.relPath) && FILE_WRITE_RE.test(c.source) && !isSqlCallText(c) && !PARAMETERIZED_CALL_RE.test(c.line)
+      !PARAMETERIZED_CALL_RE.test(c.line) && hasDirectRequestInput(c.line) && !isScriptPath(c.relPath)
+        ? provenInjection('SQL query built from request input by string concatenation (SQL injection)')
+        : JS_FAMILY_RE.test(c.relPath) && FILE_WRITE_RE.test(c.source) && !isSqlCallText(c) && !PARAMETERIZED_CALL_RE.test(c.line)
         ? { severity: 'info', title: 'SQL text generated into a file by a script (nothing is run here; check the generated code)' }
         : JS_FAMILY_RE.test(c.relPath) && (!sqlHasVisibleInput(c) || isReturnedSqlBuilder(c.source, c.line))
         ? { severity: 'warning', title: 'SQL query built by string interpolation (no request-derived value visible: use bound parameters)' }

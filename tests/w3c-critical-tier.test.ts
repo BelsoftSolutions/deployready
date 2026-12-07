@@ -50,7 +50,9 @@ describe('w3c: proven-only critical tier', () => {
   it('the static scan caps a heuristic critical and keeps a provider-shaped secret critical', async () => {
     const key = 'sk_' + 'live_' + 'a1B2c3D4e5F6g7H8i9J0k1L2';
     const found = await scanFiles({
-      'app.py': 'from flask import request\n@app.route("/q")\ndef q():\n    cur.execute(f"select * from t where id = {request.args[\'id\']}")\n',
+      // Request input that reaches the query through a variable: still heuristic, so capped. (0.8.1: `request.args[...]`
+      // inside the query is proven injection and stays critical, see v081-injection-secrets.test.ts.)
+      'app.py': 'from flask import request\n@app.route("/q")\ndef q():\n    uid = request.args[\'id\']\n    cur.execute(f"select * from t where id = {uid}")\n',
       'config.js': `const k = "${key}";\n`,
     });
     const sqli = found.filter((f) => f.rule === 'py-sql-fstring' || f.rule === 'sql-injection');
