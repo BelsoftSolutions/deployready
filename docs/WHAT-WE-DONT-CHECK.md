@@ -6,7 +6,9 @@ DeployReady is a pre-deploy check, not a security guarantee. This page lists the
 
 - Static rules read your source, SQL, config and git history. They do not run your app.
 - Live checks (`--url`, on by default only when an app is found on localhost) only request routes your code or OpenAPI file defines, plus links your running app advertises. Paths are not guessed unless you opt in to the common-path probe.
-- Active authorization tests need your test users' tokens and are opt-in (`--active`, [docs/AUTHZ.md](AUTHZ.md)).
+- Active authorization tests need your test users' tokens and are opt-in (`--active`, [docs/AUTHZ.md](AUTHZ.md)). Tests that change or delete data (cross-user writes, writes with the record id in the JSON body, mass assignment) run only at `--safety-level stateful`, which requires `"disposableEnvironment": true`; body-id writes additionally require a loopback target. On a shared, staging or production database they are refused, so those risks stay **untested** there, not passed.
+- Write and delete tests prove a problem only when the owner's read-back shows the change. Writes that have no route to read the record back, nested body ids other than one dotted path (`json.id`), and records that cannot be created for a delete test are reported untested.
+- tRPC procedures are found only in routers defined with `router({...})` in the project; `mergeRouters`, dynamically built and package-imported routers are not followed. Query parameters are read from JavaScript, TypeScript and Flask handlers, not from FastAPI `Query(...)` yet.
 - A score of 100 means no confirmed findings in the areas tested, not that the app is secure.
 
 ## It cannot prove your business logic
@@ -26,6 +28,7 @@ DeployReady is a pre-deploy check, not a security guarantee. This page lists the
 - Static scans read the repository only. They do not know what is deployed.
 - Hosted Supabase settings (leaked-password protection, OTP expiry, Postgres version advisories, deployed Edge Function `verify_jwt` flags, live RLS and grants) are not examined unless you opt in: `--deployed-functions` with a read-only access token or a recorded export for function drift ([docs/SUPABASE-JWT-DRIFT.md](SUPABASE-JWT-DRIFT.md)), `--supabase` for live checks ([docs/SUPABASE.md](SUPABASE.md)).
 - Firebase checks read the rules files in your repo and do not connect to Firebase.
+- The Supabase cross-user test (`--supabase-cross-user`) covers only tables whose owner it can find (a known owner column, `supabase.ownerColumns` / `tableOwners`, or one foreign-key hop). Others are listed as not tested and the area is reported untested, not passed. It reads; it never tests writes.
 - Cloud accounts, DNS, TLS certificates on your real domain, WAF and CDN settings are out of scope.
 
 ## Dependencies

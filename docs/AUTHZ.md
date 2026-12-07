@@ -87,7 +87,7 @@ interface IdentityProvider { name: string; role: string; tenant?: string; header
 | `own` | own records only | own records only |
 | `manage` | every record | every record |
 
-`tenantScoped` (default `true`): no level reaches a record of another tenant, except for an identity without a `tenant` (platform-wide). A role missing from `access` is `none` (`"*"` sets a default). Routes accept `:param`, `{param}` and `[param]`, and query bindings (`?userId=:userId`). GraphQL `queries` must be queries; a mutation or subscription is rejected.
+`tenantScoped` (default `true`): no level reaches a record of another tenant, except for an identity without a `tenant` (platform-wide). A role missing from `access` is `none` (`"*"` sets a default). Routes accept `:param`, `{param}` and `[param]`, and query bindings (`?userId=:userId`). A query value can also be a JSON template: every `":name"` string inside it is replaced by the identity's value, which is how tRPC procedures are addressed (`GET /api/trpc/session.getById?input={"json":{"id":":id"}}`; without the superjson transformer there is no `"json"` wrapper). GraphQL `queries` must be queries; a mutation or subscription is rejected.
 
 ## 4. What is tested
 
@@ -104,10 +104,30 @@ interface IdentityProvider { name: string; role: string; tenant?: string; header
 | GraphQL introspection | anonymous `__schema` query | `graphql-introspection` (warning) |
 | Cross-identity write *(stateful)* | A changes a text field of B's record; B reads it back | `authz-unauthorized-write` |
 | Cross-identity delete *(stateful)* | B creates a fresh record (resource `body`), A deletes it, B reads it back | `authz-unauthorized-write` |
+| Write / delete with the id in the JSON body *(stateful, loopback only)* | a collection route such as `PUT /api/expenses {"id": …}` or `{ "route": "POST /api/chats/delete", "idField": "chatId" }`: A names B's record id in the body; B reads it back through the item GET or its list | `authz-unauthorized-write` |
 | Mass assignment *(stateful)* | extra `ownerId` / `tenantId` / `price` / `amount` / `verified` fields on create or update of the identity's own record, read back; a create is compared with a control create without them | `authz-mass-assignment` |
 | Privilege escalation via role fields *(stateful)* | `role` / `isAdmin` / `permissions` on the identity's own record, read back | `authz-privilege-escalation` |
 
 Only fields that already exist on the record are tried, and a value counts only when the read-back shows the client's value where the record had a different one.
+
+### Writes with the record id in the body
+
+Many apps never put the record id in the URL: `PUT /api/expenses` with `{ "id": "e_42", "note": "…" }`, `POST /api/chats/delete` with `{ "chatId": "…" }`, or a tRPC mutation `POST /api/trpc/session.rename` with `{ "json": { "id": "…" } }`. Declare such a route with `idField` (default `id`; a dotted path such as `json.id` puts the fields under that object) and, when the method does not say it, `op` (`"update"` or `"delete"`; a path ending in delete/remove/destroy is a delete):
+
+```json
+{ "route": "POST /api/chats/delete", "idField": "chatId", "op": "delete" }
+```
+
+A `PUT`, `PATCH` or `DELETE` collection route is a body-id write without `idField`; a `POST` only when `idField` is declared (otherwise it is a create).
+
+**Safety design.** These tests change and delete data, so they have stricter rules than any other test:
+
+1. They only run at `--safety-level stateful`, which itself is refused unless `.deployready.json` declares `"disposableEnvironment": true` and the target is loopback or an owned host. The engine checks the level again for every write case before sending it (defense in depth), so a planning bug cannot turn a read-only run into a write.
+2. On top of that, the target must be **loopback** (`127.0.0.1`, `::1`, `localhost`). An owned remote host (`--i-own-this-target`) is not enough for body-id writes: the cell is `untested` with that reason. Run the app locally against a disposable database.
+3. An update targets only the owner's **declared** record (`objects.<resource>.<idField>` or `.id`); ids are never guessed or enumerated. One text field is set to a random `deployready-probe-…` marker, and when the change went through the owner writes the original value back.
+4. A delete never targets an existing record. The owner first creates a fresh record (the resource `body`, or a copy of its declared record without ids, owner, tenant, role and timestamp fields), confirms it can read it, and only that record's id is sent by the other identity. If it survived, the owner deletes it again.
+5. A write is reported only when the owner's **read-back** (the item GET route, or the owner's list route) shows the change or the deletion. A `200 OK` alone proves nothing. With no route to read back, the cell is `untested`.
+6. `passive`, `read-only` (the default) and `controlled-active` never send these requests; `--dry-run` shows them in the plan without sending anything.
 
 ## 5. Verdicts
 

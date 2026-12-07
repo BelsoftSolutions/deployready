@@ -194,7 +194,7 @@ export function buildMcpServer(tools: DeployReadyTools): McpServer {
     server.registerTool(
       'supabase_check_live',
       {
-        description: `SENDS REQUESTS. Live, read-only Supabase probes: what the public anon key can read (row counts, never row data), anon-callable RPC functions, listable storage buckets, auth settings, and optionally a two-user cross-read. Runs ONLY on a local (loopback) project or one whose ownership is proven by SUPABASE_SERVICE_ROLE_KEY / SUPABASE_ACCESS_TOKEN in the server env; otherwise refused. Credentials come from env vars only, never from arguments. ${CONSENT} --allow-live. ${UNTRUSTED}`,
+        description: `SENDS REQUESTS. Live, read-only Supabase probes: what the public anon key can read (row counts, never row data), anon-callable RPC functions, listable storage buckets, auth settings, and optionally a two-user cross-read (result field crossUser: state passed only when every table was tested; untested tables are listed in notTested, never counted as passed). Runs ONLY on a local (loopback) project or one whose ownership is proven by SUPABASE_SERVICE_ROLE_KEY / SUPABASE_ACCESS_TOKEN in the server env; otherwise refused. Credentials come from env vars only, never from arguments. ${CONSENT} --allow-live. ${UNTRUSTED}`,
         inputSchema: {
           path: pathArg,
           crossUser: z

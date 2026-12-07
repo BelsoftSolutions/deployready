@@ -146,6 +146,21 @@ Coverage: a separate `supabase (drift)` area. `passed` when the catalog was read
 | `supabase-email-confirm-off` | info | `GET /auth/v1/settings` reports `mailer_autoconfirm: true`. |
 | `supabase-cross-user-read` | critical | Opt-in with `--supabase-cross-user`. Signs in two test users and, for each table with an owner column (`user_id`, `owner_id`, `created_by`, …, or `id` on `profiles`/`users`), counts rows where owner = B, first as B (the control) and then as A. If A's count is above 0, user A can read user B's rows. |
 
+#### Owner columns, foreign keys, and "untested" instead of "passed" (0.8.2)
+
+The cross-user test needs to know which column ties a row to a user. It now finds it in this order:
+
+1. `supabase.tableOwners` in `.deployready.json`: `{ "chat_logs": "chatbot_id -> chatbots.user_id", "settings": "account", "public_stats": "none" }` (`none` excludes a table that is public by design);
+2. `supabase.ownerColumns`: extra column names to treat as owner columns, e.g. `["account_ref"]`;
+3. the built-in names (`user_id`, `owner_id`, `created_by`, `author_id`, `profile_id`, `user_auth_id`, `creator_id`, ... and `id` on `profiles` / `users`);
+4. **one foreign-key hop**: a table without an owner column whose foreign key (from the PostgREST schema) points at a table that has one, e.g. `chat_logs.chatbot_id -> chatbots.user_id`. User B lists its own parent keys (at most 50), and user A counts the child rows under those keys.
+
+A table with no owner path is **not tested**, and the run says so per table with the reason. If any table was not tested, or none could be, the coverage table reports cross-user isolation as **untested**, never as passed; it is "passed" only when every table in scope was tested and none leaked. MCP `supabase_check` returns the same in a `crossUser` field: `state` (`passed` / `failed` / `untested`), `tested`, `leaked`, `notTested` (table and reason), `excluded`, and `notRun` when the test could not start (missing test users, sign-in failure).
+
+```json
+{ "supabase": { "ownerColumns": ["account_ref"], "tableOwners": { "chat_logs": "chatbot_id -> chatbots.user_id", "faq": "none" } } }
+```
+
 Tables come from the PostgREST OpenAPI root, read with the service key, or with the anon key if that is all there is. If neither works, they come from the `CREATE TABLE` statements in your local migrations. The live checks probe at most 50 tables, 20 RPC functions and 20 buckets.
 
 Every live finding carries `proof`: a reproducible `curl` command, the status, the `Content-Range`, and a control where one exists. Keys appear only as `${SUPABASE_ANON_KEY}` / `${USER_A_ACCESS_TOKEN}` placeholders, and the whole proof passes through `redact()`.

@@ -27,6 +27,19 @@ Drafts `active.policy` in `.deployready.json` for the active authorization matri
 
 Every resource carries `confidence` (`high`: direct use in code; `medium`: name or admin-segment match; `low`: guess) and a one-line `evidence`, for example `src/notes.ts:2 uses table Note, which has owner column userId (prisma/schema.prisma:2): each user only their own rows`. The policy also gets `_summary` and a `_dataModel` list of the tables with an owner column.
 
+## tRPC procedures and query parameters
+
+Routes found by [route discovery](ROUTE-DISCOVERY.md) for tRPC and query parameters are drafted so they can be tested without hand-writing the policy:
+
+| Discovered | Draft entry |
+|---|---|
+| tRPC query with an id-like input (`id`, `sessionId`, ...) | `GET /api/trpc/session.getById?input={"json":{"id":":id"}}` (no `"json"` wrapper without superjson) |
+| tRPC mutation whose input names the record itself (`id`, or `<router>Id` such as `sessionId` in the `session` router) | `{ "route": "POST /api/trpc/session.rename", "idField": "json.id", "op": "update" }`; `op` is `delete` for delete/remove/destroy names |
+| tRPC create (`create…`, `add…`, ...) or a mutation that only names a parent id | a plain `POST` route (a create, not a body-id write) |
+| route handler reading `?userId=` | `GET /api/rate-limits?userId=:userId` |
+
+Procedures are grouped by router (`session.getById` and `session.rename` are both in resource `session`). The catch-all handler (`/api/trpc/:trpc`) and procedures in an `auth` / login / signup router are excluded. Body-id writes run only at `--safety-level stateful` on a loopback target (see [AUTHZ.md](AUTHZ.md#writes-with-the-record-id-in-the-body)).
+
 ## Output
 
 ```text

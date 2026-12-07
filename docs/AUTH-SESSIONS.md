@@ -8,7 +8,31 @@ A saved session is a **secret**. It is stored at `.deployready/sessions/<name>.j
 
     deployready auth record alice --url http://localhost:3000/login
 
-A visible Chromium window opens. Log in (SSO, MFA and CAPTCHA are fine here), return to the terminal and press Enter. This needs a desktop display, so run it on your own machine, not on a headless server or in CI. Requires Playwright (`npm i playwright && npx playwright install chromium`).
+A visible Chromium window opens. Log in (SSO, MFA and CAPTCHA are fine here), return to the terminal and press Enter. This needs a desktop display, so run it on your own machine, not on a headless server or in CI. On a machine without a display it stops with the alternatives below (`auth login`, `auth magic-link`, `auth supabase`) instead of failing later. This covers OAuth and Google sign-in: you complete the provider's page yourself in the window.
+
+## Playwright is optional and installed on demand
+
+Playwright is never a dependency of DeployReady. The browser commands look for it in your project, then in DeployReady's own runtime folder (`~/.deployready/runtime`, or `$DEPLOYREADY_RUNTIME_DIR`). If it is missing:
+
+- `--install-browser` (or `DEPLOYREADY_INSTALL_BROWSER=1`) installs `playwright` into that runtime folder (`npm install --save-exact playwright@^1.49.0`, run without a shell) and downloads Chromium on first use. Your project's `package.json` and `node_modules` are not touched.
+- In an interactive terminal it asks first; in CI or a pipe it does not install and prints the command to run instead (`DEPLOYREADY_INSTALL_BROWSER=0` turns the question off).
+
+## Magic-link login
+
+    export ALICE_LINK='http://localhost:3000/auth/callback?token=...'
+    deployready auth magic-link alice --url http://localhost:3000 --link-env ALICE_LINK [--install-browser]
+
+For apps that sign in by emailed link (Supabase magic link, NextAuth email, ...): request the link for a test account, put it in an environment variable, and DeployReady opens it in a headless browser, waits until the app's origin holds a session cookie or token, and saves the session. The link must be http(s), must not carry a username or password, and the browser must end on the `--url` origin; anything else is refused. The link is a credential: it is read only from the environment and never printed.
+
+## Supabase test users (no browser)
+
+    export ALICE_EMAIL=alice@test.local ALICE_PASSWORD=...
+    deployready auth supabase alice --url http://localhost:3000 --email-env ALICE_EMAIL --password-env ALICE_PASSWORD \
+      [--supabase-url http://127.0.0.1:54321] [--anon-key-env SUPABASE_ANON_KEY] [--cookie-encoding base64url|raw] [--verify-in-browser]
+
+Signs a Supabase test user in with the password grant (`POST /auth/v1/token?grant_type=password`) and saves the session in the same format a browser login would: the `sb-<ref>-auth-token` localStorage entry for supabase-js apps and the `@supabase/ssr` cookies (`base64-` encoded, chunked) for server-rendered apps. The Supabase URL and anon key default to `SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_URL` / `VITE_SUPABASE_URL` and the matching anon or publishable key variables. `--verify-in-browser` loads the app with the session to confirm it is accepted (needs Playwright). The Supabase URL must be loopback or an owned host.
+
+An identity in `.deployready.json` can also sign in at scan time without saving anything: `{ "name": "alice", "role": "user", "provider": "supabase", "emailEnv": "ALICE_EMAIL", "passwordEnv": "ALICE_PASSWORD" }`. Environment variable names are checked for their purpose (an email variable must look like `…EMAIL` or `…USER`, a password like `…PASSWORD` or `…PASS`), so a project file cannot point them at an unrelated secret.
 
 ## Scripted login for test accounts
 
@@ -17,7 +41,7 @@ A visible Chromium window opens. Log in (SSO, MFA and CAPTCHA are fine here), re
       --username-env ALICE_USER --password-env ALICE_PASS \
       [--username-selector 'css'] [--password-selector 'css'] [--submit-selector 'css']
 
-Credentials come only from environment variables, never flags. Without selectors it looks for a text/email field, a password field and a submit button, submits, and waits for navigation. If it meets a CAPTCHA or an MFA prompt it stops and tells you to use `auth record`. Use dedicated test accounts only.
+Credentials come only from environment variables, never flags. `--install-browser` works here too. Without selectors it looks for a text/email field, a password field and a submit button, submits, and waits for navigation. If it meets a CAPTCHA or an MFA prompt it stops and tells you to use `auth record`. Use dedicated test accounts only.
 
 ## Scope
 
