@@ -46,15 +46,20 @@ DeployReady includes a local [MCP](https://modelcontextprotocol.io) server, so y
 claude mcp add deployready -- npx -y deployready@latest mcp
 ```
 
-For Cursor, put this in `.cursor/mcp.json`; for other MCP clients, add the same entry to their `mcpServers` config:
+For Cursor, create `.cursor/mcp.json` in your project:
 
 ```json
 {
   "mcpServers": {
-    "deployready": { "command": "npx", "args": ["-y", "deployready@latest", "mcp"] }
+    "deployready": {
+      "command": "npx",
+      "args": ["-y", "deployready@latest", "mcp", "${workspaceFolder}"]
+    }
   }
 }
 ```
+
+Keep `${workspaceFolder}`: Cursor replaces it with your project folder, and DeployReady only scans inside that folder. For other MCP clients, add the same server with your project path as the last argument.
 
 **Step 2.** Copy this prompt into your agent:
 
