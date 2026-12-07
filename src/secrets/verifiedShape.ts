@@ -11,7 +11,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { jwtPayload } from './detectors';
 import { detectionConfidence, scanLine, type SecretSpan } from './scan';
-import { isPlaceholder } from './placeholder';
+import { isLiveKeyDespiteExampleWord, isPlaceholder } from './placeholder';
 
 export interface ShapeVerdict {
   /** The line holds at least one high-confidence secret span. */
@@ -110,7 +110,7 @@ export function lineHasLiveServiceRoleJwt(line: string): boolean {
 export function verifySpan(relPath: string, lines: string[], i: number, s: SecretSpan): string | null {
   const line = lines[i] ?? '';
   const v = s.value;
-  if (KNOWN_EXAMPLE_RE.test(v)) return 'a documented example or placeholder value';
+  if (KNOWN_EXAMPLE_RE.test(v) && !isLiveKeyDespiteExampleWord(v)) return 'a documented example or placeholder value';
   // A bearer / basic / connection-string value inside a comment describes how auth works (`// Authorization: Bearer <token>`); a provider-shaped key there is still judged below.
   if ((s.kind === 'url-credentials' || (s.kind === 'shape' && (s.id === 'bearer-token' || s.id === 'basic-auth-header' || s.id === 'jwt'))) && /^\s*(?:\/\/|#|\*|\/\*|--|<!--)/.test(line)) return 'a comment that describes authentication';
   if (s.kind === 'url-credentials') return dbUrlVerified(line, s) ? null : 'a connection string whose password or host is a placeholder or a weak default';

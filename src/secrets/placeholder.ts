@@ -219,7 +219,25 @@ function hasAscendingRun(body: string, alphabet: string, min: number): boolean {
  * Detection-only: a provider-shaped key whose body is a documentation example
  * (sequential / repeated characters, or example-ish words). Still redacted everywhere.
  */
+const EXAMPLE_WORD_RE = /example|sample|dummy|fake|placeholder|your|redacted|xxxx/gi;
+
+/**
+ * A live-mode secret key (`sk_live_`, `rk_live_`) that still carries a real key body after the example-ish words are taken out:
+ * 16+ characters of mixed-case letters and digits with high entropy. 0.8.0 dropped `sk_live_51EXAMPLE…<real body>` because the
+ * literal contained "EXAMPLE"; a key in that shape works whatever word sits inside it, so it is reported.
+ */
+export function isLiveKeyDespiteExampleWord(value: string): boolean {
+  const m = /^(?:sk|rk)_live_([A-Za-z0-9]+)$/.exec(value.trim());
+  if (!m) return false;
+  const rest = m[1]!.replace(EXAMPLE_WORD_RE, '');
+  if (rest.length < 16 || /(.)\1{5}/.test(rest)) return false;
+  if (!/[a-z]/.test(rest) || !/[A-Z]/.test(rest) || !/\d/.test(rest)) return false;
+  if (hasAscendingRun(rest.toLowerCase(), DIGITS_WRAP, 8) || hasAscendingRun(rest.toLowerCase(), LETTERS, 8)) return false;
+  return entropy(rest) >= 3.5;
+}
+
 export function isExampleKeyBody(value: string): boolean {
+  if (isLiveKeyDespiteExampleWord(value)) return false;
   const body = value.replace(/^(?:[A-Za-z]{2,10}[_-])+/, '').toLowerCase();
   if (body.length < 8) return false;
   if (/(.)\1{7}/.test(body)) return true;

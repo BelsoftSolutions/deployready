@@ -22,6 +22,14 @@ A trust release, driven by a hand-labelled run of 0.8.0 on 100 public apps (Supa
   - `service_role` JWTs and values DeployReady's own detectors confirm stay critical.
 - On the 20 Supabase/Lovable apps of the benchmark, Gitleaks criticals went from 65 to 2. Both remaining ones are committed `service_role` keys.
 
+### Injection from request input is critical again
+- `eval()` / `new Function()` / Python `eval()` / `exec()` called on request input in the same expression (`eval(req.query.expr)`), and SQL built by string concatenation, template strings or Python f-strings / `.format()` with request input in the query (`"... WHERE name = '" + req.query.name + "'"`, `f"... {request.args['id']}"`), are now **critical** and block READY. In 0.8.0 they were capped at warning, so an app with both could still be called READY.
+- "Request input" means values read straight from the request: Express / Koa `req|request|ctx` `.query` `.body` `.params` `.headers` `.cookies`, Flask / Django / FastAPI `request.args` `.form` `.values` `.json` `.data` `.GET` `.POST` `get_json()` `query_params` `path_params`, `URLSearchParams.get()` and Hono `c.req.query()` / `.param()` / `.json()`. Parameterized queries, calls on constants and scripts outside the request path keep their 0.8.0 severity. Input that reaches the sink through a variable on another line is still a warning (marked "would be critical") until data-flow tracking can prove it.
+
+### Live Stripe keys are reported even when they contain "EXAMPLE"
+- A hardcoded `sk_live_` / `rk_live_` key was skipped in 0.8.0 if its literal contained a word like `EXAMPLE`, `sample` or `test`. If the rest of the key is still a full random key body (16+ mixed-case letters and digits), it is now reported as a critical hardcoded secret.
+- Real placeholders stay quiet: `sk_live_xxxx…`, `sk_live_your_key_here`, `sk_live_EXAMPLE`, bodies made of words or runs like `1234567890abcdef`, plus public anon / publishable keys as before.
+
 ### Route discovery for Python route tables
 - Django URLconf: `path()`, `re_path()` / `url()` (simple patterns with named groups), `include('app.urls')` across files, and Django REST Framework routers (`router.register`, list and detail routes under the `include(router.urls)` prefix).
 - Flask `add_url_rule` (with `methods=` and the blueprint's `url_prefix`), Flask-RESTful `add_resource`, Werkzeug `Rule`, and literal route tables such as `("/path", SomeResource)` or `("GET", "/path")`.
