@@ -10,7 +10,7 @@ import { spawn } from 'child_process';
 import type { Command } from 'commander';
 import { openerFor } from '../utils/openBrowser';
 import { Orchestrator } from '../core/Orchestrator';
-import { redact } from '../utils/redact';
+import { PLACEHOLDER, redact } from '../utils/redact';
 import { getVersion } from '../utils/version';
 import { logger, setQuiet } from '../utils/logger';
 import type { Finding, ScanReport } from '../types';
@@ -36,14 +36,32 @@ export function excerptFor(root: string, file: string | undefined, line: number 
     const lines = fs.readFileSync(abs, 'utf8').split(/\r?\n/);
     const at = Math.min(Math.max((line ?? 1) - 1, 0), Math.max(lines.length - 1, 0));
     const start = Math.max(0, Math.min(at - 2, lines.length - MAX_EXCERPT_LINES));
-    const text = lines
-      .slice(start, start + MAX_EXCERPT_LINES)
+    // Redact the WHOLE lines first, then shorten them: cutting a line first can cut a key in half (a JWT without its
+    // signature), and a half key no longer matches any secret shape, so it would be printed as is (0.8.0 bug).
+    const text = redact(lines.slice(start, start + MAX_EXCERPT_LINES).join('\n'))
+      .split('\n')
       .map((l) => (l.length > MAX_LINE_CHARS ? `${l.slice(0, MAX_LINE_CHARS)} …` : l))
       .join('\n');
-    return scrubPaths(redact(text), root);
+    return scrubResidue(scrubPaths(text, root));
   } catch {
     return '';
   }
+}
+
+/** A JWT, or the start of one (header and payload are base64url JSON, so they begin with `eyJ`). */
+const JWT_FRAGMENT_RE = /eyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*){0,2}/g;
+/** A long unbroken run of key-like characters (40+), e.g. a key whose surrounding text did not match a known shape. */
+const LONG_TOKEN_RE = /(?<![A-Za-z0-9_\-+/=])[A-Za-z0-9_\-+/=]{40,}(?![A-Za-z0-9_\-+/=])/g;
+
+/**
+ * Last line of defence for text that is about to leave the machine (printed, or put into an issue URL): mask any JWT
+ * or JWT fragment, and any long random-looking token, even when the shape-based redaction did not recognise it.
+ * Public keys are masked too: a feedback issue never needs the value of a key.
+ */
+export function scrubResidue(text: string): string {
+  return text
+    .replace(JWT_FRAGMENT_RE, PLACEHOLDER)
+    .replace(LONG_TOKEN_RE, (t) => (/[0-9]/.test(t) && /[A-Za-z]/.test(t) && !/^[a-f0-9]{40}$/i.test(t) ? PLACEHOLDER : t));
 }
 
 /** Remove the project root, the home directory and the user name from text (any slash style). */
@@ -87,12 +105,13 @@ export function buildFeedback(i: FeedbackInput): { title: string; body: string; 
     '**What I expected / what happened:** (please fill in)',
   ].join('\n');
   if (body.length > MAX_BODY) body = `${body.slice(0, MAX_BODY - 40)}\n… (truncated to ${MAX_BODY} characters)`;
+  body = scrubResidue(body);
 
   const template = TEMPLATES[i.type].file;
   const title = `${TEMPLATES[i.type].label}${f ? `: ${f.rule}` : ''}`;
   const params = new URLSearchParams({ template, title, version: getVersion() });
   if (f) params.set('rule_id', f.rule);
-  if (excerpt) params.set('sample', excerpt.slice(0, 1200));
+  if (excerpt) params.set('sample', scrubResidue(excerpt.slice(0, 1200)));
   return { title, body, template, url: `${ISSUES_URL}?${params.toString()}` };
 }
 
