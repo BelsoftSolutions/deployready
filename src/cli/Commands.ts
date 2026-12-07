@@ -3,6 +3,7 @@
  * Each action wraps its work in try/catch and exits with a human-readable error.
  */
 import * as fs from 'fs';
+import * as nodePath from 'path';
 import { Command } from 'commander';
 import { Orchestrator } from '../core/Orchestrator';
 import { InteractiveShell } from './InteractiveShell';
@@ -46,7 +47,7 @@ import { generateSbom } from '../sbom';
 import { registerDiff } from './diffMode';
 import { registerTelemetry } from './telemetryCmd';
 import { registerFeedback } from './feedbackCmd';
-import { describeSession, loadSession, magicLinkLogin, recordSession, resolveInstallMode, scriptedLogin, supabaseLogin, verifySessionInBrowser } from '../auth';
+import { describeSession, loadSession, magicLinkLogin, recordSession, resolveInstallMode, scriptedLogin, supabaseLogin, verifySessionInBrowser, detectCookieEncoding, COOKIE_ENCODINGS, type CookieEncoding } from '../auth';
 import { exportAiFlags } from '../ai/aiSettings';
 
 const VERSION = getVersion();
@@ -569,7 +570,7 @@ export function buildProgram(): Command {
     .option('--supabase-url <url>', 'Supabase API URL (default: $SUPABASE_URL / $NEXT_PUBLIC_SUPABASE_URL / $VITE_SUPABASE_URL)')
     .option('--anon-key-env <VAR>', 'env var holding the anon/publishable key (default: SUPABASE_ANON_KEY, NEXT_PUBLIC_…, VITE_…)')
     .option('--storage-key <key>', 'override the storage/cookie key (default sb-<project-ref>-auth-token)')
-    .option('--cookie-encoding <enc>', 'base64url (@supabase/ssr ≥0.5, default) or raw', 'base64url')
+    .option('--cookie-encoding <enc>', 'auto (default: from the project\'s package.json), base64url (@supabase/ssr ≥0.5), raw (@supabase/ssr <0.5) or auth-helpers (@supabase/auth-helpers-*)', 'auto')
     .option('--verify-in-browser', 'also open the app in headless Chromium with the session and save what the app keeps (needs Playwright)', false)
     .option('--i-own-this-target <host>', 'confirm you own a non-loopback host, e.g. your staging Supabase host (repeatable)', collect, [] as string[])
     .option('--root <dir>', 'project root that holds .deployready/', '.')
@@ -601,7 +602,22 @@ export function buildProgram(): Command {
           const keyVars = opts.anonKeyEnv ? [opts.anonKeyEnv] : ['SUPABASE_ANON_KEY', 'NEXT_PUBLIC_SUPABASE_ANON_KEY', 'VITE_SUPABASE_ANON_KEY', 'SUPABASE_PUBLISHABLE_KEY'];
           const anonKey = keyVars.map((k) => env[k]?.trim()).find(Boolean);
           if (!anonKey) throw new Error(`Set ${keyVars.join(' or ')} to the project's anon/publishable key.`);
-          if (opts.cookieEncoding !== 'base64url' && opts.cookieEncoding !== 'raw') throw new Error('--cookie-encoding must be base64url or raw.');
+          let cookieEncoding: CookieEncoding;
+          if (opts.cookieEncoding === 'auto') {
+            let pkg: Record<string, Record<string, unknown>> | null = null;
+            try {
+              pkg = JSON.parse(fs.readFileSync(nodePath.join(opts.root, 'package.json'), 'utf8')) as Record<string, Record<string, unknown>>;
+            } catch {
+              pkg = null;
+            }
+            const d = detectCookieEncoding(pkg);
+            cookieEncoding = d.encoding;
+            logger.info(`Cookie format: ${d.encoding} (${d.why}); override with --cookie-encoding.`);
+          } else if ((COOKIE_ENCODINGS as readonly string[]).includes(opts.cookieEncoding)) {
+            cookieEncoding = opts.cookieEncoding as CookieEncoding;
+          } else {
+            throw new Error('--cookie-encoding must be auto, base64url, raw or auth-helpers.');
+          }
           const ownedHosts = parseOwnedHosts(opts.iOwnThisTarget);
           const { file, state } = await supabaseLogin({
             root: opts.root,
@@ -613,7 +629,7 @@ export function buildProgram(): Command {
             password,
             ownedHosts,
             ...(opts.storageKey ? { storageKey: opts.storageKey } : {}),
-            cookieEncoding: opts.cookieEncoding,
+            cookieEncoding,
           });
           let saved = file;
           if (opts.verifyInBrowser) {

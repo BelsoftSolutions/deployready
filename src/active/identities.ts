@@ -28,7 +28,9 @@
 import { decodeJwt } from './jwt';
 import { PlaywrightSessionProvider } from '../auth/provider';
 import { assertSessionName } from '../auth/session';
-import { buildSupabaseSessionState, signInSupabaseUser } from '../auth/supabaseSession';
+import { buildSupabaseSessionState, signInSupabaseUser, detectCookieEncoding, COOKIE_ENCODINGS, type CookieEncoding } from '../auth/supabaseSession';
+import * as fs from 'fs';
+import * as nodePath from 'path';
 
 /** What the engine needs from an identity. Implemented by static/env tokens here and by session providers elsewhere. */
 export interface IdentityProvider {
@@ -139,6 +141,18 @@ function supaEnv(s: SessionConfig, key: keyof typeof SUPA_ENV_RULES, env: NodeJS
   throw new Error(`session.${key} is required (an env var name containing ${rule.what})`);
 }
 
+/** The cookie format the app's Supabase library reads: as configured, else from the project's package.json. */
+function sessionCookieEncoding(configured: unknown, projectPath: string | undefined): CookieEncoding {
+  if (typeof configured === 'string' && (COOKIE_ENCODINGS as readonly string[]).includes(configured)) return configured as CookieEncoding;
+  let pkg: Record<string, Record<string, unknown>> | null = null;
+  try {
+    if (projectPath) pkg = JSON.parse(fs.readFileSync(nodePath.join(projectPath, 'package.json'), 'utf8')) as Record<string, Record<string, unknown>>;
+  } catch {
+    pkg = null;
+  }
+  return detectCookieEncoding(pkg).encoding;
+}
+
 const supabaseFactory: SessionProviderFactory = async (identity, ctx) => {
   if (!ctx.baseUrl) throw new Error('no target URL to produce session headers for');
   const env = ctx.env ?? process.env;
@@ -156,7 +170,7 @@ const supabaseFactory: SessionProviderFactory = async (identity, ctx) => {
     supabaseUrl,
     session,
     ...(typeof s.storageKey === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(s.storageKey) ? { storageKey: s.storageKey } : {}),
-    ...(s.cookieEncoding === 'raw' ? { cookieEncoding: 'raw' as const } : {}),
+    cookieEncoding: sessionCookieEncoding(s.cookieEncoding, ctx.projectPath),
   });
   const p = new PlaywrightSessionProvider({
     name: identity.name,

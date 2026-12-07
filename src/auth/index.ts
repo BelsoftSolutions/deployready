@@ -12,4 +12,4 @@ export {
   type MagicLinkOptions,
 } from './browser';
 export { loadPlaywright, findPlaywright, resolveInstallMode, runtimeDir, type InstallMode } from './playwrightRuntime';
-export { supabaseLogin, signInSupabaseUser, buildSupabaseSessionState, supabaseStorageKey, ssrCookieValues } from './supabaseSession';
+export { supabaseLogin, signInSupabaseUser, buildSupabaseSessionState, supabaseStorageKey, ssrCookieValues, detectCookieEncoding, COOKIE_ENCODINGS, type CookieEncoding } from './supabaseSession';

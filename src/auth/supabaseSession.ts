@@ -29,7 +29,32 @@ export interface SupabaseAuthSession {
   [k: string]: unknown;
 }
 
-export type CookieEncoding = 'base64url' | 'raw';
+/**
+ * How the app's Supabase library stores the session cookie:
+ *   base64url     @supabase/ssr ≥ 0.5      `base64-` + base64url(JSON session)
+ *   raw           @supabase/ssr < 0.5      the JSON session
+ *   auth-helpers  @supabase/auth-helpers-* `[access_token, refresh_token, provider_token, provider_refresh_token, factors]`
+ */
+export type CookieEncoding = 'base64url' | 'raw' | 'auth-helpers';
+export const COOKIE_ENCODINGS: readonly CookieEncoding[] = ['base64url', 'raw', 'auth-helpers'];
+
+/**
+ * The cookie format of the app's own Supabase library, from its package.json (0.8.2 validation:
+ * expense.fyi on @supabase/auth-helpers-nextjs rejected the @supabase/ssr cookie with HTTP 401).
+ * @supabase/ssr wins when both are present (it is what the auth-helpers migration moves to).
+ */
+export function detectCookieEncoding(pkg: { dependencies?: Record<string, unknown>; devDependencies?: Record<string, unknown> } | null): { encoding: CookieEncoding; why: string } {
+  const deps: Record<string, unknown> = { ...(pkg?.devDependencies ?? {}), ...(pkg?.dependencies ?? {}) };
+  const ssr = deps['@supabase/ssr'];
+  if (typeof ssr === 'string') {
+    const m = /(\d+)\.(\d+)/.exec(ssr);
+    const old = m ? Number(m[1]) === 0 && Number(m[2]) < 5 : false;
+    return old ? { encoding: 'raw', why: `@supabase/ssr ${ssr} (< 0.5 stores the JSON session)` } : { encoding: 'base64url', why: `@supabase/ssr ${ssr}` };
+  }
+  const helper = Object.keys(deps).find((d) => d.startsWith('@supabase/auth-helpers-'));
+  if (helper) return { encoding: 'auth-helpers', why: `${helper} ${String(deps[helper])}` };
+  return { encoding: 'base64url', why: 'no @supabase/ssr or auth-helpers dependency found; using the @supabase/ssr ≥ 0.5 format' };
+}
 
 /** supabase-js default storage key: sb-<first label of the Supabase host>-auth-token. */
 export function supabaseStorageKey(supabaseUrl: string): string {
@@ -43,7 +68,18 @@ export const SSR_CHUNK = 3180;
 /** Cookie values the way @supabase/ssr writes them, chunked as `<key>.0`, `<key>.1`, … when long. */
 export function ssrCookieValues(key: string, session: SupabaseAuthSession, encoding: CookieEncoding = 'base64url'): Array<{ name: string; value: string }> {
   const json = JSON.stringify(session);
-  const value = encoding === 'base64url' ? `base64-${Buffer.from(json, 'utf8').toString('base64url')}` : encodeURIComponent(json);
+  const value =
+    encoding === 'base64url'
+      ? `base64-${Buffer.from(json, 'utf8').toString('base64url')}`
+      : encoding === 'auth-helpers'
+        ? JSON.stringify([
+            session.access_token,
+            session.refresh_token ?? null,
+            session.provider_token ?? null,
+            session.provider_refresh_token ?? null,
+            (session.user as { factors?: unknown } | undefined)?.factors ?? null,
+          ])
+        : encodeURIComponent(json);
   if (value.length <= SSR_CHUNK) return [{ name: key, value }];
   const out: Array<{ name: string; value: string }> = [];
   for (let i = 0; i * SSR_CHUNK < value.length; i++) out.push({ name: `${key}.${i}`, value: value.slice(i * SSR_CHUNK, (i + 1) * SSR_CHUNK) });
