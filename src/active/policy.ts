@@ -172,8 +172,8 @@ export function parsePolicy(raw: unknown): { policy: AuthzPolicyConfig | null; p
         const o = item as Record<string, unknown>;
         if (typeof o.batchField === 'string' && o.batchField.trim()) parsed.batchField = o.batchField.trim();
         if (o.sideEffectFree === true) parsed.sideEffectFree = true;
-        if (typeof o.idField === 'string' && /^[A-Za-z_$][\w$.-]{0,63}$/.test(o.idField.trim())) parsed.idField = o.idField.trim();
-        else if (o.idField !== undefined) problems.push(`${at}.routes[${j}].idField must be a JSON field name.`);
+        if (typeof o.idField === 'string' && /^[A-Za-z_$][\w$.-]{0,63}(?:\[\])?$/.test(o.idField.trim())) parsed.idField = o.idField.trim();
+        else if (o.idField !== undefined) problems.push(`${at}.routes[${j}].idField must be a JSON field name (a dotted path like "json.id" works; end it with "[]" when the app expects an array of ids).`);
         if (o.op === 'update' || o.op === 'delete') parsed.op = o.op;
         else if (o.op !== undefined) problems.push(`${at}.routes[${j}].op must be "update" or "delete".`);
       }

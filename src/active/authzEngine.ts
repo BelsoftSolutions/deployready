@@ -994,12 +994,26 @@ function listIdsOf(r: ActiveResponse, idField: string): string[] | null {
 
 /** The record key of a body id field: "json.id" (tRPC + superjson) addresses the record's "id". */
 export function idKey(idField: string): string {
-  return idField.split('.').pop() || 'id';
+  return idField.replace(/\[\]$/, '').split('.').pop() || 'id';
+}
+
+/** The id as the body carries it: "id[]" sends a one-element array (expense.fyi: `DELETE { id: [id] }`). */
+export function idValue<T>(idField: string, v: T): T | T[] {
+  return idField.endsWith('[]') ? [v] : v;
+}
+
+/**
+ * Statuses that mean the server refused the actor (or accepted and ignored the request). Anything
+ * else that is not 2xx (400, 422, 5xx, ...) says the request itself was not understood, so an
+ * unchanged record proves nothing: inconclusive, never "denied as expected".
+ */
+function refusalOrIgnored(status: number): boolean {
+  return is2xx(status) || status === 401 || status === 403 || status === 404 || status === 405 || status === 409 || status === 410;
 }
 
 /** Put `inner` under the body id field's parent path: wrapBody('json.id', {id: 1}) -> {json: {id: 1}}. */
 export function wrapBody(idField: string, inner: Record<string, unknown>): Record<string, unknown> {
-  const parents = idField.split('.').slice(0, -1);
+  const parents = idField.replace(/\[\]$/, '').split('.').slice(0, -1);
   return parents.reduceRight<Record<string, unknown>>((acc, k) => ({ [k]: acc }), inner);
 }
 
@@ -1292,7 +1306,7 @@ export async function runAuthz(input: AuthzEngineInput, http: HttpFn): Promise<A
     const field = PROBE_FIELDS.find((f) => f !== idField && typeof rec[f] === 'string') ?? Object.keys(rec).find((k) => k !== idField && typeof rec[k] === 'string' && !/id$/i.test(k) && !PRIV_ROLE_KEY.test(k) && !OWNER_KEY.test(k) && !TENANT_KEY.test(k));
     if (!field) return record(c, 'untested', 'the record has no text field that can be changed harmlessly');
     const marker = `deployready-probe-${randomBytes(4).toString('hex')}`;
-    const body = wrapBody(idPath, c.route.method === 'PUT' ? { ...rec, [idField]: rec[idField] ?? id, [field]: marker } : { [idField]: bodyIdValue(rec, idField, id), [field]: marker });
+    const body = wrapBody(idPath, c.route.method === 'PUT' ? { ...rec, [idField]: idValue(idPath, rec[idField] ?? id), [field]: marker } : { [idField]: idValue(idPath, bodyIdValue(rec, idField, id)), [field]: marker });
     const spec: Spec = { ...c.spec, body };
     const w = await send(c.actor, spec);
     const after = await readOwned(c, o, id);
@@ -1300,7 +1314,7 @@ export async function runAuthz(input: AuthzEngineInput, http: HttpFn): Promise<A
     if (after.state === 'present' && after.rec[field] === marker) {
       // Best effort: put the owner's value back (the owner may change its own record).
       try {
-        await send(o, { ...c.spec, body: wrapBody(idPath, c.route.method === 'PUT' ? rec : { [idField]: bodyIdValue(rec, idField, id), [field]: rec[field] }) });
+        await send(o, { ...c.spec, body: wrapBody(idPath, c.route.method === 'PUT' ? { ...rec, [idField]: idValue(idPath, rec[idField] ?? id) } : { [idField]: idValue(idPath, bodyIdValue(rec, idField, id)), [field]: rec[field] }) });
       } catch {
         /* budget or error: the environment is disposable */
       }
@@ -1311,6 +1325,7 @@ export async function runAuthz(input: AuthzEngineInput, http: HttpFn): Promise<A
     }
     if (after.state === 'absent') return record(cc, 'inconclusive', `HTTP ${w.status}; afterwards the owner no longer finds record ${id} (an update request should not remove it)`);
     if (after.state === 'error') return record(cc, 'inconclusive', `the owner could not read its record afterwards (HTTP ${after.status})`);
+    if (!refusalOrIgnored(w.status)) return record(cc, 'inconclusive', `HTTP ${w.status}: the server did not accept the request at all, so the unchanged "${field}" proves nothing. Check the body shape (idField "${idPath}"; "id[]" sends an array) against what the app expects.`);
     return record(cc, 'denied-as-expected', `HTTP ${w.status}; ${o.name}'s "${field}" is unchanged when read back.`);
   }
 
@@ -1339,7 +1354,7 @@ export async function runAuthz(input: AuthzEngineInput, http: HttpFn): Promise<A
     const control = await readOwned(c, o, id);
     if (control.state !== 'present') return record(c, 'inconclusive', `the owner could not read the record it just created (HTTP ${control.status})`);
     // 2. The actor names that id in the body.
-    const spec: Spec = { ...c.spec, body: wrapBody(idPath, { [idField]: bodyIdValue(control.rec, idField, id) }) };
+    const spec: Spec = { ...c.spec, body: wrapBody(idPath, { [idField]: idValue(idPath, bodyIdValue(control.rec, idField, id)) }) };
     const cc = { ...c, spec };
     const d = await send(c.actor, spec);
     const after = await readOwned(c, o, id);
@@ -1350,12 +1365,18 @@ export async function runAuthz(input: AuthzEngineInput, http: HttpFn): Promise<A
       }, ` The record was deleted; the record id was taken from the request body ("${idPath}").`);
     }
     // Clean up the test record (best effort; the owner may delete its own record).
-    try {
-      if (after.state === 'present') await send(o, spec);
-    } catch {
-      /* budget or error: the environment is disposable */
+    // A record that could not be removed is said (never left behind silently).
+    let leftover = '';
+    if (after.state === 'present') {
+      try {
+        const clean = await send(o, spec);
+        if (!is2xx(clean.status)) leftover = ` The test record ${id} could not be removed by its owner (HTTP ${clean.status}); delete it by hand.`;
+      } catch {
+        leftover = ` The test record ${id} was not removed (request budget or error); delete it by hand.`;
+      }
     }
-    if (after.state === 'present') return record(cc, 'denied-as-expected', `HTTP ${d.status}; the record still exists for its owner.`);
+    if (after.state === 'present' && !refusalOrIgnored(d.status)) return record(cc, 'inconclusive', `HTTP ${d.status}: the server did not accept the delete request at all, so the surviving record proves nothing. Check the body shape (idField "${idPath}"; "id[]" sends an array) against what the app expects.${leftover}`);
+    if (after.state === 'present') return record(cc, 'denied-as-expected', `HTTP ${d.status}; the record still exists for its owner.${leftover}`);
     return record(cc, 'inconclusive', `HTTP ${d.status}; the owner then could not read its records (HTTP ${after.status})`);
   }
 

@@ -12,6 +12,9 @@
  *   GET    /api/chats               the caller's own chats
  *   POST   /api/chats/delete        { chatId }            delete
  *
+ * `arrayDeleteIds: true` makes DELETE /api/expenses read `{ id: [id] }` like
+ * expense.fyi (Prisma `where: { id: id[0] }`) and answer 500 to a plain id.
+ *
  * `vulnerable: true` drops the owner check on the writes only (reads stay
  * scoped), so any finding is a write-type IDOR and nothing else.
  */
@@ -34,7 +37,7 @@ export interface BodyIdApp {
   close: () => Promise<void>;
 }
 
-export async function startBodyIdApp(opts: { vulnerable: boolean }): Promise<BodyIdApp> {
+export async function startBodyIdApp(opts: { vulnerable: boolean; arrayDeleteIds?: boolean }): Promise<BodyIdApp> {
   const expenses = new Map<string, Row>([
     ['e_alice', { id: 'e_alice', owner: 'alice', note: 'alice lunch receipt', amount: 12 }],
     ['e_bob', { id: 'e_bob', owner: 'bob', note: 'bob private hotel bill', amount: 480 }],
@@ -78,7 +81,8 @@ export async function startBodyIdApp(opts: { vulnerable: boolean }): Promise<Bod
           expenses.set(id, { id, owner: user, note: String(body.note ?? ''), amount: Number(body.amount ?? 0) });
           return send(201, { id });
         }
-        const row = expenses.get(String(body.id));
+        if (m === 'DELETE' && opts.arrayDeleteIds && !Array.isArray(body.id)) return send(500, { error: 'Internal Server Error' });
+        const row = expenses.get(String(m === 'DELETE' && opts.arrayDeleteIds ? (body.id as unknown[])[0] : body.id));
         if (!mayWrite(row)) return send(404, { error: 'not found' });
         if (m === 'PUT') {
           expenses.set(row!.id, { ...row!, note: String(body.note ?? row!.note), amount: Number(body.amount ?? row!.amount) });

@@ -112,7 +112,7 @@ Only fields that already exist on the record are tried, and a value counts only 
 
 ### Writes with the record id in the body
 
-Many apps never put the record id in the URL: `PUT /api/expenses` with `{ "id": "e_42", "note": "…" }`, `POST /api/chats/delete` with `{ "chatId": "…" }`, or a tRPC mutation `POST /api/trpc/session.rename` with `{ "json": { "id": "…" } }`. Declare such a route with `idField` (default `id`; a dotted path such as `json.id` puts the fields under that object) and, when the method does not say it, `op` (`"update"` or `"delete"`; a path ending in delete/remove/destroy is a delete):
+Many apps never put the record id in the URL: `PUT /api/expenses` with `{ "id": "e_42", "note": "…" }`, `POST /api/chats/delete` with `{ "chatId": "…" }`, or a tRPC mutation `POST /api/trpc/session.rename` with `{ "json": { "id": "…" } }`. Declare such a route with `idField` (default `id`; a dotted path such as `json.id` puts the fields under that object; a trailing `[]`, as in `id[]`, sends the id as a one-element array, for handlers that read `{ "id": ["…"] }`) and, when the method does not say it, `op` (`"update"` or `"delete"`; a path ending in delete/remove/destroy is a delete):
 
 ```json
 { "route": "POST /api/chats/delete", "idField": "chatId", "op": "delete" }
@@ -126,7 +126,7 @@ A `PUT`, `PATCH` or `DELETE` collection route is a body-id write without `idFiel
 2. On top of that, the target must be **loopback** (`127.0.0.1`, `::1`, `localhost`). An owned remote host (`--i-own-this-target`) is not enough for body-id writes: the cell is `untested` with that reason. Run the app locally against a disposable database.
 3. An update targets only the owner's **declared** record (`objects.<resource>.<idField>` or `.id`); ids are never guessed or enumerated. One text field is set to a random `deployready-probe-…` marker, and when the change went through the owner writes the original value back.
 4. A delete never targets an existing record. The owner first creates a fresh record (the resource `body`, or a copy of its declared record without ids, owner, tenant, role and timestamp fields), confirms it can read it, and only that record's id is sent by the other identity. If it survived, the owner deletes it again.
-5. A write is reported only when the owner's **read-back** (the item GET route, or the owner's list route) shows the change or the deletion. A `200 OK` alone proves nothing. With no route to read back, the cell is `untested`.
+5. A write is reported only when the owner's **read-back** (the item GET route, or the owner's list route) shows the change or the deletion. A `200 OK` alone proves nothing. With no route to read back, the cell is `untested`. A refusal is only a 2xx that changed nothing or a 401/403/404/405/409/410; a 400, 422 or 5xx means the app did not understand the request (often the body shape: check `idField`), so the cell is `inconclusive`, never "denied as expected". A test record the owner could not delete again is named in the cell's reason.
 6. `passive`, `read-only` (the default) and `controlled-active` never send these requests; `--dry-run` shows them in the plan without sending anything.
 
 ## 5. Verdicts

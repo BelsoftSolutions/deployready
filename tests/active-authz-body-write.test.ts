@@ -162,3 +162,53 @@ describe('write-type IDOR helpers', () => {
     expect(out.note).toMatch(/^deployready-test-/);
   });
 });
+
+describe('write-type IDOR (id in the body): a request the app did not understand is never "denied"', () => {
+  async function runCfg(app: BodyIdApp, cfg: Record<string, unknown>) {
+    return runAuthz(await input('stateful', app.baseUrl, cfg), createActiveHttpAdapter({ baseUrl: app.baseUrl, maxRequests: 2000 }));
+  }
+  const arrayCfg = () => {
+    const cfg = bodyIdActiveConfig() as { policy: { resources: { routes: unknown[] }[] } };
+    cfg.policy.resources[0]!.routes = ['GET /api/expenses', 'POST /api/expenses', 'PUT /api/expenses', { route: 'DELETE /api/expenses', idField: 'id[]' }];
+    return cfg as unknown as Record<string, unknown>;
+  };
+
+  it('a 500 for the wrong body shape is inconclusive (not a false "safe"), and the left-over test record is named', async () => {
+    const app = await startBodyIdApp({ vulnerable: true, arrayDeleteIds: true });
+    try {
+      const { matrix } = await runCfg(app, bodyIdActiveConfig());
+      const del = matrix.cells.filter((c) => c.route === 'DELETE /api/expenses' && c.identity !== 'anonymous');
+      expect(del.length).toBe(2);
+      for (const c of del) {
+        expect(c.verdict).toBe('inconclusive');
+        expect(c.reason).toMatch(/HTTP 500: the server did not accept the delete request.*"id\[\]" sends an array/);
+        expect(c.reason).toMatch(/could not be removed by its owner \(HTTP 500\); delete it by hand/);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('idField "id[]" sends the id as an array: the cross-user delete is caught, and a scoped app is denied', async () => {
+    const vuln = await startBodyIdApp({ vulnerable: true, arrayDeleteIds: true });
+    try {
+      const { matrix } = await runCfg(vuln, arrayCfg());
+      const del = matrix.cells.filter((c) => c.route === 'DELETE /api/expenses' && c.identity !== 'anonymous');
+      expect(del.map((c) => c.verdict)).toEqual(['violation', 'violation']);
+      expect(vuln.requests.filter((r) => r.method === 'DELETE').every((r) => Array.isArray((r.body as { id?: unknown }).id))).toBe(true);
+      expect(vuln.expenses.has('e_alice') && vuln.expenses.has('e_bob')).toBe(true);
+    } finally {
+      await vuln.close();
+    }
+    const safe = await startBodyIdApp({ vulnerable: false, arrayDeleteIds: true });
+    try {
+      const { matrix } = await runCfg(safe, arrayCfg());
+      const del = matrix.cells.filter((c) => c.route === 'DELETE /api/expenses' && c.identity !== 'anonymous');
+      expect(del.map((c) => c.verdict)).toEqual(['denied-as-expected', 'denied-as-expected']);
+      // The owner's cleanup used the same array shape, so no test record is left behind.
+      expect([...safe.expenses.keys()].sort()).toEqual(['e_alice', 'e_bob']);
+    } finally {
+      await safe.close();
+    }
+  });
+});
