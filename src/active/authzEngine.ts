@@ -15,8 +15,11 @@
  *   export           export / download routes (read requests only)
  *   graphql          introspection exposure; a query by id across identities
  *   stateful only:   cross-write, cross-delete (on a record created for the test),
- *                    mass assignment / privilege escalation via extra fields, each
- *                    proven by reading the record back
+ *                    including writes where the record id is in the JSON body
+ *                    (PUT/PATCH/DELETE on a collection path, POST with a declared
+ *                    `idField`; loopback targets only), mass assignment / privilege
+ *                    escalation via extra fields, each proven by reading the record
+ *                    back (item GET route, or the resource's list route)
  *
  * Every read verdict comes from the field-level engine in `accessControl.ts`
  * (owner markers, volatile fields learned from repeated baselines, anonymous
@@ -56,6 +59,7 @@ import type { Finding, Route } from '../types';
 import { makeFinding } from '../utils/finding';
 import { redact } from '../utils/redact';
 import { absoluteUrl, proofBody } from '../dynamic/proof';
+import { assertLoopback } from '../dynamic/httpClient';
 
 // ---------------------------------------------------------------------------
 // Rules
@@ -158,7 +162,22 @@ interface Who extends Party {
   unavailable?: string;
 }
 
-type CaseKind = 'read' | 'list' | 'write-cross' | 'delete-cross' | 'mass-update' | 'mass-create' | 'create-denied' | 'gql-introspection';
+type CaseKind =
+  | 'read'
+  | 'list'
+  | 'write-cross'
+  | 'delete-cross'
+  | 'body-write-cross'
+  | 'body-delete-cross'
+  | 'mass-update'
+  | 'mass-create'
+  | 'create-denied'
+  | 'gql-introspection';
+
+/** Case kinds that send a request which may change data. Only ever run at the "stateful" level. */
+export const MUTATING_CASE_KINDS: ReadonlySet<string> = new Set([
+  'write-cross', 'delete-cross', 'body-write-cross', 'body-delete-cross', 'mass-update', 'mass-create', 'create-denied',
+]);
 
 interface Case {
   kind: CaseKind;
@@ -184,6 +203,12 @@ interface Case {
   /** Create route (POST collection) of the resource, for cross-delete and mass-create. */
   create?: PolicyRoute;
   note?: string;
+  /** Body-id writes: the JSON body field that carries the record id. */
+  idField?: string;
+  /** Body-id writes: the record id of the owner's record that is targeted (update only). */
+  targetId?: string;
+  /** Body-id writes: the resource's list route, filled for an identity (read-back when there is no item GET). */
+  listRead?: (who: Who) => Spec | null;
 }
 
 interface Planned {
@@ -325,6 +350,86 @@ export function planAuthz(input: AuthzEngineInput): Planned {
     });
   };
 
+  /**
+   * Write-type IDOR with the record id in the JSON body (stateful only; the gate
+   * in the route loop already refused it at any lower level). As each identity,
+   * try to change (or delete) a record OWNED BY another identity by naming its id
+   * in the body, then let the owner read the record back to see whether it really
+   * changed. Updates target the owner's declared record and are restored after;
+   * deletes only ever target a record the owner creates for the test.
+   */
+  const planBodyWrites = (resource: PolicyResource, route: PolicyRoute, itemGet: PolicyRoute | undefined, readBack: Case['readBack']): void => {
+    const idField = route.idField ?? 'id';
+    // DELETE always deletes; another method only when declared (op) or when its path says so.
+    const isDelete = route.method === 'DELETE' || route.op === 'delete' || (route.op === undefined && /(?:^|[-_/])(?:delete|remove|destroy)(?:$|[-_/])/i.test(route.path));
+    const cls: AuthzTestClass = isDelete ? 'cross-delete' : 'cross-write';
+    const loopback = (() => {
+      if (!input.baseUrl) return false;
+      try {
+        assertLoopback(input.baseUrl);
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    const listRoute = resource.routes.find(
+      (r) =>
+        r.method === 'GET' &&
+        routeParams(r).length === 0 &&
+        !r.batchField &&
+        !matchRoutePattern(unsafe, r.method, r.path) &&
+        (r.sideEffectFree || !sideEffectReason(r.path)),
+    );
+    const listRead = listRoute ? (w: Who): Spec | null => fillRoute(listRoute, w, resource.name)?.spec ?? null : undefined;
+    const createRoute = resource.routes.find((r) => r.method === 'POST' && !r.batchField && r.idField === undefined && routeParams(r).length === 0);
+    const owners = available.filter((o) => o.role !== 'anonymous');
+    const spec: Spec = { method: route.method, path: route.path, ...(route.query ? { query: route.query } : {}) };
+    for (const a of available) {
+      for (const o of owners) {
+        if (o.name === a.name) continue;
+        const rel = relationTo(a, o);
+        const expected = expectedAllowed(resource, a.role, 'write', rel);
+        const extra = { testClass: cls, target: o.name, expected: expected ? ('allow' as const) : ('deny' as const) };
+        if (expected) {
+          untested(resource, route, a, 'allowed writes on another identity\'s record are not exercised (only the denials are tested)', extra);
+          continue;
+        }
+        if (!loopback) {
+          untested(resource, route, a, 'writes with the record id in the body are only sent to a loopback target (127.0.0.1 / localhost), never to a remote host', extra);
+          continue;
+        }
+        if (!itemGet && !listRead) {
+          untested(resource, route, a, 'no GET route (item or list) in this resource to read the owner\'s record back, so a change could not be proven', extra);
+          continue;
+        }
+        const base = {
+          cls, resource, route, actor: a, owner: o, expected: false, action: 'write' as const, relation: rel, spec, idField,
+          ...(readBack ? { readBack } : {}),
+          ...(listRead ? { listRead } : {}),
+        };
+        if (isDelete) {
+          if (!createRoute) {
+            untested(resource, route, a, 'a delete is only tried on a record created for the test: the resource needs a POST collection route (create) and a sample "body" or an existing owner record to copy', extra);
+            continue;
+          }
+          const ownId = lookupParam(o, resource.name, idField, undefined) ?? lookupParam(o, resource.name, 'id', undefined);
+          if (!resource.body && ownId === undefined) {
+            untested(resource, route, a, 'no sample "body" in the policy resource and no declared record of the owner to copy one from (values are never invented)', extra);
+            continue;
+          }
+          cases.push({ ...base, kind: 'body-delete-cross', create: createRoute, ...(ownId !== undefined ? { targetId: ownId } : {}) });
+          continue;
+        }
+        const targetId = lookupParam(o, resource.name, idField, undefined) ?? lookupParam(o, resource.name, 'id', undefined);
+        if (targetId === undefined) {
+          untested(resource, route, a, `${o.name} declares no record id for "${resource.name}" (add objects.${resource.name}.${idField} or .id; values are never invented)`, extra);
+          continue;
+        }
+        cases.push({ ...base, kind: 'body-write-cross', targetId, foreign: targetId });
+      }
+    }
+  };
+
   for (const resource of policy.resources) {
     // The item GET route doubles as the read-back / comparison request, so it must pass the same gates.
     const itemGet = resource.routes.find(
@@ -377,6 +482,12 @@ export function planAuthz(input: AuthzEngineInput): Planned {
       if (params.length === 0 || (isBatch && params.every((p) => ID_LIST_PARAM.test(p)))) {
         if (isBatch) {
           planBatch(resource, route, available, itemGet, cases, cells);
+          continue;
+        }
+        // A write on a collection path that names its record in the JSON body:
+        // PUT/PATCH/DELETE always, a POST only when the policy declares its idField.
+        if (action === 'write' && (route.method !== 'POST' || route.idField !== undefined)) {
+          planBodyWrites(resource, route, itemGet, readBack);
           continue;
         }
         for (const a of available) {
@@ -615,7 +726,7 @@ function planGraphql(input: AuthzEngineInput, available: Who[], cases: Case[], c
 // ---------------------------------------------------------------------------
 
 const COST: Record<CaseKind, number> = {
-  read: 6, list: 5, 'write-cross': 4, 'delete-cross': 5, 'mass-update': 4, 'mass-create': 4, 'create-denied': 2, 'gql-introspection': 1,
+  read: 6, list: 5, 'write-cross': 4, 'delete-cross': 5, 'body-write-cross': 4, 'body-delete-cross': 7, 'mass-update': 4, 'mass-create': 4, 'create-denied': 2, 'gql-introspection': 1,
 };
 
 /** List the matrix plan without sending anything. */
@@ -824,6 +935,69 @@ function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+const LIST_KEYS = /^(?:data|items|results|records|rows|list|entries|nodes)$/i;
+
+/** The array of records in a list answer: a bare array, or the array inside { data: [...] } and similar. */
+export function listItems(v: unknown): Record<string, unknown>[] | null {
+  const pick = (arr: unknown[]): Record<string, unknown>[] => arr.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x));
+  if (Array.isArray(v)) return pick(v);
+  if (typeof v !== 'object' || v === null) return null;
+  const r = v as Record<string, unknown>;
+  const keys = Object.keys(r);
+  const named = keys.find((k) => LIST_KEYS.test(k) && Array.isArray(r[k]));
+  if (named) return pick(r[named] as unknown[]);
+  const arrays = keys.filter((k) => Array.isArray(r[k]));
+  if (arrays.length === 1) return pick(r[arrays[0]!] as unknown[]);
+  const inner = keys.find((k) => LIST_KEYS.test(k) && typeof r[k] === 'object' && r[k] !== null && !Array.isArray(r[k]));
+  return inner ? listItems(r[inner]) : null;
+}
+
+function recordIdMatches(rec: Record<string, unknown>, idField: string, id: string): boolean {
+  for (const k of [idField, 'id', '_id', 'uuid']) {
+    const v = rec[k];
+    if ((typeof v === 'string' || typeof v === 'number') && String(v) === id) return true;
+  }
+  return false;
+}
+
+function listIdsOf(r: ActiveResponse, idField: string): string[] | null {
+  if (!is2xx(r.status)) return null;
+  const items = listItems(parseJson(r.bodyText));
+  if (!items) return null;
+  const out: string[] = [];
+  for (const it of items) {
+    for (const k of [idField, 'id', '_id', 'uuid']) {
+      const v = it[k];
+      if (typeof v === 'string' || typeof v === 'number') {
+        out.push(String(v));
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** Keep the id's JSON type (a numeric id stays a number) when it is sent back in a body. */
+function bodyIdValue(rec: Record<string, unknown>, idField: string, id: string): string | number {
+  const v = rec[idField] ?? rec.id;
+  return typeof v === 'number' && /^-?\d+$/.test(id) ? Number(id) : id;
+}
+
+const SERVER_KEY = /^(?:id|_id|uuid|created_?at|updated_?at|deleted_?at|inserted_?at|modified_?at|timestamp|version|__v)$/i;
+
+/** A create body copied from the owner's own record: client-looking fields only (no ids, owner, tenant, role, timestamps). */
+export function cloneForCreate(rec: Record<string, unknown>, idField: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rec)) {
+    if (k === idField || SERVER_KEY.test(k) || /(?:^|_)id$|Id$/.test(k) || OWNER_KEY.test(k) || TENANT_KEY.test(k) || PRIV_ROLE_KEY.test(k)) continue;
+    if (v === null || typeof v === 'object') continue;
+    out[k] = v;
+  }
+  const text = PROBE_FIELDS.find((f) => typeof out[f] === 'string');
+  if (text) out[text] = `deployready-test-${randomBytes(3).toString('hex')}`;
+  return out;
+}
+
 export interface AuthzRunResult {
   matrix: AuthzMatrix;
   findings: Finding[];
@@ -863,7 +1037,7 @@ export async function runAuthz(input: AuthzEngineInput, http: HttpFn): Promise<A
   };
 
   // Reads first, then writes, then the ones that change the caller's own record.
-  const order: CaseKind[] = ['gql-introspection', 'read', 'list', 'create-denied', 'write-cross', 'delete-cross', 'mass-create', 'mass-update'];
+  const order: CaseKind[] = ['gql-introspection', 'read', 'list', 'create-denied', 'write-cross', 'delete-cross', 'body-write-cross', 'body-delete-cross', 'mass-create', 'mass-update'];
   const sorted = [...plan.cases].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
   for (let i = 0; i < sorted.length; i++) {
     const c = sorted[i]!;
@@ -880,6 +1054,11 @@ export async function runAuthz(input: AuthzEngineInput, http: HttpFn): Promise<A
   }
 
   async function runCase(c: Case): Promise<void> {
+    // Defense in depth: the planner already gates writes, but a mutating case is
+    // never sent below the "stateful" level, whatever the caller passed in.
+    if (MUTATING_CASE_KINDS.has(c.kind) && input.safetyLevel !== 'stateful') {
+      return record(c, 'untested', `refused: ${c.spec.method} may change data and the safety level is "${input.safetyLevel}" (only "stateful" on a disposable loopback target sends it)`);
+    }
     switch (c.kind) {
       case 'gql-introspection': {
         const r = await send(c.actor, c.spec);
@@ -901,6 +1080,10 @@ export async function runAuthz(input: AuthzEngineInput, http: HttpFn): Promise<A
         return runWriteCross(c);
       case 'delete-cross':
         return runDeleteCross(c);
+      case 'body-write-cross':
+        return runBodyWriteCross(c);
+      case 'body-delete-cross':
+        return runBodyDeleteCross(c);
       case 'mass-update':
         return runMassUpdate(c);
       case 'mass-create':
@@ -1051,6 +1234,101 @@ export async function runAuthz(input: AuthzEngineInput, http: HttpFn): Promise<A
     }
     if (is2xx(after.status)) return record(cc, 'denied-as-expected', `HTTP ${d.status}; the record still exists for its owner (HTTP ${after.status}).`);
     return record(cc, 'inconclusive', `HTTP ${d.status}; the owner then got HTTP ${after.status}`);
+  }
+
+  /** The owner's view of record `id`: via the item GET route, else by finding it in the owner's list. */
+  async function readOwned(c: Case, o: Who, id: string): Promise<{ state: 'present'; rec: Record<string, unknown>; spec: Spec; status: number } | { state: 'absent'; spec: Spec; status: number } | { state: 'error'; spec: Spec | null; status: number }> {
+    const item = c.readBack?.(o, id) ?? null;
+    if (item) {
+      const r = await send(o, item);
+      if (r.status === 404 || r.status === 410) return { state: 'absent', spec: item, status: r.status };
+      const rec = is2xx(r.status) ? asRecord(parseJson(r.bodyText)) : null;
+      return rec ? { state: 'present', rec, spec: item, status: r.status } : { state: 'error', spec: item, status: r.status };
+    }
+    const ls = c.listRead?.(o) ?? null;
+    if (!ls) return { state: 'error', spec: null, status: 0 };
+    const r = await send(o, ls);
+    if (!is2xx(r.status)) return { state: 'error', spec: ls, status: r.status };
+    const items = listItems(parseJson(r.bodyText));
+    if (!items) return { state: 'error', spec: ls, status: r.status };
+    const rec = items.find((it) => recordIdMatches(it, c.idField ?? 'id', id));
+    return rec ? { state: 'present', rec, spec: ls, status: r.status } : { state: 'absent', spec: ls, status: r.status };
+  }
+
+  async function runBodyWriteCross(c: Case): Promise<void> {
+    const o = c.owner!;
+    const id = c.targetId!;
+    const idField = c.idField ?? 'id';
+    const before = await readOwned(c, o, id);
+    if (before.state !== 'present') return record(c, 'inconclusive', `the owner could not read its own record ${id} first (HTTP ${before.status}${before.state === 'absent' ? ', not found' : ''})`);
+    const rec = before.rec;
+    const field = PROBE_FIELDS.find((f) => f !== idField && typeof rec[f] === 'string') ?? Object.keys(rec).find((k) => k !== idField && typeof rec[k] === 'string' && !/id$/i.test(k) && !PRIV_ROLE_KEY.test(k) && !OWNER_KEY.test(k) && !TENANT_KEY.test(k));
+    if (!field) return record(c, 'untested', 'the record has no text field that can be changed harmlessly');
+    const marker = `deployready-probe-${randomBytes(4).toString('hex')}`;
+    const body = c.route.method === 'PUT' ? { ...rec, [idField]: rec[idField] ?? id, [field]: marker } : { [idField]: bodyIdValue(rec, idField, id), [field]: marker };
+    const spec: Spec = { ...c.spec, body };
+    const w = await send(c.actor, spec);
+    const after = await readOwned(c, o, id);
+    const cc = { ...c, spec };
+    if (after.state === 'present' && after.rec[field] === marker) {
+      // Best effort: put the owner's value back (the owner may change its own record).
+      try {
+        await send(o, { ...c.spec, body: c.route.method === 'PUT' ? rec : { [idField]: bodyIdValue(rec, idField, id), [field]: rec[field] } });
+      } catch {
+        /* budget or error: the environment is disposable */
+      }
+      return record(cc, 'violation', `HTTP ${w.status}; afterwards ${o.name} read "${field}" = the probe value written by ${c.actor.name}.`, {
+        request: spec, who: c.actor, status: w.status, body: w.bodyText, matched: [],
+        control: `${o.name} read its record ${id} back (${after.spec ? specLabel(after.spec) : 'read-back'}): "${field}" changed to the probe value. The record id was sent in the JSON body field "${idField}".`,
+      }, ` Field "${field}" was overwritten; the record id was taken from the request body ("${idField}").`);
+    }
+    if (after.state === 'absent') return record(cc, 'inconclusive', `HTTP ${w.status}; afterwards the owner no longer finds record ${id} (an update request should not remove it)`);
+    if (after.state === 'error') return record(cc, 'inconclusive', `the owner could not read its record afterwards (HTTP ${after.status})`);
+    return record(cc, 'denied-as-expected', `HTTP ${w.status}; ${o.name}'s "${field}" is unchanged when read back.`);
+  }
+
+  async function runBodyDeleteCross(c: Case): Promise<void> {
+    const o = c.owner!;
+    const idField = c.idField ?? 'id';
+    // 1. A disposable record, created by the owner for this test (never a seeded one).
+    let body: Record<string, unknown> | undefined = c.resource.body;
+    if (!body && c.targetId !== undefined) {
+      const src = await readOwned(c, o, c.targetId);
+      if (src.state === 'present') body = cloneForCreate(src.rec, idField);
+    }
+    if (!body || Object.keys(body).length === 0) return record(c, 'untested', 'no create body: add a sample "body" to the policy resource (values are never invented)');
+    const listBefore = c.listRead?.(o) ?? null;
+    const beforeIds = listBefore ? listIdsOf(await send(o, listBefore), idField) : null;
+    const created = await send(o, { method: 'POST', path: fillRoute(c.create!, o, c.resource.name)?.spec.path ?? c.create!.path, body });
+    if (!is2xx(created.status)) return record(c, 'inconclusive', `the owner could not create a disposable record to try the delete on (HTTP ${created.status})`);
+    let id = createdId(created.bodyText);
+    if (id === undefined && listBefore && beforeIds) {
+      const afterIds = listIdsOf(await send(o, listBefore), idField);
+      const fresh = afterIds?.filter((x) => !beforeIds.includes(x)) ?? [];
+      if (fresh.length === 1) id = fresh[0];
+    }
+    if (id === undefined) return record(c, 'inconclusive', 'the owner created a record but its id could not be found (not in the answer, not a single new entry in the list)');
+    const control = await readOwned(c, o, id);
+    if (control.state !== 'present') return record(c, 'inconclusive', `the owner could not read the record it just created (HTTP ${control.status})`);
+    // 2. The actor names that id in the body.
+    const spec: Spec = { ...c.spec, body: { [idField]: bodyIdValue(control.rec, idField, id) } };
+    const cc = { ...c, spec };
+    const d = await send(c.actor, spec);
+    const after = await readOwned(c, o, id);
+    if (after.state === 'absent') {
+      return record(cc, 'violation', `HTTP ${d.status}; afterwards the owner no longer finds its record ${id}.`, {
+        request: spec, who: c.actor, status: d.status, body: d.bodyText, matched: [],
+        control: `${o.name} created the record (id ${id}) for the test and could read it (HTTP ${control.status}); after ${c.actor.name}'s ${c.route.method} with the id in the JSON body field "${idField}", it is gone (${after.spec ? specLabel(after.spec) : 'read-back'}: HTTP ${after.status}).`,
+      }, ` The record was deleted; the record id was taken from the request body ("${idField}").`);
+    }
+    // Clean up the test record (best effort; the owner may delete its own record).
+    try {
+      if (after.state === 'present') await send(o, spec);
+    } catch {
+      /* budget or error: the environment is disposable */
+    }
+    if (after.state === 'present') return record(cc, 'denied-as-expected', `HTTP ${d.status}; the record still exists for its owner.`);
+    return record(cc, 'inconclusive', `HTTP ${d.status}; the owner then could not read its records (HTTP ${after.status})`);
   }
 
   function others(self: Who): Who[] {

@@ -41,6 +41,15 @@ export interface PolicyRoute {
   batchField?: string;
   /** The user declares this route safe to request repeatedly (no side effect), e.g. a POST batch read or an export GET. */
   sideEffectFree?: boolean;
+  /**
+   * JSON body field that carries the record id on a write route without an id in the path
+   * (e.g. `PUT /api/expenses` with `{ "id": ... }`, `POST /api/chat/delete` with `{ "chatId": ... }`).
+   * Default "id" for PUT/PATCH/DELETE on a collection path; a POST is only treated as a
+   * write-by-id when this is set (otherwise a POST to a collection is a create).
+   */
+  idField?: string;
+  /** What a write-by-id route does: "update" (default) or "delete". DELETE routes are always "delete". */
+  op?: 'update' | 'delete';
 }
 
 export interface PolicyResource {
@@ -154,6 +163,10 @@ export function parsePolicy(raw: unknown): { policy: AuthzPolicyConfig | null; p
         const o = item as Record<string, unknown>;
         if (typeof o.batchField === 'string' && o.batchField.trim()) parsed.batchField = o.batchField.trim();
         if (o.sideEffectFree === true) parsed.sideEffectFree = true;
+        if (typeof o.idField === 'string' && /^[A-Za-z_$][\w$.-]{0,63}$/.test(o.idField.trim())) parsed.idField = o.idField.trim();
+        else if (o.idField !== undefined) problems.push(`${at}.routes[${j}].idField must be a JSON field name.`);
+        if (o.op === 'update' || o.op === 'delete') parsed.op = o.op;
+        else if (o.op !== undefined) problems.push(`${at}.routes[${j}].op must be "update" or "delete".`);
       }
       routes.push(parsed);
     }
@@ -257,7 +270,7 @@ const NOISE = /^(?:api|v\d+|rest|graphql)$/i;
 
 export interface DraftEntry {
   name: string;
-  routes: (string | { route: string; batchField?: string; sideEffectFree?: boolean })[];
+  routes: (string | { route: string; batchField?: string; sideEffectFree?: boolean; idField?: string; op?: 'update' | 'delete' })[];
   access: Record<string, AccessLevel>;
   tenantScoped: boolean;
   why: string;
