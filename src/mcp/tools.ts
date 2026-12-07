@@ -26,6 +26,7 @@ import { redact, redactDeep } from '../utils/redact';
 import { contextFromReport, explainFinding } from '../analysis/explain';
 import type { ExplainContext } from '../analysis/explain';
 import { confinePath, realRoot } from './paths';
+import { rootHelp, unsafeRootReason } from './roots';
 import { supabaseCheck } from './supabase';
 import type { SupabaseCheckResult } from './supabase';
 
@@ -91,20 +92,44 @@ export const LIVE_DISABLED =
 
 export class DeployReadyTools {
   private readonly cache = new Map<string, CachedScan>();
-  /** Real path of the server root; every `path` argument must stay inside it. */
-  readonly root: string;
+  private _root: string;
+  /** Set once the root is known to be a project folder (not home, not a filesystem root). */
+  private rootSettled = false;
   readonly profile: Readonly<Required<McpProfile>>;
+
+  /** Real path of the server root; every `path` argument must stay inside it. */
+  get root(): string {
+    return this._root;
+  }
 
   /**
    * @param defaultPath the server root, used when a tool call omits `path` (the `mcp [path]` argument).
    * @param profile what the user enabled at start-up; read-only and static-only by default.
    */
   constructor(defaultPath: string = '.', profile: McpProfile = {}) {
-    this.root = realRoot(defaultPath);
+    this._root = realRoot(defaultPath);
+    this.rootSettled = unsafeRootReason(this._root) === undefined;
     this.profile = Object.freeze({ allowFixes: profile.allowFixes === true, allowLive: profile.allowLive === true });
   }
 
+  /** True when the server was started in a home folder or filesystem root and has no project yet. */
+  get needsRoot(): boolean {
+    return !this.rootSettled;
+  }
+
+  /**
+   * Called once by the server when it was started outside a project: adopt the client's workspace
+   * folder. Ignored once a project root is known, and for anything that is not a safe directory.
+   */
+  adoptRoot(dir: string | undefined): boolean {
+    if (this.rootSettled || !dir || unsafeRootReason(dir)) return false;
+    this._root = realRoot(dir);
+    this.rootSettled = true;
+    return true;
+  }
+
   private resolve(p?: string): string {
+    if (!this.rootSettled) throw new Error(rootHelp(this._root, unsafeRootReason(this._root) ?? 'not a project folder'));
     return confinePath(this.root, p);
   }
 
