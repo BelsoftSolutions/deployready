@@ -158,7 +158,7 @@ describe('Supabase test-user sessions (no login form)', () => {
     const root = tmp('dr-supa-');
     try {
       const { file } = await supabaseLogin({ root, name: 'alice', appUrl: 'http://127.0.0.1:3000', supabaseUrl: supa.url, anonKey: 'anon-key-123', email: 'alice@test.local', password: 'pw-alice-secret' });
-      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600); // POSIX modes only
       expect(loadSession(root, 'alice').origins[0]!.localStorage[0]!.name).toBe('sb-127-auth-token');
       expect(fs.readFileSync(path.join(root, '.gitignore'), 'utf8')).toMatch(/\.deployready\//);
       const err = await signInSupabaseUser({ supabaseUrl: supa.url, anonKey: 'anon-key-123', email: 'alice@test.local', password: 'wrong-pw-value' }).catch((e: Error) => e);
@@ -257,7 +257,7 @@ describe('magic-link login (real Chromium when available)', () => {
     try {
       const root = tmp('dr-ml-');
       const file = await magicLinkLogin({ root, name: 'alice', url: s.appUrl, link: `${s.idpUrl}/verify?token=good`, install: 'never', timeoutMs: 15_000 });
-      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600); // POSIX modes only
       const h = extractHeaders(loadSession(root, 'alice'), new URL(`${s.appUrl}/api/me`));
       expect(h.headers.Authorization).toBe(`Bearer ${ACCESS}`);
       expect(h.headers.Cookie).toMatch(/app-session=/);
