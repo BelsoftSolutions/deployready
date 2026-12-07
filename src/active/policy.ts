@@ -114,10 +114,19 @@ export function parseRouteSpec(text: string): PolicyRoute | null {
   return route;
 }
 
+/**
+ * A JSON query template, e.g. tRPC's `?input={"json":{"id":":id"}}`: each `":name"` string
+ * is replaced by the identity's value (JSON-encoded), the rest is sent as written.
+ */
+export const JSON_PLACEHOLDER = /"[:]([A-Za-z_][\w]{0,63})"/g;
+
 export function routeParams(r: Pick<PolicyRoute, 'path' | 'query'>): string[] {
   const out: string[] = [];
   for (const seg of r.path.split('/')) if (seg.startsWith(':')) out.push(seg.slice(1));
-  for (const v of Object.values(r.query ?? {})) if (v.startsWith(':')) out.push(v.slice(1));
+  for (const v of Object.values(r.query ?? {})) {
+    if (v.startsWith(':')) out.push(v.slice(1));
+    else for (const m of v.matchAll(JSON_PLACEHOLDER)) out.push(m[1]!);
+  }
   return out;
 }
 
@@ -267,6 +276,11 @@ const USERISH = /^(?:users?|accounts?|profiles?|members?|me|account|profile|sett
 const EXPORT_SEG = /(?:export|download|csv|xlsx|pdf|report|reports|attachment|attachments|files?)$/i;
 const BATCH_SEG = /^(?:batch|bulk|batch-get|batchget|bulk-get|many)$/i;
 const NOISE = /^(?:api|v\d+|rest|graphql)$/i;
+/** tRPC procedure parts that are login/session plumbing, not a resource (narrower than AUTH_FLOW: a "session" router is often app data). */
+const TRPC_AUTH = /^(?:auth|oauth|login|logout|signin|signout|signup|register|forgot|forgotpassword|resetpassword|verify|verifyemail|health|healthz|healthcheck)$/i;
+/** An input or query parameter that names a record: id, uuid, userId, chat_id, ... */
+const ID_LIKE = /^(?:id|_id|uuid|[a-z][A-Za-z0-9]*(?:Id|ID|Uuid)|[a-z][a-z0-9]*_(?:id|uuid))$/;
+const DELETE_NAME = /(?:^|[-_.])(?:delete|remove|destroy)|^(?:delete|remove|destroy)|(?:Delete|Remove|Destroy)/;
 
 export interface DraftEntry {
   name: string;
@@ -289,18 +303,67 @@ function resourceName(path: string): string {
   return (last ?? segs.pop() ?? 'root').toLowerCase();
 }
 
+/**
+ * The draft route for a tRPC procedure: a query with an id-like input is sent as
+ * `?input={"json":{"id":":id"}}` (no "json" wrapper without superjson); a mutation
+ * with an id-like input becomes a body-id write (`idField` "json.id" or "id").
+ */
+function trpcEntry(r: Route): DraftEntry['routes'][number] {
+  const t = r.trpc!;
+  const text = `${r.method} ${r.path}`;
+  if (t.kind === 'query') {
+    const ids = (t.input ?? []).filter((k) => ID_LIKE.test(k) || k === 'slug');
+    if (!ids.length) return text;
+    const inner = Object.fromEntries(ids.map((k) => [k, `:${k}`]));
+    return `${text}?input=${JSON.stringify(t.superjson ? { json: inner } : inner)}`;
+  }
+  // A mutation is a write on THIS record only when its input names the record itself:
+  // "id" (or uuid), or "<router>Id" (sessionId in the session router). A parent id
+  // (interviewId in candidate.create) is a create under a parent, not a body-id write.
+  const parts = t.procedure.split('.');
+  const proc = parts[parts.length - 1] ?? '';
+  if (/^(?:create|add|new|insert|bulk|import|upload|generate)/i.test(proc)) return text;
+  const routerName = (parts[parts.length - 2] ?? '').toLowerCase().replace(/s$/, '');
+  const input = t.input ?? [];
+  const own = input.find((k) => /^(?:id|_id|uuid)$/.test(k)) ?? (routerName ? input.find((k) => k.toLowerCase().replace(/_/g, '') === `${routerName}id`) : undefined);
+  if (!own) return text;
+  return { route: text, idField: `${t.superjson ? 'json.' : ''}${own}`, op: DELETE_NAME.test(proc) ? 'delete' : 'update' };
+}
+
 /** Draft a policy from discovered routes. Heuristic, for the user to review; never used while `draft` is true. */
 export function draftPolicy(routes: Route[]): PolicyDraft {
   const groups = new Map<string, { routes: Route[]; why: Set<string>; kind: 'admin' | 'user' | 'catalog' | 'owned' }>();
   const excluded: { route: string; why: string }[] = [];
   let graphqlEndpoint: string | undefined;
   const seen = new Set<string>();
+  // tRPC endpoints whose procedures were discovered: the catch-all handler itself is then not a resource.
+  const trpcEndpoints = new Set(routes.filter((r) => r.trpc).map((r) => r.path.slice(0, r.path.length - r.trpc!.procedure.length - 1)));
   for (const r of routes) {
     const method = r.method.toUpperCase();
     const path = normalizePattern(r.path);
     const key = `${method} ${path}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    if (r.trpc) {
+      const parts = r.trpc.procedure.split('.');
+      if (parts.some((p) => TRPC_AUTH.test(p))) {
+        excluded.push({ route: key, why: 'tRPC authentication procedure: not an authorization resource' });
+        continue;
+      }
+      const tname = (parts.length > 1 ? parts.slice(0, -1).join('-') : parts[0]!).toLowerCase();
+      const tkind = parts.some((s) => ADMIN_SEG.test(s)) || /admin/i.test(r.trpc.base ?? '') ? 'admin' : parts.slice(0, -1).some((s) => USERISH.test(s)) ? 'user' : 'owned';
+      const tg = groups.get(tname) ?? { routes: [], why: new Set<string>(), kind: tkind };
+      const trank = { admin: 3, user: 2, owned: 1, catalog: 0 } as const;
+      if (trank[tkind] > trank[tg.kind]) tg.kind = tkind;
+      tg.routes.push({ ...r, method, path });
+      groups.set(tname, tg);
+      continue;
+    }
+    const catchAll = [...trpcEndpoints].find((ep) => path.startsWith(`${ep}/`) && path.slice(ep.length + 1).split('/').every((s) => s.startsWith(':')));
+    if (catchAll) {
+      excluded.push({ route: key, why: `tRPC handler (${catchAll}): its procedures are listed one by one` });
+      continue;
+    }
     const segs = path.split('/').filter(Boolean);
     if (/(?:^|\/)graphql$/i.test(path)) {
       graphqlEndpoint ??= path;
@@ -352,7 +415,10 @@ export function draftPolicy(routes: Route[]): PolicyDraft {
             ? 'user/account/profile record → each user only their own'
             : 'record addressed by id or owned data → each user only their own (adjust if it is shared or public)';
     const entries: DraftEntry['routes'] = g.routes.map((r) => {
-      const text = `${r.method} ${r.path}`;
+      if (r.trpc) return trpcEntry(r);
+      const pathParams = new Set(routeParams({ path: r.path }));
+      const qp = (r.queryParams ?? []).filter((k) => ID_LIKE.test(k) && !pathParams.has(k));
+      const text = `${r.method} ${r.path}${qp.length ? `?${qp.map((k) => `${k}=:${k}`).join('&')}` : ''}`;
       const last = r.path.split('/').filter(Boolean).pop() ?? '';
       if (BATCH_SEG.test(last)) return { route: text, batchField: 'ids', sideEffectFree: false };
       if (r.method === 'GET' && /(?:^|[-_])(?:export|csv|xlsx)(?:$|[-_])/i.test(last)) return { route: text, sideEffectFree: false };

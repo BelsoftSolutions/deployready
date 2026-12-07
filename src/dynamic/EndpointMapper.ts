@@ -47,6 +47,10 @@ export class EndpointMapper {
         skip('non-GET route: the scanner never mutates data');
         continue;
       }
+      if (r.source === 'trpc') {
+        skip('tRPC procedure: tested by the active authorization test (policy), not the anonymous probe');
+        continue;
+      }
       const unusable = EndpointMapper.unrequestable(r.path);
       if (unusable) {
         skip(unusable);

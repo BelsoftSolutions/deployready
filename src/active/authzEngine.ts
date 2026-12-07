@@ -45,6 +45,7 @@ import {
   relationTo,
   routeMatches,
   routeParams,
+  JSON_PLACEHOLDER,
   type Action,
   type AuthzPolicyConfig,
   type Party,
@@ -284,7 +285,17 @@ function fillRoute(route: PolicyRoute, who: Who, resource: string, override: Rec
   for (const [k, raw] of Object.entries(route.query ?? {})) {
     query ??= {};
     if (!raw.startsWith(':')) {
-      query[k] = raw;
+      let missing = false;
+      query[k] = raw.replace(JSON_PLACEHOLDER, (_all, name: string) => {
+        const v = override[name] ?? lookupParam(who, resource, name, undefined);
+        if (v === undefined || v === '') {
+          missing = true;
+          return '""';
+        }
+        values[name] = v;
+        return JSON.stringify(v);
+      });
+      if (missing) return null;
       continue;
     }
     const name = raw.slice(1);
@@ -359,7 +370,7 @@ export function planAuthz(input: AuthzEngineInput): Planned {
    * deletes only ever target a record the owner creates for the test.
    */
   const planBodyWrites = (resource: PolicyResource, route: PolicyRoute, itemGet: PolicyRoute | undefined, readBack: Case['readBack']): void => {
-    const idField = route.idField ?? 'id';
+    const idField = idKey(route.idField ?? 'id');
     // DELETE always deletes; another method only when declared (op) or when its path says so.
     const isDelete = route.method === 'DELETE' || route.op === 'delete' || (route.op === undefined && /(?:^|[-_/])(?:delete|remove|destroy)(?:$|[-_/])/i.test(route.path));
     const cls: AuthzTestClass = isDelete ? 'cross-delete' : 'cross-write';
@@ -403,7 +414,7 @@ export function planAuthz(input: AuthzEngineInput): Planned {
           continue;
         }
         const base = {
-          cls, resource, route, actor: a, owner: o, expected: false, action: 'write' as const, relation: rel, spec, idField,
+          cls, resource, route, actor: a, owner: o, expected: false, action: 'write' as const, relation: rel, spec, idField: route.idField ?? 'id',
           ...(readBack ? { readBack } : {}),
           ...(listRead ? { listRead } : {}),
         };
@@ -804,11 +815,15 @@ function parseJson(text: string): unknown {
 
 function asRecord(v: unknown): Record<string, unknown> | null {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
-  const r = v as Record<string, unknown>;
-  // Unwrap a single { data: {...} } envelope.
-  const keys = Object.keys(r);
-  if (keys.length === 1 && typeof r[keys[0]!] === 'object' && r[keys[0]!] !== null && !Array.isArray(r[keys[0]!]) && /^(?:data|result|item|record)$/i.test(keys[0]!)) {
-    return r[keys[0]!] as Record<string, unknown>;
+  let r = v as Record<string, unknown>;
+  // Unwrap single-key envelopes: { data: {...} }, and tRPC's { result: { data: { json: {...} } } } (superjson).
+  for (let depth = 0; depth < 3; depth++) {
+    const keys = Object.keys(r);
+    if (keys.length === 1 && typeof r[keys[0]!] === 'object' && r[keys[0]!] !== null && !Array.isArray(r[keys[0]!]) && /^(?:data|result|item|record|json)$/i.test(keys[0]!)) {
+      r = r[keys[0]!] as Record<string, unknown>;
+      continue;
+    }
+    break;
   }
   return r;
 }
@@ -948,7 +963,7 @@ export function listItems(v: unknown): Record<string, unknown>[] | null {
   if (named) return pick(r[named] as unknown[]);
   const arrays = keys.filter((k) => Array.isArray(r[k]));
   if (arrays.length === 1) return pick(r[arrays[0]!] as unknown[]);
-  const inner = keys.find((k) => LIST_KEYS.test(k) && typeof r[k] === 'object' && r[k] !== null && !Array.isArray(r[k]));
+  const inner = keys.find((k) => (LIST_KEYS.test(k) || /^(?:result|json)$/i.test(k)) && typeof r[k] === 'object' && r[k] !== null && !Array.isArray(r[k]));
   return inner ? listItems(r[inner]) : null;
 }
 
@@ -975,6 +990,17 @@ function listIdsOf(r: ActiveResponse, idField: string): string[] | null {
     }
   }
   return out;
+}
+
+/** The record key of a body id field: "json.id" (tRPC + superjson) addresses the record's "id". */
+export function idKey(idField: string): string {
+  return idField.split('.').pop() || 'id';
+}
+
+/** Put `inner` under the body id field's parent path: wrapBody('json.id', {id: 1}) -> {json: {id: 1}}. */
+export function wrapBody(idField: string, inner: Record<string, unknown>): Record<string, unknown> {
+  const parents = idField.split('.').slice(0, -1);
+  return parents.reduceRight<Record<string, unknown>>((acc, k) => ({ [k]: acc }), inner);
 }
 
 /** Keep the id's JSON type (a numeric id stays a number) when it is sent back in a body. */
@@ -1251,21 +1277,22 @@ export async function runAuthz(input: AuthzEngineInput, http: HttpFn): Promise<A
     if (!is2xx(r.status)) return { state: 'error', spec: ls, status: r.status };
     const items = listItems(parseJson(r.bodyText));
     if (!items) return { state: 'error', spec: ls, status: r.status };
-    const rec = items.find((it) => recordIdMatches(it, c.idField ?? 'id', id));
+    const rec = items.find((it) => recordIdMatches(it, idKey(c.idField ?? 'id'), id));
     return rec ? { state: 'present', rec, spec: ls, status: r.status } : { state: 'absent', spec: ls, status: r.status };
   }
 
   async function runBodyWriteCross(c: Case): Promise<void> {
     const o = c.owner!;
     const id = c.targetId!;
-    const idField = c.idField ?? 'id';
+    const idPath = c.idField ?? 'id';
+    const idField = idKey(idPath);
     const before = await readOwned(c, o, id);
     if (before.state !== 'present') return record(c, 'inconclusive', `the owner could not read its own record ${id} first (HTTP ${before.status}${before.state === 'absent' ? ', not found' : ''})`);
     const rec = before.rec;
     const field = PROBE_FIELDS.find((f) => f !== idField && typeof rec[f] === 'string') ?? Object.keys(rec).find((k) => k !== idField && typeof rec[k] === 'string' && !/id$/i.test(k) && !PRIV_ROLE_KEY.test(k) && !OWNER_KEY.test(k) && !TENANT_KEY.test(k));
     if (!field) return record(c, 'untested', 'the record has no text field that can be changed harmlessly');
     const marker = `deployready-probe-${randomBytes(4).toString('hex')}`;
-    const body = c.route.method === 'PUT' ? { ...rec, [idField]: rec[idField] ?? id, [field]: marker } : { [idField]: bodyIdValue(rec, idField, id), [field]: marker };
+    const body = wrapBody(idPath, c.route.method === 'PUT' ? { ...rec, [idField]: rec[idField] ?? id, [field]: marker } : { [idField]: bodyIdValue(rec, idField, id), [field]: marker });
     const spec: Spec = { ...c.spec, body };
     const w = await send(c.actor, spec);
     const after = await readOwned(c, o, id);
@@ -1273,14 +1300,14 @@ export async function runAuthz(input: AuthzEngineInput, http: HttpFn): Promise<A
     if (after.state === 'present' && after.rec[field] === marker) {
       // Best effort: put the owner's value back (the owner may change its own record).
       try {
-        await send(o, { ...c.spec, body: c.route.method === 'PUT' ? rec : { [idField]: bodyIdValue(rec, idField, id), [field]: rec[field] } });
+        await send(o, { ...c.spec, body: wrapBody(idPath, c.route.method === 'PUT' ? rec : { [idField]: bodyIdValue(rec, idField, id), [field]: rec[field] }) });
       } catch {
         /* budget or error: the environment is disposable */
       }
       return record(cc, 'violation', `HTTP ${w.status}; afterwards ${o.name} read "${field}" = the probe value written by ${c.actor.name}.`, {
         request: spec, who: c.actor, status: w.status, body: w.bodyText, matched: [],
-        control: `${o.name} read its record ${id} back (${after.spec ? specLabel(after.spec) : 'read-back'}): "${field}" changed to the probe value. The record id was sent in the JSON body field "${idField}".`,
-      }, ` Field "${field}" was overwritten; the record id was taken from the request body ("${idField}").`);
+        control: `${o.name} read its record ${id} back (${after.spec ? specLabel(after.spec) : 'read-back'}): "${field}" changed to the probe value. The record id was sent in the JSON body field "${idPath}".`,
+      }, ` Field "${field}" was overwritten; the record id was taken from the request body ("${idPath}").`);
     }
     if (after.state === 'absent') return record(cc, 'inconclusive', `HTTP ${w.status}; afterwards the owner no longer finds record ${id} (an update request should not remove it)`);
     if (after.state === 'error') return record(cc, 'inconclusive', `the owner could not read its record afterwards (HTTP ${after.status})`);
@@ -1289,7 +1316,8 @@ export async function runAuthz(input: AuthzEngineInput, http: HttpFn): Promise<A
 
   async function runBodyDeleteCross(c: Case): Promise<void> {
     const o = c.owner!;
-    const idField = c.idField ?? 'id';
+    const idPath = c.idField ?? 'id';
+    const idField = idKey(idPath);
     // 1. A disposable record, created by the owner for this test (never a seeded one).
     let body: Record<string, unknown> | undefined = c.resource.body;
     if (!body && c.targetId !== undefined) {
@@ -1299,7 +1327,7 @@ export async function runAuthz(input: AuthzEngineInput, http: HttpFn): Promise<A
     if (!body || Object.keys(body).length === 0) return record(c, 'untested', 'no create body: add a sample "body" to the policy resource (values are never invented)');
     const listBefore = c.listRead?.(o) ?? null;
     const beforeIds = listBefore ? listIdsOf(await send(o, listBefore), idField) : null;
-    const created = await send(o, { method: 'POST', path: fillRoute(c.create!, o, c.resource.name)?.spec.path ?? c.create!.path, body });
+    const created = await send(o, { method: 'POST', path: fillRoute(c.create!, o, c.resource.name)?.spec.path ?? c.create!.path, body: idPath === idField ? body : wrapBody(idPath, body) });
     if (!is2xx(created.status)) return record(c, 'inconclusive', `the owner could not create a disposable record to try the delete on (HTTP ${created.status})`);
     let id = createdId(created.bodyText);
     if (id === undefined && listBefore && beforeIds) {
@@ -1311,15 +1339,15 @@ export async function runAuthz(input: AuthzEngineInput, http: HttpFn): Promise<A
     const control = await readOwned(c, o, id);
     if (control.state !== 'present') return record(c, 'inconclusive', `the owner could not read the record it just created (HTTP ${control.status})`);
     // 2. The actor names that id in the body.
-    const spec: Spec = { ...c.spec, body: { [idField]: bodyIdValue(control.rec, idField, id) } };
+    const spec: Spec = { ...c.spec, body: wrapBody(idPath, { [idField]: bodyIdValue(control.rec, idField, id) }) };
     const cc = { ...c, spec };
     const d = await send(c.actor, spec);
     const after = await readOwned(c, o, id);
     if (after.state === 'absent') {
       return record(cc, 'violation', `HTTP ${d.status}; afterwards the owner no longer finds its record ${id}.`, {
         request: spec, who: c.actor, status: d.status, body: d.bodyText, matched: [],
-        control: `${o.name} created the record (id ${id}) for the test and could read it (HTTP ${control.status}); after ${c.actor.name}'s ${c.route.method} with the id in the JSON body field "${idField}", it is gone (${after.spec ? specLabel(after.spec) : 'read-back'}: HTTP ${after.status}).`,
-      }, ` The record was deleted; the record id was taken from the request body ("${idField}").`);
+        control: `${o.name} created the record (id ${id}) for the test and could read it (HTTP ${control.status}); after ${c.actor.name}'s ${c.route.method} with the id in the JSON body field "${idPath}", it is gone (${after.spec ? specLabel(after.spec) : 'read-back'}: HTTP ${after.status}).`,
+      }, ` The record was deleted; the record id was taken from the request body ("${idPath}").`);
     }
     // Clean up the test record (best effort; the owner may delete its own record).
     try {

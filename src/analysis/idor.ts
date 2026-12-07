@@ -289,7 +289,7 @@ export function idorIssues(routes: Route[], sources: Map<string, string>, owners
   const seen = new Set<string>();
 
   for (const r of routes) {
-    if (r.source === 'openapi' || r.source === 'table') continue;
+    if (r.source === 'openapi' || r.source === 'table' || r.source === 'trpc') continue;
     const source = sources.get(r.file);
     if (!source) continue;
     const params = idParams(r.path);

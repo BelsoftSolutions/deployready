@@ -18,6 +18,8 @@ import { PythonAdapter } from './adapters/PythonAdapter';
 import type { ParserAdapter } from './adapters/ParserAdapter';
 import { readOpenApiRoutes } from './openapi';
 import { discoverNextRoutes } from './nextRoutes';
+import { discoverTrpcRoutes } from './trpcRoutes';
+import { annotateQueryParams } from './queryParams';
 import { joinPath, normalizeRoutePath } from './pathUtil';
 import type { CodeGraph, Route } from '../types';
 
@@ -65,7 +67,10 @@ export class CodeParser {
 
     const next = await discoverNextRoutes(files);
     notes.push(...next.notes);
-    const codeRoutes = CodeParser.addFileRoutes(CodeParser.composeRoutes(parses), next.routes);
+    const trpc = await discoverTrpcRoutes(files);
+    notes.push(...trpc.notes);
+    const codeRoutes = CodeParser.addFileRoutes(CodeParser.addFileRoutes(CodeParser.composeRoutes(parses), next.routes), trpc.routes);
+    await annotateQueryParams(codeRoutes, files);
     const routes = CodeParser.mergeSpecRoutes(codeRoutes, spec.routes);
 
     return {

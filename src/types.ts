@@ -82,7 +82,7 @@ export interface ModuleNode {
 
 /** Where a route came from: parsed source code (default) or the project's own OpenAPI/Swagger file on disk. */
 /** 'table': declared in a route table (Django URLconf, DRF router, Flask add_url_rule / add_resource, Werkzeug Rule) whose handler lives elsewhere. */
-export type RouteSource = 'code' | 'openapi' | 'table';
+export type RouteSource = 'code' | 'openapi' | 'table' | 'trpc';
 
 /** A discovered HTTP route from static analysis. */
 export interface Route {
@@ -98,6 +98,10 @@ export interface Route {
   source?: RouteSource;
   /** OpenAPI/Swagger files (relative) that also declare this route; extra evidence on a code route. */
   specFiles?: string[];
+  /** tRPC procedure behind this route (source "trpc"): name, kind, top-level input keys, superjson transformer. */
+  trpc?: { procedure: string; kind: 'query' | 'mutation' | 'subscription'; base?: string; input?: string[]; superjson?: boolean };
+  /** Query parameters the handler reads (e.g. userId from ?userId=), when the parser could see them. */
+  queryParams?: string[];
 }
 
 export type Stack =

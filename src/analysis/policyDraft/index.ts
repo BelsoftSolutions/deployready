@@ -69,7 +69,8 @@ function kindOf(r: DraftResource): 'admin' | 'catalog' | 'owned' {
   return 'owned';
 }
 
-const routeText = (e: string | { route: string }): string => (typeof e === 'string' ? e : e.route);
+// The query part (?userId=:userId, a tRPC ?input= template) is not part of the discovered route's key.
+const routeText = (e: string | { route: string }): string => (typeof e === 'string' ? e : e.route).split('?')[0]!;
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;

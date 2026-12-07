@@ -472,7 +472,8 @@ function identityHeaderRead(htext: string, helpers: Set<string>): string | null 
 
 export function unauthenticatedRoutes(routes: Route[], sources: Map<string, string>, opts: RouteAuthOptions = {}): UnauthRoute[] {
   // Route-table routes (Django URLconf, Flask add_url_rule, …) point at a handler elsewhere: auth is not judged from them.
-  const code = routes.filter((r) => r.source !== 'openapi' && r.source !== 'table');
+  // tRPC procedures (0.8.2) feed policy drafting and the active test; their guard is a name heuristic, so no static missing-auth finding.
+  const code = routes.filter((r) => r.source !== 'openapi' && r.source !== 'table' && r.source !== 'trpc');
   const projectUsesAuth = code.some((r) => r.guarded) || [...sources.values()].some((s) => GUARD_RE.test(s) || AUTH_MODEL_RE.test(s));
   const aliases = authAliases(sources);
   const middleware = [...nextMiddlewareGuards(sources), ...plainMiddlewareGuards(sources)];
