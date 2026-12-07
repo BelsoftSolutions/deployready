@@ -192,7 +192,42 @@ function ownRouteHelperCall(rhs: string, lines: string[]): boolean {
   return !!m && helperReturnsOwnRoute(lines, m[1]!);
 }
 
-export function pyTaintedNames(fn: PyFunction, lines: string[]): Set<string> {
+/**
+ * Redirect sanitisers defined in this project (0.8.1). A Python function counts when its body calls a known URL guard
+ * (`url_has_allowed_host_and_scheme`, `is_safe_url`, ...), or when its name is about a redirect target (safe / next / redirect /
+ * return / valid / clean / allowed) and its body parses the URL and checks the host (`urlsplit` / `urlparse` and `netloc`).
+ * A name counts only if every definition of it in the project qualifies or never returns request data, so a same-named
+ * helper elsewhere that passes the URL through keeps the finding. Examples: redash `get_next_path`, netbox
+ * `safe_for_redirect` / `get_return_url`.
+ */
+const SANITIZER_NAME_HINT_RE = /safe|next|redirect|return|valid|clean|allowed/i;
+const RETURNS_REQUEST_DATA_RE = /^\s*return\b.*\b(?:request\.(?:args|form|values|json|GET|POST|data|query_params)|unsafe\w*)\b/;
+export function projectPyRedirectSanitizers(sources: ReadonlyMap<string, string>): Set<string> {
+  const sanitizer = new Set<string>();
+  const passesThrough = new Set<string>();
+  for (const [relPath, source] of sources) {
+    if (!/\.py$/i.test(relPath) || !/\bdef\s/.test(source)) continue;
+    const lines = source.split(/\r?\n/);
+    for (const fn of findPyFunctions(lines)) {
+      const body = lines.slice(fn.defLine + 1, fn.endLine + 1).map((l) => pyCode(l));
+      const text = body.join('\n');
+      const callsGuard = PY_GUARD_FN.test(text);
+      const checksHost = /\b(?:urlsplit|urlparse)\s*\(/.test(text) && /netloc|hostname/.test(text) && SANITIZER_NAME_HINT_RE.test(fn.name);
+      if (callsGuard || checksHost) sanitizer.add(fn.name);
+      else if (body.some((l) => RETURNS_REQUEST_DATA_RE.test(l))) passesThrough.add(fn.name);
+    }
+  }
+  for (const n of [...sanitizer]) if (passesThrough.has(n) || /^(?:__\w+__|get|post|put|patch|delete|dispatch|redirect)$/.test(n)) sanitizer.delete(n);
+  return sanitizer;
+}
+
+function callsSanitizer(rhs: string, sanitizers: ReadonlySet<string> | undefined): boolean {
+  if (!sanitizers || sanitizers.size === 0) return false;
+  const m = /^\s*(?:await\s+)?(?:[\w]+\.)*(\w+)\s*\(/.exec(rhs);
+  return !!m && sanitizers.has(m[1]!);
+}
+
+export function pyTaintedNames(fn: PyFunction, lines: string[], sanitizers?: ReadonlySet<string>): Set<string> {
   const names = new Set<string>();
   if (isRouteFunction(fn)) for (const p of routeParams(fn)) names.add(p);
   const asg = assignments(lines, fn.defLine + 1, fn.endLine);
@@ -202,7 +237,7 @@ export function pyTaintedNames(fn: PyFunction, lines: string[]): Set<string> {
       const rhs = a.rhs.replace(URL_ENCODER_CALL_RE, '0');
       if (SOURCE_RE.test(rhs) || mentionsName(rhs, names)) {
         // `int(x)`, and the app's own cleaners: `next_url = _safe_next_url(request.args.get("next"))`
-        if (!/^\s*(?:int|float|bool|len|Decimal|uuid\.UUID|UUID)\s*\(/.test(a.rhs) && !SANITIZER_CALL_PY_RE.test(a.rhs) && !ROUTE_RESOLVER_PY_RE.test(a.rhs) && !ownRouteHelperCall(a.rhs, lines)) names.add(a.name);
+        if (!/^\s*(?:int|float|bool|len|Decimal|uuid\.UUID|UUID)\s*\(/.test(a.rhs) && !SANITIZER_CALL_PY_RE.test(a.rhs) && !ROUTE_RESOLVER_PY_RE.test(a.rhs) && !ownRouteHelperCall(a.rhs, lines) && !callsSanitizer(a.rhs, sanitizers)) names.add(a.name);
       }
     }
   }
@@ -313,7 +348,7 @@ const PY_GUARD_FN = /\b(?:url_has_allowed_host_and_scheme|is_safe_url|is_safe_re
 const PY_ALLOW_WORDS = /\b(?:ALLOWED\w*|allowed\w*|WHITELIST\w*|whitelist\w*|allowlist\w*|ALLOWLIST\w*|TRUSTED\w*|trusted\w*|safe_hosts?)\b/;
 
 /** A check on the sink's value before the sink, inside the function. */
-export function pyGuard(lines: string[], fn: PyFunction, sinkLine: number, argText: string, names: Set<string>, mode: 'redirect' | 'request'): 'none' | 'weak' | 'strong' {
+export function pyGuard(lines: string[], fn: PyFunction, sinkLine: number, argText: string, names: Set<string>, mode: 'redirect' | 'request', sanitizers?: ReadonlySet<string>): 'none' | 'weak' | 'strong' {
   // derived names: tainted names mentioned in the argument plus names built from them
   const keys = new Set<string>();
   for (const n of names) if (new RegExp(`(?<![\\w.])${n}\\b`).test(argText)) keys.add(n);
@@ -340,6 +375,7 @@ export function pyGuard(lines: string[], fn: PyFunction, sinkLine: number, argTe
     const code = pyCode(lines[i]!);
     if (!touches(code) && !/\.netloc|\.hostname/.test(code)) continue;
     if (PY_GUARD_FN.test(code) && touches(code)) best = 'strong';
+    else if (sanitizers && sanitizers.size > 0 && [...code.matchAll(/(\w+)\s*\(/g)].some((mm) => sanitizers.has(mm[1]!)) && touches(code)) best = 'strong';
     else if (/\b(?:netloc|hostname)\b\s*(?:==|!=|in\b|not\s+in\b)/.test(code) || /\b(?:==|in)\s*[\w.]*\b(?:netloc|hostname)\b/.test(code)) best = 'strong';
     else if (/\bnot\s+[\w.()'" ]*\.netloc\b|\.netloc\s*==\s*(["'])\1/.test(code)) best = 'strong';
     else if (/\bin\s+[\w.]*(?:ALLOWED|allowed|WHITELIST|whitelist|allowlist|ALLOWLIST|TRUSTED|trusted)\w*/.test(code) || (PY_ALLOW_WORDS.test(code) && /\b(?:in|==|not in)\b/.test(code))) best = 'strong';

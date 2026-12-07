@@ -6,7 +6,7 @@ import type { CheckModule, FileCheck, ProjectCheck } from './types';
 import type { Finding } from '../../types';
 import { isJsPath } from '../web/taint';
 import { ssrfJs, ssrfPython } from '../web/ssrf';
-import { redirectJs, redirectPython } from '../web/redirect';
+import { projectPyRedirectSanitizers, redirectJs, redirectPython } from '../web/redirect';
 import { corsJs } from '../web/cors';
 import { jwtJs } from '../web/jwt';
 import { serverActionJs } from '../web/serverAction';
@@ -24,8 +24,9 @@ const fileChecks: FileCheck[] = [
   },
   {
     id: 'web/open-redirect',
-    appliesTo: isCode,
-    run: ({ relPath, source, lines }): Finding[] => (isPy(relPath) ? redirectPython(relPath, source, lines) : redirectJs(relPath, source)),
+    // Python runs as a project check (below) so a sanitiser defined in another module is recognised.
+    appliesTo: isJsPath,
+    run: ({ relPath, source }): Finding[] => redirectJs(relPath, source),
   },
   { id: 'web/cors-reflected-origin', appliesTo: isJsPath, run: ({ relPath, source }) => corsJs(relPath, source) },
   { id: 'web/jwt-decode-as-auth', appliesTo: isJsPath, run: ({ relPath, source }) => jwtJs(relPath, source) },
@@ -33,6 +34,19 @@ const fileChecks: FileCheck[] = [
 ];
 
 const projectChecks: ProjectCheck[] = [
+  {
+    id: 'web/open-redirect-python',
+    run: ({ sources }): Finding[] => {
+      const out: Finding[] = [];
+      let sanitizers: Set<string> | null = null;
+      for (const [relPath, source] of sources) {
+        if (!isPy(relPath) || !/redirect|Redirect/.test(source)) continue;
+        sanitizers ??= projectPyRedirectSanitizers(sources);
+        out.push(...redirectPython(relPath, source, source.split(/\r?\n/), sanitizers));
+      }
+      return out;
+    },
+  },
   {
     id: 'web/nosql-injection',
     run: ({ sources }): Finding[] => {

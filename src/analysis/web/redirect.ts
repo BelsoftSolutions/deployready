@@ -7,6 +7,7 @@ import type { Finding, Severity } from '../../types';
 import { webFinding, pyCode } from './common';
 import { calleeName, chainOf, collectImports, guardStrength, isHostHeaderRead, isJsPath, lineOf, parseCached, rootIdentifier, scopeChain, snippet, unwrap, urlTaint, walk, type N, type Scope } from './taint';
 import { findPyFunctions, pyGuard, pyTaintedNames, pyUrlTaint } from './pyTaint';
+export { projectPyRedirectSanitizers } from './pyTaint';
 import { pyCallArgs } from './ssrf';
 
 const RES_NAMES = /^(?:res|response|reply|resp|_res|ctx|c|context|r)$/;
@@ -251,13 +252,13 @@ export function buildRedirect(file: string, line: number, evidence: string, seve
 
 const PY_REDIRECT = /(?<![\w.])(?:redirect|HttpResponseRedirect|HttpResponsePermanentRedirect|RedirectResponse|flask\.redirect)\s*\(/;
 
-export function redirectPython(relPath: string, source: string, lines: string[]): Finding[] {
+export function redirectPython(relPath: string, source: string, lines: string[], sanitizers?: ReadonlySet<string>): Finding[] {
   if (!/\.py$/i.test(relPath)) return [];
   if (!/redirect|Redirect/.test(source)) return [];
   const out: Finding[] = [];
   const seen = new Set<number>();
   for (const fn of findPyFunctions(lines)) {
-    const names = pyTaintedNames(fn, lines);
+    const names = pyTaintedNames(fn, lines, sanitizers);
     for (let i = fn.defLine + 1; i <= fn.endLine; i++) {
       const code = pyCode(lines[i]!);
       const m = PY_REDIRECT.exec(code);
@@ -266,7 +267,7 @@ export function redirectPython(relPath: string, source: string, lines: string[])
       if (args.length === 0) continue;
       const urlArg = (args.find((a) => /^(?:url|to|location)\s*=/.test(a))?.replace(/^\w+\s*=\s*/, '') ?? args[0]!).trim();
       if (pyUrlTaint(urlArg, names) !== 'origin') continue;
-      const guard = pyGuard(lines, fn, i, urlArg, names, 'redirect');
+      const guard = pyGuard(lines, fn, i, urlArg, names, 'redirect', sanitizers);
       if (guard === 'strong') continue;
       if (seen.has(i)) continue;
       seen.add(i);
