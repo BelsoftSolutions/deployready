@@ -14,6 +14,8 @@ export interface SinkInfo {
   /** Lower-case JSX tag the sink attribute sits on, if any. */
   element: string | null;
   jsonLd: boolean;
+  /** Static only because React renders it, but a component of the project's own is in the tree. */
+  component?: boolean;
 }
 
 type Kind = 'static' | 'state' | 'dynamic';
@@ -37,6 +39,8 @@ interface Ctx {
   depth: number;
   seen: Set<N>;
   source: string;
+  /** Set while walking the value; shared by every copy of the context. */
+  flags: { component: boolean };
   /** Functions declared in this file whose body HTML-escapes (maps & < > to entities), whatever they are called. */
   escapers: Set<string>;
   /** Variables bound to a markdown-it style renderer that is created without `html: true`. */
@@ -266,7 +270,12 @@ function kindOf(raw: N, cx: Ctx): Kind {
       // KaTeX escapes everything it does not understand; only `trust: true` (or a trust callback) lets `\\href` / `\\htmlData` through.
       if (/^(?:renderToString|render)$/.test(name) && /^katex$/i.test(root) && !katexTrusts(n)) return 'static';
       // `renderToString(<Message text={x} />)`: React escapes every value it renders from JSX.
-      if (/^(?:renderToString|renderToStaticMarkup)$/.test(name) && /^(?:JSXElement|JSXFragment)$/.test(unwrap(n.arguments[0] ?? n).type) && !cx.source.slice(n.start, n.end).includes('dangerouslySetInnerHTML')) return 'static';
+      // Not so for raw-HTML props, spreads or dynamic URLs; a component of its own may do any of these, so it stays a note.
+      if (/^(?:renderToString|renderToStaticMarkup)$/.test(name) && /^(?:JSXElement|JSXFragment)$/.test(unwrap(n.arguments[0] ?? n).type)) {
+        const tree = jsxSafety(unwrap(n.arguments[0]));
+        if (tree === 'component') cx.flags.component = true;
+        if (tree !== 'unsafe') return 'static';
+      }
       // `useMemo(() => value, [deps])` is as safe as `value`; the dependency array is not part of the result.
       if (name === 'useMemo' && n.arguments[0] && isFunctionNode(unwrap(n.arguments[0]))) {
         const f = unwrap(n.arguments[0]);
@@ -401,6 +410,29 @@ function returnsOf(block: N): N[] {
   return out;
 }
 
+const URL_ATTR_RE = /^(?:href|src|action|formAction|srcDoc|xlinkHref|data)$/;
+
+/** What `renderToString` can emit for this JSX tree: escaped text only, whatever a component decides, or raw input. */
+function jsxSafety(root: N): 'plain' | 'component' | 'unsafe' {
+  let result: 'plain' | 'component' | 'unsafe' = 'plain';
+  const walk = (n: N): void => {
+    if (Array.isArray(n)) return n.forEach(walk);
+    if (!n || typeof n.type !== 'string' || result === 'unsafe') return;
+    if (n.type === 'JSXSpreadAttribute') result = 'unsafe';
+    if (n.type === 'JSXAttribute') {
+      const attr = String(n.name?.name);
+      const literal = !n.value || n.value.type === 'StringLiteral' || n.value.type === 'Literal' || n.value.expression?.type === 'StringLiteral';
+      if (attr === 'dangerouslySetInnerHTML' || (URL_ATTR_RE.test(attr) && !literal)) result = 'unsafe';
+    }
+    if (n.type === 'JSXOpeningElement' && !(n.name?.type === 'JSXIdentifier' && /^[a-z]/.test(n.name.name)) && result === 'plain') {
+      if (!/(?:^|\.)Fragment$/.test(String(n.name?.name ?? n.name?.property?.name))) result = 'component';
+    }
+    for (const [key, child] of Object.entries(n)) if (key !== 'loc' && key !== 'leadingComments' && key !== 'trailingComments') walk(child);
+  };
+  walk(root);
+  return result;
+}
+
 /** Classify the HTML-sink value that starts at `valueFrom` (absolute offset, `valueLen` chars long). null when the file cannot be parsed or the node is not found. */
 export function classifySinkValue(relPath: string, source: string, valueFrom: number, valueLen: number): SinkInfo | null {
   const ast = parseCached(relPath, source);
@@ -426,7 +458,7 @@ export function classifySinkValue(relPath: string, source: string, valueFrom: nu
     }
   }
   const helpers = scanHelpers(ast, source);
-  const cx: Ctx = { chain: scopeChain(targetAnc, ast), program: ast, states: useStateMap(ast), override: new Map(), depth: 0, seen: new Set(), source, escapers: helpers.escapers, safeMarkdown: helpers.safeMarkdown };
+  const cx: Ctx = { chain: scopeChain(targetAnc, ast), program: ast, states: useStateMap(ast), override: new Map(), depth: 0, seen: new Set(), flags: { component: false }, source, escapers: helpers.escapers, safeMarkdown: helpers.safeMarkdown };
   const k = kindOf(target, cx);
-  return { source: k === 'static' ? 'static' : k === 'state' ? 'self' : 'other', element, jsonLd };
+  return { source: k === 'static' ? 'static' : k === 'state' ? 'self' : 'other', element, jsonLd, component: k === 'static' && cx.flags.component };
 }

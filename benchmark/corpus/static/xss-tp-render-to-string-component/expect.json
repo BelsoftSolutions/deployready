@@ -1,0 +1,10 @@
+{
+  "description": "A custom component rendered to a string can still emit raw HTML or a javascript: link",
+  "expected": [
+    {
+      "rule": "xss-sink",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

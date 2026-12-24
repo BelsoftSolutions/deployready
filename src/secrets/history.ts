@@ -229,6 +229,11 @@ export class HistoryParser {
   /** A `firebaseConfig` object is written over several lines: its `apiKey` is public by design, like the one-line form. */
   private noteFirebaseConfig(text: string): void {
     this.added++;
+    // The object closed: a key further down belongs to something else.
+    if (/^\s*\}/.test(text)) {
+      this.configAt = -Infinity;
+      this.recentKeys = [];
+    }
     if (!FIREBASE_CONFIG_FIELD_RE.test(text)) return;
     this.configAt = this.added;
     for (const r of this.recentKeys) {

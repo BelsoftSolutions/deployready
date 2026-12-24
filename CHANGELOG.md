@@ -5,11 +5,11 @@
 Fewer false reports, after running the built package on a set of real open-source apps, plus dependency advisories and documentation. Some scan results and scores change; no new runtime dependencies.
 
 ### False reports and noise removed
-- Missing auth: a route that only runs a deny-all handler is closed; Hono guards apply to chained and mounted routes (and findings point at the right line); imports written as `.js` resolve to the TypeScript file; password recovery and reset posts are public by design.
-- SQL: hashed values, bound replacements and allow-listed Python identifiers are trusted or lowered to info; rollback scripts are not replayed as migrations; one-off migration scripts report at info.
+- Missing auth: a route that only runs a deny-all handler is closed; Hono guards apply to chained and mounted routes (and findings point at the right line); imports written as `.js` resolve to the TypeScript file; signed-out password recovery and reset posts are public by design (a reset on a named account is still reported).
+- SQL: hashed values, bound replacements and allow-listed Python identifiers are trusted or lowered to info; down scripts and rollback scripts kept outside the applied migrations are not replayed (timestamped files in `supabase/migrations` always are); hand-run `migrate-` / `backfill-` scripts report at info, never files that serve requests.
 - Secrets: Firebase web `apiKey` in a multi-line config (also in git history), Razorpay key ids, translation labels and example tokens in doc comments are no longer reported as secrets. `.env` wording no longer claims a secret where none was found.
 - `.env` "not gitignored" now follows real gitignore rules across all `.gitignore` files.
-- `renderToString` of JSX is not an XSS sink; `http://` links to hosts without a dot are not reported.
+- `renderToString` of plain JSX is not an XSS sink, and through a component of your own it is a note; `http://` links to hosts without a dot are not reported.
 - Missing auth: two Hono routers exported by one file are judged by their own mounts, so a public one no longer makes the guarded one look unprotected.
 - NoSQL: a MongoDB `$where` built only from values cast to numbers is listed as info instead of a warning.
 

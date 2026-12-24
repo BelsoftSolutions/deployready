@@ -98,7 +98,12 @@ function tablesOf(text: string, sources: Map<string, string>): string[] | null {
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 export const ADMIN_PATH_RE = /(?:^|\/)admin(?:$|[/_-])/i;
 const PUBLIC_POST_RE =
-  /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth|token|refresh|session|webhooks?|callback|contacts?|feedback|(?:un)?subscribe|newsletter|waitlist|track(?:ing)?|beacon|analytics|collect|unsubscribe|signup|forgot[-_]?password|reset[-_]?password|password[-_]?(?:recovery|reset)|recover[-_]?password|verify|calculate|quote|estimate|simulate|preview|health|graphql|(?:re)?captcha|\[\.\.\.nextauth\])(?:$|[/_.-])/i;
+  /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth|token|refresh|session|webhooks?|callback|contacts?|feedback|(?:un)?subscribe|newsletter|waitlist|track(?:ing)?|beacon|analytics|collect|unsubscribe|signup|forgot[-_]?password|reset[-_]?password|verify|calculate|quote|estimate|simulate|preview|health|graphql|(?:re)?captcha|\[\.\.\.nextauth\])(?:$|[/_.-])/i;
+
+/** `password-recovery` / `reset-password` style names for the signed-out "forgot my password" flow. */
+const PUBLIC_RECOVERY_RE = /(?:^|\/)(?:password[-_]?(?:recovery|reset)|recover[-_]?password)(?:$|[/.])/i;
+/** `/users/:id/password-reset` acts on somebody's account: not the signed-out flow. */
+const ACCOUNT_PARAM_BEFORE_RE = /\/(?::\w+|\{\w+\}|\[\w+\])\/(?:.*\/)?(?:password[-_]?(?:recovery|reset)|recover[-_]?password)/i;
 
 /** In-handler guard calls and decorators the route graph does not model. */
 const GUARD_RE = new RegExp(
@@ -513,7 +518,7 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
     const destructive = !opts.noAuthLocalApp && fileBasedRoute && !!sources.get(r.file) && destructiveAdminWrite(sources.get(r.file)!) !== null;
     // Credits / balance / plan changed for an id the request supplies, nobody checked: the same proof for any server route (not only service-role clients).
     const privWrite = !opts.noAuthLocalApp && /\.[cm]?[jt]sx?$/.test(r.file) && !!sources.get(r.file) && privilegedColumnWrite(handlerText(r, sources.get(r.file)!)) !== null;
-    if (!admin && method !== 'DELETE' && !destructive && !privWrite && (!projectUsesAuth || PUBLIC_POST_RE.test(r.path))) continue;
+    if (!admin && method !== 'DELETE' && !destructive && !privWrite && (!projectUsesAuth || PUBLIC_POST_RE.test(r.path) || (PUBLIC_RECOVERY_RE.test(r.path) && !ACCOUNT_PARAM_BEFORE_RE.test(r.path)))) continue;
     if (handlerHasGuard(r, sources.get(r.file), aliases)) continue;
     // A retired endpoint: the handler only answers 410 / 404 / 501 ("gone", "not implemented"), nothing runs.
     if (sources.get(r.file) && isGoneStub(handlerText(r, sources.get(r.file)!))) continue;
