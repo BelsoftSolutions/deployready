@@ -1,0 +1,10 @@
+{
+  "description": "A check that runs in only one branch does not protect the query",
+  "expected": [
+    {
+      "rule": "py-sql-fstring",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

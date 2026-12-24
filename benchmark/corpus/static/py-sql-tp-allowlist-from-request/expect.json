@@ -1,0 +1,10 @@
+{
+  "description": "An upper-case list built from the request is not an allowlist",
+  "expected": [
+    {
+      "rule": "py-sql-fstring",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}
