@@ -10,13 +10,13 @@ DeployReady reads your code, optionally tests your app while it runs on localhos
 
 ## Install and run
 
-Requires Node.js 18 or later. Nothing to install: run it with `npx`.
+Requires Node.js 18 or later. Nothing to install: run it with `npx`, inside your project folder.
 
 ```bash
 npx deployready@latest
 ```
 
-That opens a guided session in your project folder. Use `@latest` because plain `npx deployready` can reuse a cached older copy. To install globally instead: `npm install -g deployready`, then run `deployready`.
+That runs a quick scan of the current folder. For a guided session, run `npx deployready@latest interactive`. Use `@latest` because plain `npx deployready` can reuse a cached older copy. To install globally instead: `npm install -g deployready`, then run `deployready`.
 
 There are two ways to use it.
 
@@ -144,7 +144,7 @@ More: [docs/PRIVACY.md](docs/PRIVACY.md), [SECURITY.md](SECURITY.md).
 permissions: { contents: read, security-events: write, pull-requests: write }
 steps:
   - uses: actions/checkout@v4
-  - uses: BelsoftSolutions/deployready@v0.8.0
+  - uses: BelsoftSolutions/deployready@v0.8.2
     with: { fail-on: critical }
 ```
 
