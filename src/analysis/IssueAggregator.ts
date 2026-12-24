@@ -47,6 +47,11 @@ export class IssueAggregator {
         best.set(key, f);
       }
     }
-    return [...best.values()];
+    // A model reading our report often returns a finding we already have, without its line: an echo, not a second issue.
+    const all = [...best.values()];
+    const known = all.filter((f) => f.source !== 'ai');
+    return all.filter(
+      (f) => f.source !== 'ai' || !known.some((k) => k.rule === f.rule && (f.file === undefined || k.file === f.file) && (f.line === undefined || k.line === f.line) && (!f.endpoint || k.endpoint === f.endpoint)),
+    );
   }
 }

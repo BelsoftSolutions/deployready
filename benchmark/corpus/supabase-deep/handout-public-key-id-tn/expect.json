@@ -1,0 +1,9 @@
+{
+  "description": "The Razorpay key id is what checkout gives every browser",
+  "expected": [
+    {
+      "rule": "secret-handout",
+      "present": false
+    }
+  ]
+}

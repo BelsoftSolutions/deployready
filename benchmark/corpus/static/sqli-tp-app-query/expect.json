@@ -1,0 +1,10 @@
+{
+  "description": "The same function in application code stays a warning",
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

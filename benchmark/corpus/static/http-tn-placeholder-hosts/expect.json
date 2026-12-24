@@ -1,0 +1,9 @@
+{
+  "description": "Internal and placeholder host names without a dot",
+  "expected": [
+    {
+      "rule": "insecure-http-url",
+      "present": false
+    }
+  ]
+}

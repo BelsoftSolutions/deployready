@@ -1,0 +1,20 @@
+{
+  "description": "A sample token in an API doc comment is a note",
+  "expected": [
+    {
+      "rule": "hardcoded-secret",
+      "present": false,
+      "severity": "warning"
+    },
+    {
+      "rule": "possible-hardcoded-secret",
+      "present": false,
+      "severity": "warning"
+    },
+    {
+      "rule": "hardcoded-secret",
+      "present": false,
+      "severity": "critical"
+    }
+  ]
+}

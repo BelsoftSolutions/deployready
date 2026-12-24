@@ -98,7 +98,7 @@ function tablesOf(text: string, sources: Map<string, string>): string[] | null {
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 export const ADMIN_PATH_RE = /(?:^|\/)admin(?:$|[/_-])/i;
 const PUBLIC_POST_RE =
-  /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth|token|refresh|session|webhooks?|callback|contacts?|feedback|(?:un)?subscribe|newsletter|waitlist|track(?:ing)?|beacon|analytics|collect|unsubscribe|signup|forgot[-_]?password|reset[-_]?password|verify|calculate|quote|estimate|simulate|preview|health|graphql|(?:re)?captcha|\[\.\.\.nextauth\])(?:$|[/_.-])/i;
+  /(?:^|\/)(?:log-?in|log-?out|sign-?in|sign-?up|sign-?out|register|auth|oauth|token|refresh|session|webhooks?|callback|contacts?|feedback|(?:un)?subscribe|newsletter|waitlist|track(?:ing)?|beacon|analytics|collect|unsubscribe|signup|forgot[-_]?password|reset[-_]?password|password[-_]?(?:recovery|reset)|recover[-_]?password|verify|calculate|quote|estimate|simulate|preview|health|graphql|(?:re)?captcha|\[\.\.\.nextauth\])(?:$|[/_.-])/i;
 
 /** In-handler guard calls and decorators the route graph does not model. */
 const GUARD_RE = new RegExp(

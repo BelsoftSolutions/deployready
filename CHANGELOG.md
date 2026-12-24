@@ -2,7 +2,21 @@
 
 ## 0.8.3
 
-Maintenance release: dependency advisories and documentation. No changes to scan rules or scoring, no new runtime dependencies.
+Fewer false reports, after running the built package on a set of real open-source apps, plus dependency advisories and documentation. Some scan results and scores change; no new runtime dependencies.
+
+### False reports and noise removed
+- Missing auth: a route that only runs a deny-all handler is closed; Hono guards apply to chained and mounted routes (and findings point at the right line); imports written as `.js` resolve to the TypeScript file; password recovery and reset posts are public by design.
+- SQL: hashed values, bound replacements and allow-listed Python identifiers are trusted or lowered to info; rollback scripts are not replayed as migrations; one-off migration scripts report at info.
+- Secrets: Firebase web `apiKey` in a multi-line config (also in git history), Razorpay key ids, translation labels and example tokens in doc comments are no longer reported as secrets. `.env` wording no longer claims a secret where none was found.
+- `.env` "not gitignored" now follows real gitignore rules across all `.gitignore` files.
+- `renderToString` of JSX is not an XSS sink; `http://` links to hosts without a dot are not reported.
+
+### Fixes
+- Guided session: it no longer exits silently at the first yes/no question on Linux and macOS, and it now includes the git-history secret, Firebase rule and Supabase migration findings that `analyze` reports.
+- Two different secrets removed from the same file now have separate finding ids, so neither drops out of the guided session's list and score.
+- AI review: findings that only repeat a scanner finding are dropped, and Ollama is given a context window large enough for the report, so it no longer describes a cut-off one.
+
+### Also
 
 - Dependencies: `axios` now requires `^1.22.0` (past advisory GHSA-6746-99mh-37fc), and this repository's lockfile moves `axios` to 1.23.0 and `hono` to 4.13.28.
 - README rewritten as a short guide; the full reference moved to docs/REFERENCE.md. It now says that the bare `npx deployready@latest` runs a quick scan and that the guided session is `npx deployready@latest interactive`.

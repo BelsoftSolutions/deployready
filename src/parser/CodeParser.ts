@@ -272,6 +272,9 @@ export class CodeParser {
         `${target}/index.ts`,
         `${target}/__init__.py`,
       ];
+      // TypeScript ESM imports name the compiled file: `./routes/me.js` is `./routes/me.ts` in the source.
+      const stem = /\.[cm]?jsx?$/.exec(target) ? target.replace(/\.[cm]?jsx?$/, '') : null;
+      if (stem) candidates.splice(1, 0, `${stem}.ts`, `${stem}.tsx`, `${stem}.mts`, `${stem}.cts`);
       const hit = candidates.find((c) => known.has(c));
       if (hit) return hit;
     }

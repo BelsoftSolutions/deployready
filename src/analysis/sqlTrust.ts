@@ -102,11 +102,17 @@ function trustedExpr(source: string, expr: string, depth: number): boolean {
   return sawTrusted || /^\s*\d+\s*$/.test(expr);
 }
 
+/** A `${}` hole that is one call to a hashing function (arguments may hold one level of calls or quotes, no `+`). */
+const HASH_HOLE_RE = /\$\{\s*(?:[\w$]+\.)*(?:md5|sha1|sha256|sha512|hmac|hash|hashPassword)\s*\((?:[^(){}+`]|\([^(){}+`]*\))*\)\s*\}/g;
+
 /** `Number(x)` / `parseInt(x)` / `Math.*` around a value is a number. */
 const NUMERIC_CALL_RE = /^(?:Number|parseInt|parseFloat|Math\.\w+|BigInt)\s*\(/;
 
 /** Every `${}` hole on the line is a quoted / numeric / trusted-builder value, and the line has no request read or concatenation. */
-export function allSqlHolesTrusted(source: string, line: string): boolean {
+export function allSqlHolesTrusted(source: string, rawLine: string): boolean {
+  // `'${security.hash(req.body.password)}'`: a digest is hex text, whatever went in.
+  // values handed over in `bind` / `replacements` are parameters, not part of the text
+  const line = rawLine.replace(HASH_HOLE_RE, '${Number(0)}').replace(/\b(?:bind|replacements)\s*:\s*(?:\[[^\]`]*\]|\{[^{}`]*\})/g, '');
   if (INPUT_RE.test(line) && /\b(?:req|request|ctx|event)\.|searchParams|formData/.test(line)) return false;
   if (/\+\s*["'`]|["'`]\s*\+/.test(line)) return false;
   const holes = interpolationsOf(line);

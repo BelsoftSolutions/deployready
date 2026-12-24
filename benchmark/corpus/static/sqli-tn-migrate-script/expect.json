@@ -1,0 +1,10 @@
+{
+  "description": "A hand-run migration script is a note, not a warning",
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": true,
+      "severity": "info"
+    }
+  ]
+}

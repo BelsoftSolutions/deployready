@@ -200,17 +200,46 @@ export function pemMarkerIsCode(text: string): boolean {
   return /\.(?:replace|replaceAll|startsWith|includes|indexOf|match|test|split)\s*\(|new RegExp\(|\/-----BEGIN/.test(text) && !/[A-Za-z0-9+/]{40,}/.test(rest);
 }
 
+const FIREBASE_WEB_KEY_RE = /^AIza[\w-]{30,}$/;
+const FIREBASE_API_KEY_FIELD_RE = /(?<![\w$])["']?apiKey["']?\s*[:=]/;
+const FIREBASE_CONFIG_FIELD_RE = /(?<![\w$])["']?(?:authDomain|messagingSenderId|storageBucket)["']?\s*[:=]/;
+/** How many added lines may sit between `apiKey` and another field of the same config object. */
+const CONFIG_SPAN = 8;
+
 export class HistoryParser {
   private commit = '';
   private file = '';
   private skip = false;
   /** A PEM header seen at the end of an added line: confirmed once the following added lines carry a key body. */
   private pem: { body: number; sample: string } | null = null;
+  /** Position among the added lines of the current hunk, and where a Firebase web config field was last seen in it. */
+  private added = 0;
+  private configAt = -Infinity;
+  private recentKeys: { hit: Hit; at: number }[] = [];
   commits = 0;
   readonly hits: Hit[] = [];
   private readonly seen = new Set<string>();
 
+  private newHunk(): void {
+    this.added = 0;
+    this.configAt = -Infinity;
+    this.recentKeys = [];
+  }
+
+  /** A `firebaseConfig` object is written over several lines: its `apiKey` is public by design, like the one-line form. */
+  private noteFirebaseConfig(text: string): void {
+    this.added++;
+    if (!FIREBASE_CONFIG_FIELD_RE.test(text)) return;
+    this.configAt = this.added;
+    for (const r of this.recentKeys) {
+      const i = this.added - r.at <= CONFIG_SPAN ? this.hits.indexOf(r.hit) : -1;
+      if (i >= 0) this.hits.splice(i, 1);
+    }
+    this.recentKeys = [];
+  }
+
   feed(line: string): void {
+    if (line.startsWith('\x01') || line.startsWith('+++ ') || line.startsWith('@@')) this.newHunk();
     if (line.startsWith('\x01')) {
       this.commit = line.slice(1).trim();
       this.commits++;
@@ -227,6 +256,7 @@ export class HistoryParser {
     }
     if (this.skip || !this.file || line.charCodeAt(0) !== 43 /* + */) return;
     const text = line.length > MAX_LINE ? line.slice(1, MAX_LINE) : line.slice(1);
+    this.noteFirebaseConfig(text);
     if (text.length < 8) return;
     if (this.pem) {
       const t = text.trim();
@@ -257,7 +287,11 @@ export class HistoryParser {
       }
       const verified = high && verifySpan(this.file, [text], 0, s) === null;
       if (high && !verified) continue;
+      const webKey = FIREBASE_WEB_KEY_RE.test(s.value) && FIREBASE_API_KEY_FIELD_RE.test(text);
+      if (webKey && this.added - this.configAt <= CONFIG_SPAN) continue;
+      const before = this.hits.length;
       this.add(type, s.value, verified, text);
+      if (webKey && this.hits.length > before) this.recentKeys.push({ hit: this.hits[before]!, at: this.added });
     }
   }
 
@@ -356,12 +390,16 @@ export async function scanGitHistory(root: string, opts: HistoryOptions = {}): P
       }
     } else groups.set(k, { hit: h, count: 1, real: !h.generated, verified: h.verified });
   }
+  // Two kinds of secret removed from one file are two findings: tell their ids apart (one kind keeps the plain id).
+  const perFile = new Map<string, number>();
+  for (const { hit } of groups.values()) perFile.set(hit.file, (perFile.get(hit.file) ?? 0) + 1);
+  const unique = (f: Finding, type: string): Finding => ((perFile.get(f.file as string) as number) > 1 ? { ...f, id: crypto.createHash('sha1').update(`${f.id}:${type}`).digest('hex').slice(0, 12) } : f);
   let i = 0;
   for (const { hit, count, real, verified } of groups.values()) {
     if (i++ >= MAX_FINDINGS) break;
     if (!real) {
       findings.push(
-        makeFinding({
+        unique(makeFinding({
           rule: 'secret-in-git-history',
           title: `Generated key found in committed build output in git history (${hit.file})`,
           severity: 'info',
@@ -373,12 +411,12 @@ export async function scanGitHistory(root: string, opts: HistoryOptions = {}): P
           description: `A ${hit.type.replace(/_/g, ' ')} was committed in build output or a framework dev-preview key (${hit.file}, commit ${hit.commit}). These values are regenerated per build, so they are not a deploy credential for any service. Committing build output is still untidy: add the folder to .gitignore and remove it from the repository.`,
           recommendation: 'Add the build output folder (.next, .nuxt, dist, ...) to .gitignore and git rm -r --cached it. No rotation is needed for per-build generated keys; if the file also held a real service credential, rotate that.',
           evidence: `commit ${hit.commit}  ${hit.file}  type=${hit.type}`,
-        }),
+        }), hit.type),
       );
       continue;
     }
     findings.push(
-      makeFinding({
+      unique(makeFinding({
         rule: 'secret-in-git-history',
         title: `${hit.type.replace(/_/g, ' ')} found in git history (no longer in the working tree)${verified ? '' : ' (shape not verified)'}`,
         severity: verified ? 'critical' : 'warning',
@@ -390,7 +428,7 @@ export async function scanGitHistory(root: string, opts: HistoryOptions = {}): P
         description: `A ${hit.type} was committed to ${hit.file} in commit ${hit.commit}${count > 1 ? ` (and ${count - 1} more value(s) of the same kind)` : ''} and later removed from the files, but it is still readable in git history by anyone who can clone or has ever cloned this repository.${verified ? '' : ' The value is secret-named but has no verified provider shape, so confirm by hand whether it is a real credential.'}`,
         recommendation: 'Rotate the credential now (assume it is compromised), then purge it from history with git filter-repo or BFG and force-push; deleting the file in a new commit does not remove it.',
         evidence: `commit ${hit.commit}  ${hit.file}  type=${hit.type}`,
-      }),
+      }), hit.type),
     );
   }
   if (groups.size > MAX_FINDINGS) {

@@ -1,0 +1,33 @@
+{
+  "description": "denyAll() refuses every caller; the route without it stays unguarded",
+  "expected": [
+    {
+      "route": {
+        "method": "PUT",
+        "path": "/api/users/:id"
+      },
+      "guarded": true
+    },
+    {
+      "route": {
+        "method": "DELETE",
+        "path": "/api/notes/:id"
+      },
+      "guarded": false
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/api/items"
+      },
+      "guarded": true
+    },
+    {
+      "route": {
+        "method": "DELETE",
+        "path": "/api/tags/:id"
+      },
+      "guarded": true
+    }
+  ]
+}

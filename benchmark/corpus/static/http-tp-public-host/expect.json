@@ -1,0 +1,10 @@
+{
+  "description": "A real public http endpoint",
+  "expected": [
+    {
+      "rule": "insecure-http-url",
+      "present": true,
+      "file": "urls.ts"
+    }
+  ]
+}

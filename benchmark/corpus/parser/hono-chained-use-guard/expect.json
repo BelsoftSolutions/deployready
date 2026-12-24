@@ -1,0 +1,26 @@
+{
+  "description": "Hono `.use(guard).route()` guards what follows it in the chain, not earlier or other chains",
+  "expected": [
+    {
+      "route": {
+        "method": "PATCH",
+        "path": "/me/settings"
+      },
+      "guarded": true
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/things"
+      },
+      "guarded": true
+    },
+    {
+      "route": {
+        "method": "POST",
+        "path": "/public/notes"
+      },
+      "guarded": false
+    }
+  ]
+}

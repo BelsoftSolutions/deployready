@@ -1,0 +1,10 @@
+{
+  "description": "A raw string assigned to innerHTML",
+  "expected": [
+    {
+      "rule": "xss-sink",
+      "present": true,
+      "file": "paint.tsx"
+    }
+  ]
+}

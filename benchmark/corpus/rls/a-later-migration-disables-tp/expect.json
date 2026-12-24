@@ -1,0 +1,9 @@
+{
+  "description": "A later migration that disables RLS still counts",
+  "expected": [
+    {
+      "rule": "rls-disabled",
+      "present": true
+    }
+  ]
+}

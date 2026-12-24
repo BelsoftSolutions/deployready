@@ -265,6 +265,8 @@ function kindOf(raw: N, cx: Ctx): Kind {
       if (/^(?:marked|parse|parseInline)$/.test(name) && /^(?:marked|parse|parseInline)$/.test(root || name) && n.arguments[1] && /\bsanitize(?:r)?\s*:\s*(?:true|\w)/.test(cx.source.slice(unwrap(n.arguments[1]).start, unwrap(n.arguments[1]).end))) return 'static';
       // KaTeX escapes everything it does not understand; only `trust: true` (or a trust callback) lets `\\href` / `\\htmlData` through.
       if (/^(?:renderToString|render)$/.test(name) && /^katex$/i.test(root) && !katexTrusts(n)) return 'static';
+      // `renderToString(<Message text={x} />)`: React escapes every value it renders from JSX.
+      if (/^(?:renderToString|renderToStaticMarkup)$/.test(name) && /^(?:JSXElement|JSXFragment)$/.test(unwrap(n.arguments[0] ?? n).type) && !cx.source.slice(n.start, n.end).includes('dangerouslySetInnerHTML')) return 'static';
       // `useMemo(() => value, [deps])` is as safe as `value`; the dependency array is not part of the result.
       if (name === 'useMemo' && n.arguments[0] && isFunctionNode(unwrap(n.arguments[0]))) {
         const f = unwrap(n.arguments[0]);
