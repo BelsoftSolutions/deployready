@@ -1028,17 +1028,74 @@ function pyEnclosingDef(source: string, lineNo: number): string {
 
 // The name must not say the opposite: `invalid_columns`, `disallowed`, `BLOCKED_HOSTS` list what to refuse, not what to accept.
 const PY_ALLOWLIST = String.raw`(?:self\.|cls\.)?(?!\w*(?:[Ii]nvalid|INVALID|[Dd]isallow|DISALLOW|[Uu]nallow|UNALLOW|[Nn]ot_?[Aa]llow|NOT_?ALLOW|[Bb]lock|BLOCK|[Dd]eny|DENY|[Ff]orbid|FORBID|[Bb]anned|BANNED|[Rr]eserved|RESERVED))(?:\w*(?:allow|whitelist|valid|permitted)\w*|[A-Z][A-Z0-9_]+)`;
-/** `if name not in ALLOWED: return ...` earlier in the function, or `for name in self.allowed_tables:` around the query. */
+const PY_REQUEST_SOURCE_RE = /\b(?:request|req|input|argv|params|query_params|path_params|form|body|payload|event|websocket)\b/;
+
+/** The statement starting on `lines[i]`, followed to the line that closes its brackets. */
+function pyStatement(lines: string[], i: number): string {
+  let out = '';
+  let depth = 0;
+  for (let k = i; k < Math.min(lines.length, i + 20); k++) {
+    out += `${lines[k]}\n`;
+    for (const ch of lines[k]!) depth += '([{'.includes(ch) ? 1 : ')]}'.includes(ch) ? -1 : 0;
+    if (depth <= 0) break;
+  }
+  return out;
+}
+
+/** True when anything written into `name` (`x`, or `self.x`) can come from the request, directly or through another name. */
+function pyFromRequest(lines: string[], name: string, seen: Set<string>): boolean {
+  if (seen.has(name)) return false;
+  seen.add(name);
+  const id = name.replace(/\./g, '\\.');
+  const write = new RegExp(`(?<![\\w.])${id}(?![\\w.])\\s*(?::[^=]+)?[-+|&]?=(?!=)|(?<![\\w.])${id}\\.(?:append|extend|add|update|insert)\\s*\\(|\\bfor\\s+${id}\\s+in\\b`);
+  for (let i = 0; i < lines.length; i++) {
+    const at = write.exec(lines[i]!);
+    if (!at) continue;
+    const value = pyStatement(lines, i).slice(at.index + at[0].length);
+    if (PY_REQUEST_SOURCE_RE.test(value)) return true;
+    for (const other of value.replace(/(['"])(?:\\.|(?!\1).)*\1/g, ' ').match(/(?<![\w.])(?:self\.)?[A-Za-z_]\w*/g) ?? []) {
+      if (pyFromRequest(lines, other, seen)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * `if name not in ALLOWED: return` in the same or an outer block of the query, or `for name in self.allowed_tables:` around
+ * it, with the name not bound again in between and a list that does not come from the request. Anything else keeps the warning.
+ */
 function pyAllowlisted(source: string, name: string, lineNo: number): boolean {
   if (!/^[A-Za-z_]\w*$/.test(name)) return false;
-  const before = source.split('\n').slice(0, lineNo).join('\n');
-  const scope = before.slice(Math.max(0, before.search(/(?:^|\n)[ \t]*(?:async\s+)?def\s(?![\s\S]*\n[ \t]*(?:async\s+)?def\s)/)));
-  const guard = new RegExp(`\\bif\\s+${name}(?:\\.(?:lower|upper|strip)\\(\\))*\\s+not\\s+in\\s+${PY_ALLOWLIST}\\s*:\\s*(?:return|raise)\\b`);
-  const loop = new RegExp(`\\bfor\\s+${name}\\s+in\\s+${PY_ALLOWLIST}\\s*:`);
-  if (!guard.test(scope) && !loop.test(scope)) return false;
-  // reassigned after the check: the check no longer says anything about it
-  const after = scope.slice(Math.max(scope.search(guard), scope.search(loop)));
-  return !new RegExp(`(?:^|\\n)[ \\t]*${name}\\s*=(?!=)`).test(after);
+  const all = source.split('\n').map((l) => l.replace(/\r$/, ''));
+  const lines = all.slice(0, lineNo);
+  const indent = (l: string): number => /^[ \t]*/.exec(l)![0].length;
+  const isCode = (l: string): boolean => l.trim() !== '' && !l.trim().startsWith('#');
+  let def = lines.length - 1;
+  while (def >= 0 && !/^\s*(?:async\s+)?def\s/.test(lines[def]!)) def--;
+  const signature = def >= 0 ? pyStatement(lines, def) : '';
+  const guard = new RegExp(`^\\s*if\\s+${name}(?:\\.(?:lower|upper|strip)\\(\\))*\\s+not\\s+in\\s+(${PY_ALLOWLIST})\\s*:\\s*(?:(?:return|raise)\\b|(?:#.*)?$)`);
+  const loop = new RegExp(`^\\s*for\\s+${name}\\s+in\\s+(${PY_ALLOWLIST})\\s*:`);
+  const rebound = new RegExp(
+    `(?:^|;)\\s*(?:[\\w*()\\[\\]]+\\s*,\\s*)*[(\\[*]*\\s*${name}\\b\\s*(?:[,)\\]][\\w\\s,*()\\[\\]]*)?(?::[^=]*)?(?:\\*\\*|//|<<|>>|[-+*/%|&^@])?=(?!=)|\\b${name}\\s*:=|\\bfor\\s[^:]*\\b${name}\\b[^:]*\\sin\\b|\\b(?:as|import)\\s+${name}\\b`,
+  );
+  for (let at = def + 1; at < lines.length; at++) {
+    let m = guard.exec(lines[at]!);
+    const isGuard = m !== null;
+    // `if ...:` alone on its line: the block must start by leaving.
+    if (m && !/:\s*(?:return|raise)\b/.test(lines[at]!) && !/^\s*(?:return|raise)\b/.test(all.slice(at + 1).find(isCode) ?? '')) continue;
+    m = m ?? loop.exec(lines[at]!);
+    if (!m) continue;
+    const list = m[1]!;
+    const between = lines.slice(at + 1);
+    const depth = indent(lines[at]!);
+    // A guard holds for its own block and those inside it; a loop only for its body.
+    if (between.some((l) => isCode(l) && (isGuard ? indent(l) < depth : indent(l) <= depth))) continue;
+    if (between.some((l) => rebound.test(l))) continue;
+    // A list handed to this function as an argument is whatever the caller passed.
+    if (!list.includes('.') && new RegExp(`[(,]\\s*\\*{0,2}${list}\\b`).test(signature)) continue;
+    if (!pyFromRequest(all, list.replace(/^cls\./, 'self.'), new Set())) return true;
+  }
+  return false;
 }
 
 function refinePySqlFstring(c: RuleContext): RuleRefinement | undefined {

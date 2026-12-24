@@ -1,0 +1,10 @@
+{
+  "description": "A name rebound after an allowlist loop is request input again",
+  "expected": [
+    {
+      "rule": "py-sql-fstring",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}
