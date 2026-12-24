@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: BelsoftSolutions/deployready@v0.8.2
+      - uses: BelsoftSolutions/deployready@v0.8.3
         with:
           path: .
           fail-on: critical     # critical | warning | info | none

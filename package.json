@@ -1,6 +1,6 @@
 {
   "name": "deployready",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "Local-first, AI-optional production-readiness scanner for your app. Finds security, performance, and architecture issues before you deploy.",
   "license": "MIT",
   "author": "Belal · Belsoft Solutions",
@@ -57,7 +57,7 @@
     "@babel/traverse": "^7.24.0",
     "@babel/types": "^7.24.0",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "axios": "^1.20.0",
+    "axios": "^1.22.0",
     "chalk": "^4.1.2",
     "commander": "^11.1.0",
     "inquirer": "^8.2.6",

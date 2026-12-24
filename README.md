@@ -144,7 +144,7 @@ More: [docs/PRIVACY.md](docs/PRIVACY.md), [SECURITY.md](SECURITY.md).
 permissions: { contents: read, security-events: write, pull-requests: write }
 steps:
   - uses: actions/checkout@v4
-  - uses: BelsoftSolutions/deployready@v0.8.2
+  - uses: BelsoftSolutions/deployready@v0.8.3
     with: { fail-on: critical }
 ```
 

@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: BelsoftSolutions/deployready@v0.8.0
+      - uses: BelsoftSolutions/deployready@v0.8.3
         with:
           path: .
           fail-on: critical
