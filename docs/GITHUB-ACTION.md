@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: BelsoftSolutions/deployready@v0.7.1
+      - uses: BelsoftSolutions/deployready@v0.8.2
 ```
 
 ## Inputs
@@ -57,4 +57,6 @@ npx deployready@latest analyze . --no-ai --no-dynamic --sarif deployready.sarif
 
 ## Pinning
 
-The action itself references `actions/setup-node`, `actions/upload-artifact`, `actions/github-script` and `github/codeql-action/upload-sarif` by tag. Each has a TODO in `action.yml` to pin it to a full commit SHA; do that (or fork the action) if your policy requires SHA pinning.
+The action itself references `actions/setup-node`, `actions/upload-artifact`, `actions/github-script` and `github/codeql-action/upload-sarif` by full commit SHA, with the version in a comment beside each one. Dependabot keeps them up to date.
+
+To pin DeployReady too, use the commit SHA of a release instead of its tag.
