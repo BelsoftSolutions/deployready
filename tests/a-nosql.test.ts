@@ -12,8 +12,8 @@ describe('nosql-injection $where', () => {
     expect(run(src)).toEqual(['nosql-injection:critical']);
   });
 
-  it('warning only when every interpolated value is a numeric cast', () => {
-    expect(run(`const productId = Number(id); db.reviews.find({ $where: 'this.product == ' + productId });`)).toEqual(['nosql-injection:warning']);
+  it('info only when every interpolated value is a numeric cast', () => {
+    expect(run(`const productId = Number(id); db.reviews.find({ $where: 'this.product == ' + productId });`)).toEqual(['nosql-injection:info']);
   });
 
   it.each([

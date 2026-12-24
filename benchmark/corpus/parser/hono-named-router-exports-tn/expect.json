@@ -1,0 +1,26 @@
+{
+  "description": "Two routers in one file, mounted by name: the guarded one stays guarded although the other is public",
+  "expected": [
+    {
+      "route": {
+        "method": "PUT",
+        "path": "/me/photo"
+      },
+      "guarded": true
+    },
+    {
+      "route": {
+        "method": "DELETE",
+        "path": "/me/photo"
+      },
+      "guarded": true
+    },
+    {
+      "route": {
+        "method": "GET",
+        "path": "/avatars/:file"
+      },
+      "guarded": false
+    }
+  ]
+}

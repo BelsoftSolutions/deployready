@@ -144,7 +144,7 @@ export class CodeParser {
     // Build incoming mount edges: target file <- { from, prefix }.
     const incoming = new Map<
       string,
-      { from: string; prefix: string; guarded: boolean; names: string[]; unresolved: boolean; overrides: boolean }[]
+      { from: string; prefix: string; guarded: boolean; names: string[]; unresolved: boolean; overrides: boolean; member?: string }[]
     >();
     for (const { relPath, result } of parses) {
       for (const m of result.mounts) {
@@ -158,6 +158,7 @@ export class CodeParser {
           names: m.guardNames ?? [],
           unresolved: m.unresolved === true,
           overrides: m.overridesPrefix === true,
+          member: m.member,
         });
         incoming.set(target, list);
       }
@@ -176,29 +177,35 @@ export class CodeParser {
     const overridden = new Set<string>();
     for (const [target, edges] of incoming) if (edges.some((e) => e.overrides)) overridden.add(target);
 
+    // The prefixes (and guard state) a set of incoming mounts puts a file under.
+    const statesFor = (edges: NonNullable<ReturnType<typeof incoming.get>>): Map<string, MountState> => {
+      const next = new Map<string, MountState>();
+      for (const edge of edges) {
+        if (edge.unresolved || dead.has(edge.from)) continue;
+        const fromMap = prefixes.get(edge.from);
+        const bases: [string, MountState][] =
+          fromMap && fromMap.size ? [...fromMap] : [['', { guarded: false, names: [] }]];
+        for (const [base, baseState] of bases) {
+          const full = joinPath(base, edge.prefix);
+          const guarded = baseState.guarded || edge.guarded;
+          const names = [...new Set([...baseState.names, ...edge.names])];
+          const prior = next.get(full);
+          next.set(
+            full,
+            prior
+              ? { guarded: prior.guarded && guarded, names: [...new Set([...prior.names, ...names])] }
+              : { guarded, names },
+          );
+        }
+      }
+      return next;
+    };
+
     // Fixpoint: propagate prefixes along mount chains. Bounded to avoid cycles.
     for (let iter = 0; iter < 50; iter++) {
       let changed = false;
       for (const [target, edges] of incoming) {
-        const next = new Map<string, MountState>();
-        for (const edge of edges) {
-          if (edge.unresolved || dead.has(edge.from)) continue;
-          const fromMap = prefixes.get(edge.from);
-          const bases: [string, MountState][] =
-            fromMap && fromMap.size ? [...fromMap] : [['', { guarded: false, names: [] }]];
-          for (const [base, baseState] of bases) {
-            const full = joinPath(base, edge.prefix);
-            const guarded = baseState.guarded || edge.guarded;
-            const names = [...new Set([...baseState.names, ...edge.names])];
-            const prior = next.get(full);
-            next.set(
-              full,
-              prior
-                ? { guarded: prior.guarded && guarded, names: [...new Set([...prior.names, ...names])] }
-                : { guarded, names },
-            );
-          }
-        }
+        const next = statesFor(edges);
         const isDead = next.size === 0 && edges.some((e) => e.unresolved || dead.has(e.from));
         if (isDead !== dead.has(target)) {
           if (isDead) dead.add(target);
@@ -223,10 +230,17 @@ export class CodeParser {
       if (dead.has(relPath)) continue;
       const ps = prefixes.get(relPath);
       const list: [string, MountState][] = ps && ps.size ? [...ps] : [['', { guarded: false, names: [] }]];
-      for (const [p, mount] of list) {
-        const mountGuarded = mount.guarded;
-        for (const r of result.routes) {
-          if (r.ownPrefix && overridden.has(relPath)) continue;
+      // A file exporting several routers that are each imported by name is mounted per export, so one
+      // export's auth guard is not lost to (or borrowed from) another's public mount.
+      const edges = incoming.get(relPath) ?? [];
+      const members = new Set(edges.map((e) => e.member));
+      const split =
+        members.size > 1 && [...members].every((m) => m !== undefined && result.routes.some((r) => r.owner === m));
+      const byMember = new Map(split ? [...members].map((m) => [m, statesFor(edges.filter((e) => e.member === m))]) : []);
+      for (const r of result.routes) {
+        if (r.ownPrefix && overridden.has(relPath)) continue;
+        for (const [p, mount] of byMember.get(r.owner) ?? list) {
+          const mountGuarded = mount.guarded;
           const full = joinPath(p, r.path);
           const key = `${r.method} ${full} ${relPath}`;
           const guarded = r.guarded || mountGuarded;

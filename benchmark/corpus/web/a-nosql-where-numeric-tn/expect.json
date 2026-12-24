@@ -1,0 +1,11 @@
+{
+  "description": "MongoDB $where built from a value cast to a number: listed as info, not a warning",
+  "expected": [
+    {
+      "rule": "nosql-injection",
+      "present": true,
+      "severity": "info",
+      "file": "server.js"
+    }
+  ]
+}

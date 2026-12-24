@@ -10,6 +10,8 @@ Fewer false reports, after running the built package on a set of real open-sourc
 - Secrets: Firebase web `apiKey` in a multi-line config (also in git history), Razorpay key ids, translation labels and example tokens in doc comments are no longer reported as secrets. `.env` wording no longer claims a secret where none was found.
 - `.env` "not gitignored" now follows real gitignore rules across all `.gitignore` files.
 - `renderToString` of JSX is not an XSS sink; `http://` links to hosts without a dot are not reported.
+- Missing auth: two Hono routers exported by one file are judged by their own mounts, so a public one no longer makes the guarded one look unprotected.
+- NoSQL: a MongoDB `$where` built only from values cast to numbers is listed as info instead of a warning.
 
 ### Fixes
 - Guided session: it no longer exits silently at the first yes/no question on Linux and macOS, and it now includes the git-history secret, Firebase rule and Supabase migration findings that `analyze` reports.

@@ -4,6 +4,7 @@
     {
       "rule": "nosql-injection",
       "present": true,
+      "severity": "warning",
       "file": "server.js"
     }
   ]
