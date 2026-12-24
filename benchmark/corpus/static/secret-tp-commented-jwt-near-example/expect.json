@@ -1,0 +1,10 @@
+{
+  "description": "A commented-out token is not a sample just because a comment above says example",
+  "expected": [
+    {
+      "rule": "hardcoded-secret",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

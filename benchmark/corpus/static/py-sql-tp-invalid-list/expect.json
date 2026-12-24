@@ -1,0 +1,10 @@
+{
+  "description": "A list of invalid values is not an allowlist",
+  "expected": [
+    {
+      "rule": "py-sql-fstring",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

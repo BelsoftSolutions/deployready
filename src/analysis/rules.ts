@@ -288,7 +288,14 @@ function readExpression(source: string, from: number): string {
 function bySource(c: RuleContext, valueFrom: number, len: number, requestish: boolean): RuleRefinement | undefined {
   const info = classifySinkValue(c.relPath, c.source, valueFrom, len);
   if (!info) return undefined;
-  if (info.source === 'static') return { skip: true };
+  if (info.source === 'static') {
+    if (!info.component) return { skip: true };
+    return {
+      severity: 'info',
+      title: 'HTML sink fed by a component rendered to a string',
+      recommendation: 'React escapes the values it renders, but a component of your own can still emit raw HTML or a `javascript:` link. Check what it renders, or sanitize the string before assigning it.',
+    };
+  }
   if (info.element === 'style') return requestish ? { severity: 'info', title: 'Style tag fed by request-like input (CSS injection only)' } : { skip: true };
   if (info.source === 'self') {
     return {
@@ -1019,7 +1026,8 @@ function pyEnclosingDef(source: string, lineNo: number): string {
   return lines.slice(start, end).join('\n');
 }
 
-const PY_ALLOWLIST = String.raw`(?:self\.|cls\.)?(?:\w*(?:allow|whitelist|valid|permitted)\w*|[A-Z][A-Z0-9_]+)`;
+// The name must not say the opposite: `invalid_columns`, `disallowed`, `BLOCKED_HOSTS` list what to refuse, not what to accept.
+const PY_ALLOWLIST = String.raw`(?:self\.|cls\.)?(?!\w*(?:[Ii]nvalid|INVALID|[Dd]isallow|DISALLOW|[Uu]nallow|UNALLOW|[Nn]ot_?[Aa]llow|NOT_?ALLOW|[Bb]lock|BLOCK|[Dd]eny|DENY|[Ff]orbid|FORBID|[Bb]anned|BANNED|[Rr]eserved|RESERVED))(?:\w*(?:allow|whitelist|valid|permitted)\w*|[A-Z][A-Z0-9_]+)`;
 /** `if name not in ALLOWED: return ...` earlier in the function, or `for name in self.allowed_tables:` around the query. */
 function pyAllowlisted(source: string, name: string, lineNo: number): boolean {
   if (!/^[A-Za-z_]\w*$/.test(name)) return false;

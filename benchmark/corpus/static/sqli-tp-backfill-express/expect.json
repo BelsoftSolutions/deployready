@@ -1,0 +1,10 @@
+{
+  "description": "An Express route file named backfill- is still a route",
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

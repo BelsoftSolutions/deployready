@@ -1,0 +1,9 @@
+{
+  "description": "Supabase applies every file in supabase/migrations, whatever its name",
+  "expected": [
+    {
+      "rule": "rls-disabled",
+      "present": true
+    }
+  ]
+}

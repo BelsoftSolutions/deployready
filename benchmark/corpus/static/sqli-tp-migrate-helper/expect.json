@@ -1,0 +1,10 @@
+{
+  "description": "A migrate- module that the app imports is not a hand-run script",
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

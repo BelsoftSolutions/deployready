@@ -1,0 +1,10 @@
+{
+  "description": "A settings map with dotted keys holds a real password, not a translation",
+  "expected": [
+    {
+      "rule": "possible-hardcoded-secret",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}
