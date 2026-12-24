@@ -1,7 +1,7 @@
 /**
  * nosql-injection (CWE-943).
- *  (a) MongoDB `$where` with a string built from a variable: server-side JavaScript injection (critical; warning when
- *      every interpolated value is a numeric cast).
+ *  (a) MongoDB `$where` with a string built from a variable: server-side JavaScript injection (critical; info when
+ *      every interpolated value is a numeric cast: safe today, fragile).
  *  (b) find/update/delete filters taken straight from req.body / req.query (or a field of them) in a project that uses
  *      MongoDB: `{ "$ne": null }` operator injection (warning), unless a sanitizer is used or the value is cast.
  */
@@ -102,7 +102,7 @@ export function nosqlJs(relPath: string, source: string, ctx: { mongo: boolean; 
         webFinding({
           rule: 'nosql-injection',
           title: numeric ? 'MongoDB $where built from a variable (numeric cast)' : 'NoSQL injection: MongoDB $where built from a variable',
-          severity: numeric ? 'warning' : 'critical',
+          severity: numeric ? 'info' : 'critical',
           file: relPath,
           line,
           description: numeric

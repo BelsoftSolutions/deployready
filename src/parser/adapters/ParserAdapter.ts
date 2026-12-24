@@ -18,6 +18,8 @@ export interface RouteHit {
   table?: boolean;
   /** Declared by a NestJS controller: dropped when the project changes every controller path globally (setGlobalPrefix, RouterModule, versioning). */
   nest?: boolean;
+  /** Top-level declaration the route belongs to (`export const photoRoutes = ...`), so a file exporting several routers is mounted per export. */
+  owner?: string;
 }
 
 /**
@@ -36,6 +38,8 @@ export interface MountHit {
   unresolved?: boolean;
   /** Flask `register_blueprint(bp, url_prefix=...)`: replaces the blueprint's own `url_prefix` instead of adding to it. */
   overridesPrefix?: boolean;
+  /** Exported name of a named import (`import { photoRoutes } from './photo'`). */
+  member?: string;
 }
 
 export interface ParseResult {

@@ -12,7 +12,7 @@
  */
 import { parse } from '@babel/parser';
 import _traverse from '@babel/traverse';
-import type { Scope } from '@babel/traverse';
+import type { NodePath, Scope } from '@babel/traverse';
 import type { Node, CallExpression, ClassDeclaration, ObjectExpression } from '@babel/types';
 import type { ParserAdapter, ParseResult, RouteHit, MountHit } from './ParserAdapter';
 import { isAuthMiddleware, guardEvidenceNames } from './authMiddleware';
@@ -358,12 +358,31 @@ interface FileMount extends LocalMount {
   source: string;
   guarded: boolean;
   guardNames: string[];
+  member?: string;
 }
 
 interface RouteRec {
   obj: Node;
   scope: Scope;
   hit: RouteHit;
+  declaredBy?: string;
+}
+
+/** The top-level binding a route belongs to: its router's, else the declaration it is written inside. */
+function topLevelOwner(p: NodePath, obj: Node): string | undefined {
+  if (obj.type === 'Identifier') {
+    const b = p.scope.getBinding(obj.name);
+    if (b && b.scope.block.type === 'Program') return obj.name;
+  }
+  let cur: NodePath | null = p;
+  while (cur) {
+    const parent: NodePath | null = cur.parentPath;
+    const top = parent?.node.type === 'Program' || parent?.node.type === 'ExportNamedDeclaration' || parent?.parentPath?.node.type === 'Program' || parent?.parentPath?.node.type === 'ExportNamedDeclaration';
+    const n = cur.node;
+    if (top && (n.type === 'VariableDeclarator' || n.type === 'FunctionDeclaration') && n.id?.type === 'Identifier') return n.id.name;
+    cur = parent;
+  }
+  return undefined;
 }
 
 export class BabelAdapter implements ParserAdapter {
@@ -376,6 +395,8 @@ export class BabelAdapter implements ParserAdapter {
     const mounts: MountHit[] = [];
     // local identifier -> module specifier it was imported/required from.
     const bindings = new Map<string, string>();
+    // local identifier -> exported name, for named imports.
+    const members = new Map<string, string>();
     // mounts of imported/required routers; resolved to prefixes after traversal.
     const fileMounts: FileMount[] = [];
     // routes recorded with the object they were registered on; prefixed after traversal.
@@ -440,9 +461,13 @@ export class BabelAdapter implements ParserAdapter {
       guardNames: string[],
       allowFunctions: boolean,
     ): void => {
+      const push = (source: string, local?: string): void => {
+        const member = local === undefined ? undefined : members.get(local);
+        fileMounts.push({ obj, scope, prefixes, source, guarded, guardNames, ...(member ? { member } : {}) });
+      };
       const src = moduleSource(target);
       if (src) {
-        fileMounts.push({ obj, scope, prefixes, source: src, guarded, guardNames });
+        push(src);
         return;
       }
       // Router factories: `v1.use('/budgets', auth, budgetRoutes(controllers))` / `require('./budgets')(deps)`.
@@ -451,7 +476,7 @@ export class BabelAdapter implements ParserAdapter {
         const viaRequire = moduleSource(callee);
         const viaImport = callee.type === 'Identifier' ? bindings.get(callee.name) : undefined;
         const factory = viaRequire ?? (viaImport && (viaImport.startsWith('.') || isRouterSpecifier(viaImport)) ? viaImport : undefined);
-        if (factory) fileMounts.push({ obj, scope, prefixes, source: factory, guarded, guardNames });
+        if (factory) push(factory, !viaRequire && callee.type === 'Identifier' ? callee.name : undefined);
         return;
       }
       if (allowFunctions && (target.type === 'FunctionExpression' || target.type === 'ArrowFunctionExpression')) {
@@ -461,7 +486,7 @@ export class BabelAdapter implements ParserAdapter {
       if (target.type !== 'Identifier') return;
       const imported = bindings.get(target.name);
       if (imported) {
-        fileMounts.push({ obj, scope, prefixes, source: imported, guarded, guardNames });
+        push(imported, target.name);
         return;
       }
       const b = scope.getBinding(target.name);
@@ -535,6 +560,7 @@ export class BabelAdapter implements ParserAdapter {
           // Record default/named/namespace bindings so mounts can resolve them.
           for (const spec of p.node.specifiers) {
             bindings.set(spec.local.name, src);
+            if (spec.type === 'ImportSpecifier' && spec.imported.type === 'Identifier') members.set(spec.local.name, spec.imported.name);
           }
         },
         VariableDeclarator(p) {
@@ -670,6 +696,7 @@ export class BabelAdapter implements ParserAdapter {
           const last = args[args.length - 1] as Node | undefined;
           const denied = last?.type === 'CallExpression' && /^deny_?all$/i.test(guardEvidenceNames(last)[0] ?? '');
           const routeKey = chain ? objectKey(owner) : key;
+          const declaredBy = topLevelOwner(p, owner);
           for (const routePath of paths) {
             const target = segments(routePath);
             const scoped = routeKey !== null && (scopeGuards.get(routeKey) ?? []).some((g) => covers(g.scope, target));
@@ -678,6 +705,7 @@ export class BabelAdapter implements ParserAdapter {
             routeRecs.push({
               obj: owner,
               scope,
+              declaredBy,
               hit: withNames(
                 {
                   method: method === 'all' ? 'ALL' : method.toUpperCase(),
@@ -734,14 +762,18 @@ export class BabelAdapter implements ParserAdapter {
 
     // Routes live under the prefixes of the router/plugin they were registered on; none resolvable = skipped.
     for (const r of routeRecs) {
+      // A router mounted inside this file is exposed through its parent too, so it is never split off by export.
+      const b = r.obj.type === 'Identifier' ? r.scope.getBinding(r.obj.name) : undefined;
+      const owner = b && localMounts.has(b.identifier) ? undefined : r.declaredBy;
+      const hit = owner ? { ...r.hit, owner } : r.hit;
       for (const above of ownerPrefixes(r.obj, r.scope)) {
-        routes.push(above ? { ...r.hit, path: joinPath(above, r.hit.path) } : r.hit);
+        routes.push(above ? { ...hit, path: joinPath(above, hit.path) } : hit);
       }
     }
 
     // Imported routers: mounts keep the prefix of whatever they were registered on; an unreadable prefix marks the mount unresolved.
     for (const m of fileMounts) {
-      const flags = { ...(m.guarded ? { guarded: true } : {}) };
+      const flags = { ...(m.guarded ? { guarded: true } : {}), ...(m.member ? { member: m.member } : {}) };
       const above = ownerPrefixes(m.obj, m.scope);
       if (m.prefixes === null || above.length === 0) {
         mounts.push(withNames({ prefix: '', source: m.source, unresolved: true, ...flags }, m.guardNames));
