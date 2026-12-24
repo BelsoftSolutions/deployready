@@ -392,6 +392,25 @@ export class BabelAdapter implements ParserAdapter {
     const scopedNames = (key: string | null, target: string[]): string[] =>
       key === null ? [] : (scopeGuards.get(key) ?? []).filter((g) => covers(g.scope, target)).flatMap((g) => g.names);
 
+    // `new Hono().use(requireUser).route('/me', me)`: a guard applied earlier in the same call chain covers what follows it.
+    const chainGuardNames = (obj: Node, target: string[]): string[] | null => {
+      let found: string[] | null = null;
+      let cur = obj;
+      while (cur.type === 'CallExpression' && cur.callee.type === 'MemberExpression') {
+        if (calleeName(cur.callee)?.toLowerCase() === 'use') {
+          const args = cur.arguments as Node[];
+          const first = args[0];
+          const under = first?.type === 'StringLiteral' ? first.value.replace(/\/\*+$/, '') : '';
+          const guards = args.filter((a) => isGuard(a));
+          if (guards.length && !PATTERN_PREFIX.test(under) && covers(segments(under), target)) {
+            found = [...(found ?? []), ...guards.flatMap(guardEvidenceNames)];
+          }
+        }
+        cur = cur.callee.object;
+      }
+      return found;
+    };
+
     // A recognised auth middleware, unless it is an identifier imported from a routes/controllers module.
     const isGuard = (a: Node): boolean => {
       if (!isAuthMiddleware(a)) return false;
@@ -559,7 +578,11 @@ export class BabelAdapter implements ParserAdapter {
           // Hono: app.route('/admin', adminApp)  (Express' one-argument app.route('/x') is a chain base, handled with its verbs)
           if (method === 'route' && args.length >= 2 && args[1]) {
             const prefix = resolveStr(args[0] as Node, scope);
-            recordMount(callee.object, scope, prefix === null ? null : [prefix], args[1], false, [], false);
+            const target = segments(prefix ?? '');
+            const chained = chainGuardNames(callee.object, target);
+            const scoped = key !== null && (scopeGuards.get(key) ?? []).some((g) => covers(g.scope, target));
+            const names = [...(chained ?? []), ...scopedNames(key, target)];
+            recordMount(callee.object, scope, prefix === null ? null : [prefix], args[1], chained !== null || scoped, names, false);
             return;
           }
 
@@ -643,11 +666,15 @@ export class BabelAdapter implements ParserAdapter {
             routeGuards = args.slice(1, -1).filter((a) => isGuard(a));
           }
           if (!paths) return;
+          // `.delete(security.denyAll())`: a lone "refuse everyone" handler leaves nothing to reach.
+          const last = args[args.length - 1] as Node | undefined;
+          const denied = last?.type === 'CallExpression' && /^deny_?all$/i.test(guardEvidenceNames(last)[0] ?? '');
           const routeKey = chain ? objectKey(owner) : key;
           for (const routePath of paths) {
             const target = segments(routePath);
             const scoped = routeKey !== null && (scopeGuards.get(routeKey) ?? []).some((g) => covers(g.scope, target));
-            const names = [...routeGuards.flatMap(guardEvidenceNames), ...scopedNames(routeKey, target)];
+            const chained = chain ? null : chainGuardNames(callee.object, target);
+            const names = [...routeGuards.flatMap(guardEvidenceNames), ...(chained ?? []), ...scopedNames(routeKey, target)];
             routeRecs.push({
               obj: owner,
               scope,
@@ -655,8 +682,9 @@ export class BabelAdapter implements ParserAdapter {
                 {
                   method: method === 'all' ? 'ALL' : method.toUpperCase(),
                   path: routePath,
-                  line: p.node.loc?.start.line,
-                  guarded: routeGuards.length > 0 || scoped,
+                  // The verb's own line: in `x.get(..).post(..)` every call node starts where the chain starts.
+                  line: callee.property.loc?.start.line,
+                  guarded: denied || routeGuards.length > 0 || scoped || chained !== null,
                 },
                 names,
               ),

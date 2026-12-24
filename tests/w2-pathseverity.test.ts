@@ -40,7 +40,7 @@ describe('w2: .env handling', () => {
     });
     const x = byRule(f, 'env-not-ignored')[0]!;
     expect(x.severity).toBe('warning');
-    expect(x.title).toBe('Committed .env contains only placeholder values');
+    expect(x.title).toBe('Committed .env holds no private secrets (placeholders or public values)');
   });
 
   it('a tracked .env with only localhost URLs is a warning', async () => {

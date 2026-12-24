@@ -1,0 +1,10 @@
+{
+  "description": "Caller-supplied table name with no check",
+  "expected": [
+    {
+      "rule": "py-sql-fstring",
+      "present": true,
+      "severity": "warning"
+    }
+  ]
+}

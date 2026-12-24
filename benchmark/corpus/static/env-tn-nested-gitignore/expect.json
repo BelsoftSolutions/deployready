@@ -1,0 +1,4 @@
+{
+  "description": "Root .gitignore covers .env; a later nested .gitignore must not replace it",
+  "expected": [{ "rule": "env-not-ignored", "present": false }]
+}

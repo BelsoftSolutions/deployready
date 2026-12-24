@@ -1,0 +1,10 @@
+{
+  "description": "The Razorpay key secret returned to a caller",
+  "expected": [
+    {
+      "rule": "secret-handout",
+      "present": true,
+      "severity": "critical"
+    }
+  ]
+}

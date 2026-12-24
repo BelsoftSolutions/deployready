@@ -30,7 +30,7 @@ const keyOf = (f: Pick<Finding, 'rule' | 'file' | 'line'>): string => `${f.rule}
 /** Why a finding is still there after its fix ran, in plain words. */
 function stillReason(left: Finding, change: string): string {
   if (/history/i.test(left.title)) {
-    return 'the file is now untracked and ignored, but its secrets are still in git history: purge the history (git filter-repo) and rotate every secret it held';
+    return 'the file is now untracked and ignored, but earlier commits still contain it: rotate any real secret it ever held and purge the history (git filter-repo)';
   }
   if (/committed to git/i.test(left.title)) {
     return `it is still tracked by git (${change.trim() || 'git rm --cached did not run'}); run \`git rm --cached -- ${left.file ?? '<file>'}\` in the repository that tracks it, then commit`;

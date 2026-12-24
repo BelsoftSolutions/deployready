@@ -1,0 +1,9 @@
+{
+  "description": "React escapes what renderToString renders from JSX",
+  "expected": [
+    {
+      "rule": "xss-sink",
+      "present": false
+    }
+  ]
+}

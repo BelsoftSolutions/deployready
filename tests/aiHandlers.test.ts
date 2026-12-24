@@ -166,6 +166,7 @@ describe('OllamaHandler', () => {
     expect(body).toEqual({
       model: 'tiny',
       stream: false,
+      options: { num_ctx: 12_000 },
       messages: [
         { role: 'system', content: 'SYS' },
         { role: 'user', content: 'USR' },

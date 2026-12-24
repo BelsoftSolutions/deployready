@@ -13,6 +13,9 @@ import chalk from 'chalk';
 import ora from 'ora';
 import { CodeParser } from '../parser/CodeParser';
 import { VulnerabilityDetector } from '../analysis/VulnerabilityDetector';
+import { scanGitHistory } from '../secrets/history';
+import { supabaseStep } from '../supabase';
+import { firebaseStep } from '../firebase';
 import { IssueAggregator } from '../analysis/IssueAggregator';
 import { LocalhostDetector } from '../dynamic/LocalhostDetector';
 import { DynamicTester, skippedScanNote } from '../dynamic/DynamicTester';
@@ -49,6 +52,9 @@ interface SessionState {
   aiFindings: Finding[];
   aiSummary?: string;
 }
+
+/** A spinner that leaves stdin alone: ora's default pauses it on stop, and the next prompt would end the process. */
+const spin = (text: string) => ora({ text, discardStdin: false }).start();
 
 export class InteractiveShell {
   private state: SessionState;
@@ -165,9 +171,15 @@ export class InteractiveShell {
   // ---------------------------------------------------------------- steps
 
   private async parse(): Promise<void> {
-    const spinner = ora('Parsing codebase + static scan…').start();
+    const spinner = spin('Parsing codebase + static scan…');
     this.state.graph = await CodeParser.analyze(this.state.target);
     this.state.staticFindings = await VulnerabilityDetector.scan(this.state.target, undefined, this.state.graph.routes);
+    // The same static sources as `analyze`: without them the session scored a leaked key in git history as absent.
+    spinner.text = 'Scanning git history and database rules…';
+    const history = await scanGitHistory(this.state.target);
+    const supabase = await supabaseStep(this.state.target, {});
+    const firebase = await firebaseStep(this.state.target, {});
+    this.state.staticFindings.push(...history.findings, ...supabase.staticFindings, ...firebase.staticFindings);
     this.recompute();
     spinner.succeed(
       `Parsed ${this.state.graph.fileCount} files, ${this.state.graph.routes.length} routes — ${this.state.staticFindings.length} static findings.`,
@@ -190,7 +202,7 @@ export class InteractiveShell {
       this.recompute();
       return;
     }
-    const detect = ora('Looking for a local server on localhost…').start();
+    const detect = spin('Looking for a local server on localhost…');
     const app = await LocalhostDetector.find(this.config.defaultPorts);
     if (!app) {
       detect.info('No local server found listening on common ports. Start your app, then run `dynamic` again.');
@@ -204,7 +216,7 @@ export class InteractiveShell {
     }
     const aggressive = await this.confirm('Also run aggressive tests (small burst to probe rate limiting)?', false);
 
-    const spinner = ora('Running live tests…').start();
+    const spinner = spin('Running live tests…');
     this.state.dynamic = await DynamicTester.run(app.baseUrl, routes, { aggressive });
     this.recompute();
     spinner.succeed(`Live tests done — ${this.state.dynamic.findings.length} runtime findings.`);
@@ -229,7 +241,7 @@ export class InteractiveShell {
       if (!(await this.confirm('Continue with AI analysis?', true))) return logger.info('Skipped AI analysis.');
     }
 
-    const spinner = ora(`Analyzing with ${this.config.model}…`).start();
+    const spinner = spin(`Analyzing with ${this.config.model}…`);
     try {
       const analysis = await router.analyze(this.buildReport());
       const verified = await verifyAiFindings(analysis.findings, this.state.target);
@@ -400,7 +412,7 @@ export class InteractiveShell {
       logger.warn(`AI provider not ready: ${ready.message}`);
       return this.offerManualMark(f);
     }
-    const spinner = ora('Asking the model for a fix…').start();
+    const spinner = spin('Asking the model for a fix…');
     let snippet, suggestion;
     try {
       snippet = await FixManager.snippetFor(f, editor);
@@ -434,7 +446,7 @@ export class InteractiveShell {
    * the finding open: a live fix needs proof.
    */
   private async verifyAndMark(f: Finding, appliedChange: boolean): Promise<void> {
-    const spinner = ora('Verifying the fix…').start();
+    const spinner = spin('Verifying the fix…');
     const ctx = {
       target: this.state.target,
       dynamic: this.state.dynamic

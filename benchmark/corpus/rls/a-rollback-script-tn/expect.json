@@ -1,0 +1,9 @@
+{
+  "description": "A rollback script is not part of the final state",
+  "expected": [
+    {
+      "rule": "rls-disabled",
+      "present": false
+    }
+  ]
+}

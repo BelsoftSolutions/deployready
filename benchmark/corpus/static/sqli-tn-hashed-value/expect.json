@@ -1,0 +1,9 @@
+{
+  "description": "A request value that only reaches SQL through a hash function is hex text",
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": false
+    }
+  ]
+}

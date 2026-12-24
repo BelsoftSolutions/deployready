@@ -1,0 +1,10 @@
+{
+  "description": "A literal password in a config object",
+  "expected": [
+    {
+      "rule": "possible-hardcoded-secret",
+      "present": true,
+      "file": "config.ts"
+    }
+  ]
+}

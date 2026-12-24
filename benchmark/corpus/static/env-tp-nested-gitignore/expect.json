@@ -1,0 +1,4 @@
+{
+  "description": "A nested .gitignore lists .env for its own folder only, so the root .env is not ignored",
+  "expected": [{ "rule": "env-not-ignored", "present": true, "file": ".env" }]
+}

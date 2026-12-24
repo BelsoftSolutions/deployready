@@ -31,6 +31,9 @@ export class OllamaHandler {
     const body = {
       model: this.model,
       stream: false,
+      // Ollama's default window is a few thousand tokens and silently cuts the start of a longer prompt (our instructions),
+      // so the model then invents what the report was. Ask for room for the whole prompt and the reply.
+      options: { num_ctx: OllamaHandler.contextTokens + 4_000 },
       messages: [
         { role: 'system', content: prompt.system },
         { role: 'user', content: prompt.user },

@@ -1,0 +1,13 @@
+{
+  "description": "A password label in a translation dictionary",
+  "expected": [
+    {
+      "rule": "possible-hardcoded-secret",
+      "present": false
+    },
+    {
+      "rule": "hardcoded-secret",
+      "present": false
+    }
+  ]
+}

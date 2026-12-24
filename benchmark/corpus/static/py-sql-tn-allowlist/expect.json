@@ -1,0 +1,10 @@
+{
+  "description": "Table name checked against an allowlist before the query",
+  "expected": [
+    {
+      "rule": "py-sql-fstring",
+      "present": true,
+      "severity": "info"
+    }
+  ]
+}

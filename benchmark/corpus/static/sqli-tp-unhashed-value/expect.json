@@ -1,0 +1,11 @@
+{
+  "description": "The same query with the request value placed in the text is injectable",
+  "expected": [
+    {
+      "rule": "sql-injection",
+      "present": true,
+      "file": "login.js",
+      "severity": "critical"
+    }
+  ]
+}

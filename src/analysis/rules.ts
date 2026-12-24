@@ -1019,6 +1019,20 @@ function pyEnclosingDef(source: string, lineNo: number): string {
   return lines.slice(start, end).join('\n');
 }
 
+const PY_ALLOWLIST = String.raw`(?:self\.|cls\.)?(?:\w*(?:allow|whitelist|valid|permitted)\w*|[A-Z][A-Z0-9_]+)`;
+/** `if name not in ALLOWED: return ...` earlier in the function, or `for name in self.allowed_tables:` around the query. */
+function pyAllowlisted(source: string, name: string, lineNo: number): boolean {
+  if (!/^[A-Za-z_]\w*$/.test(name)) return false;
+  const before = source.split('\n').slice(0, lineNo).join('\n');
+  const scope = before.slice(Math.max(0, before.search(/(?:^|\n)[ \t]*(?:async\s+)?def\s(?![\s\S]*\n[ \t]*(?:async\s+)?def\s)/)));
+  const guard = new RegExp(`\\bif\\s+${name}(?:\\.(?:lower|upper|strip)\\(\\))*\\s+not\\s+in\\s+${PY_ALLOWLIST}\\s*:\\s*(?:return|raise)\\b`);
+  const loop = new RegExp(`\\bfor\\s+${name}\\s+in\\s+${PY_ALLOWLIST}\\s*:`);
+  if (!guard.test(scope) && !loop.test(scope)) return false;
+  // reassigned after the check: the check no longer says anything about it
+  const after = scope.slice(Math.max(scope.search(guard), scope.search(loop)));
+  return !new RegExp(`(?:^|\\n)[ \\t]*${name}\\s*=(?!=)`).test(after);
+}
+
 function refinePySqlFstring(c: RuleContext): RuleRefinement | undefined {
   const exprs = pyFstringExprs(c.line, c.index);
   if (!exprs || exprs.length === 0) return undefined;
@@ -1026,6 +1040,9 @@ function refinePySqlFstring(c: RuleContext): RuleRefinement | undefined {
   const callWindow = c.source.split('\n').slice(Math.max(0, c.lineNo - 3), c.lineNo).join('\n');
   if (/\bsqlglot\.(?:parse_one|parse|transpile)\s*\(\s*$|\bparse_one\s*\(\s*$|\bsqlglot\.(?:parse_one|parse|transpile)\s*\(\s*f["']/m.test(callWindow)) return { skip: true };
   const bare = exprs.map((e) => e.trim());
+  if (bare.every((e) => pyAllowlisted(c.source, e, c.lineNo))) {
+    return { severity: 'info', title: 'SQL f-string with a name checked against an allowlist in the code' };
+  }
   if (bare.every((e) => /^[A-Za-z_]\w*$/.test(e) && new RegExp(`^\\s*${e}\\s*=\\s*(?:\\w+\\.)*(?:quote|escape|format_ident|sanitize)\\w*\\(`, 'm').test(c.source) && !new RegExp(`^\\s*${e}\\s*=\\s*(?!(?:\\w+\\.)*(?:quote|escape|format_ident|sanitize))`, 'm').test(c.source))) return { skip: true };
   // `{table}` / `{', '.join(cols)}` where every name is fixed by the code (a constant mapping, a literal loop): nothing to inject.
   const names = exprs.flatMap((e) => (PY_CONST_EXPR_RE.test(e) || PY_PLACEHOLDERS_EXPR_RE.test(e) || PY_QUOTED_IDENT_EXPR_RE.test(e) ? [] : e.replace(/(['"]).*?\1/g, ' ').match(/\b[A-Za-z_]\w*\b/g) ?? []));
@@ -1708,7 +1725,7 @@ const GENERIC_RULES: LineRule[] = [
     context: 'any', // the match starts at the opening quote of a string
     // 0.8.1: tests and translation files never ship a request over that URL, and a namespace IRI (JSON-LD `@context`,
     // `xmlns=`, a WebFinger `rel`) is an identifier that is never fetched. 489 of the 489 reviewed hits in the polyglot benchmark.
-    skip: ({ relPath, line, index }) => isTestPath(relPath) || isTestishFileName(relPath) || I18N_PATH_RE.test(relPath) || isNamespaceIri(line, index),
+    skip: ({ relPath, line, index }) => isTestPath(relPath) || isTestishFileName(relPath) || I18N_PATH_RE.test(relPath) || isNamespaceIri(line, index) || isUnroutableHost(line, index),
     owasp: 'A02:2025',
     cwe: 'CWE-319',
     recommendation:
@@ -1716,6 +1733,12 @@ const GENERIC_RULES: LineRule[] = [
     evidence: true,
   },
 ];
+
+/** `http://link-to-app`, `http://supabase_kong:8000`: a bare internal or placeholder name (no dot), not an endpoint on the internet. */
+function isUnroutableHost(line: string, index: number): boolean {
+  const host = /^http:\/\/([^/\s"'`:?#$]+)(?=$|[/\s"'`:?#])/.exec(line.slice(index + 1))?.[1];
+  return host !== undefined && !host.includes('.');
+}
 
 /** Translation / locale files: UI text, not code that makes requests. */
 const I18N_PATH_RE = /(?:^|\/)(?:lang|langs|locale|locales|i18n|l10n|translations?|intl)\/|\.(?:po|pot|xlf|xliff|arb)$/i;

@@ -115,6 +115,8 @@ export function isAuthMiddlewareName(name: string): boolean {
   // `validateAuth` / `validateLogin` validate a payload; only validateToken/validateSession check credentials.
   if (words.includes('validate') && !words.includes('token') && !words.includes('session')) return false;
   if (words.some((w) => GUARD_WORDS.has(w))) return true;
+  // `denyAll()` refuses every caller.
+  if (words.join('') === 'denyall') return true;
   for (const [noun, verbs] of Object.entries(NOUN_VERBS)) {
     if (words.includes(noun) && words.some((w) => verbs.includes(w))) return true;
   }

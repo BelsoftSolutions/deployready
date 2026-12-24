@@ -31,11 +31,14 @@ function balanced(source: string, open: number): string {
 }
 
 /** Env names holding a server-side secret that the source reads, with the local variables they are stored in. */
+/** Identifiers a provider's checkout hands to every browser; the matching `..._KEY_SECRET` stays secret. */
+const PUBLIC_ID_ENV_RE = /^RAZORPAY_(?:\w+_)?KEY_ID$/;
+
 function secretEnvs(source: string): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const m of source.matchAll(ENV_CALL_RE)) {
     const env = m[1] ?? m[2]!;
-    if (!DB_URL_ENV_RE.test(env) && (!SECRET_NAME_RE.test(env) || PUBLIC_NAME_RE.test(env))) continue;
+    if (!DB_URL_ENV_RE.test(env) && (!SECRET_NAME_RE.test(env) || PUBLIC_NAME_RE.test(env) || PUBLIC_ID_ENV_RE.test(env))) continue;
     const vars = out.get(env) ?? [];
     const lineStart = source.lastIndexOf('\n', m.index!) + 1;
     const before = source.slice(lineStart, m.index!);
