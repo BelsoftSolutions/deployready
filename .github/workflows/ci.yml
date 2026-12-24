@@ -5,7 +5,7 @@ name: CI
 # so review doesn't depend on a human re-running them by hand.
 #
 # Third-party actions are pinned to commit SHAs (tag in the trailing comment):
-#   actions/checkout   v4.2.2  11bd71901bbe5b1630ceea73d27597364c9af683
+#   actions/checkout   v7.0.1  3d3c42e5aac5ba805825da76410c181273ba90b1
 #   actions/setup-node v4.4.0  49933ea5288caeca8642d1e84afbd3f7d6820020
 
 on:

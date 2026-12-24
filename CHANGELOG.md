@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.3
+
+Maintenance release: dependency advisories and documentation. No changes to scan rules or scoring, no new runtime dependencies.
+
+- Dependencies: `axios` now requires `^1.22.0` (past advisory GHSA-6746-99mh-37fc), and this repository's lockfile moves `axios` to 1.23.0 and `hono` to 4.13.28.
+- README rewritten as a short guide; the full reference moved to docs/REFERENCE.md. It now says that the bare `npx deployready@latest` runs a quick scan and that the guided session is `npx deployready@latest interactive`.
+- GitHub Action examples point at this release, and a test keeps the pins and the documented version true.
+- CI and publish workflows use `actions/checkout` 7.0.1.
+- SECURITY.md lists 0.8.x as the supported line.
+
 ## 0.8.2
 
 Live-testing release. It closes the gaps the 0.8.1 IDOR pilot found on real apps: writes that name the record in the JSON body, apps you can only sign in to through OAuth, Google or an emailed link, Supabase tables whose owner sits one foreign key away, and tRPC / query-parameter routes that needed a hand-written policy. No new runtime dependencies (Playwright stays optional and is installed on demand), no breaking changes.

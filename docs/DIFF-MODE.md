@@ -29,7 +29,7 @@ On `pull_request` events the action runs `--diff origin/<base branch>` (it fetch
 ```yaml
 - uses: actions/checkout@v4
   with: { fetch-depth: 0 }
-- uses: BelsoftSolutions/deployready@v1
+- uses: BelsoftSolutions/deployready@v0.8.3
   with: { fail-on: critical }   # pr-mode defaults to 'true'
 ```
 
