@@ -43,9 +43,10 @@ runs:
 
     - name: Install Node.js
       if: env.DR_NEED_NODE == 'true'
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: '20'
+        package-manager-cache: false
 
     - name: Run DeployReady
       id: scan
@@ -95,7 +96,7 @@ runs:
 
     - name: Upload full report
       if: always()
-      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: deployready-report
         path: |
@@ -106,7 +107,7 @@ runs:
 
     - name: Sticky PR comment
       if: always() && inputs.comment == 'true' && github.event_name == 'pull_request'
-      uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
         DR_SUMMARY_FILE: deployready-summary.md
         DR_ACTION_PATH: ${{ github.action_path }}
@@ -117,7 +118,7 @@ runs:
 
     - name: Upload SARIF
       if: always() && inputs.sarif == 'true' && hashFiles('deployready.sarif') != ''
-      uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       with:
         sarif_file: deployready.sarif
         category: deployready
