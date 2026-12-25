@@ -121,15 +121,17 @@ jobs:
           printf '%s\n' "const app = require('express')();" \
             "app.get('/u', (req, res) => db.query('SELECT * FROM users WHERE id = ' + req.query.id));" > vulnerable/app.js
 
-      - name: Clean app passes (comment and SARIF upload included)
+      # The comment and SARIF steps run on release branches only: elsewhere a "100/100" comment about
+      # the sample app would read as a verdict on the pull request.
+      - name: Clean app passes (comment and SARIF upload on release branches)
         uses: ./action-under-test
         env:
           npm_config_offline: 'true'
         with:
           path: clean
           version: ${{ steps.setup.outputs.version }}
-          comment: ${{ env.CAN_WRITE == 'true' && matrix.os == 'ubuntu-latest' }}
-          sarif: ${{ env.CAN_WRITE == 'true' && matrix.os == 'ubuntu-latest' }}
+          comment: ${{ env.CAN_WRITE == 'true' && matrix.os == 'ubuntu-latest' && startsWith(github.head_ref, 'release/') }}
+          sarif: ${{ env.CAN_WRITE == 'true' && matrix.os == 'ubuntu-latest' && startsWith(github.head_ref, 'release/') }}
 
       - name: Check the reports were written
         shell: bash
