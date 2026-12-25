@@ -14,6 +14,7 @@ describe('pass-through middleware', () => {
   it.each([
     ['logs a condition', mw('if (req.user) console.log("in"); next();')],
     ['records the user', mw('req.user = req.cookies.u; res.locals.a = 1; res.cookie("a", "b"); next();')],
+    ['records a token reported through a callback', mw('const token = req.headers.a; if (token) jwt.verify(token, KEY, (err, data) => { if (!err) { store.put(token, data); res.cookie("t", token); } }); next();')],
     ['returns next()', mw('track(); return next();')],
   ])('is not a guard when it %s', (_name, body) => {
     expect(stillGuard(body)).toBe(false);
@@ -37,6 +38,10 @@ describe('pass-through middleware', () => {
     ['hands next to a helper', mw('limit(next); next();')],
     ['aliases res', mw('const r = res; r.status(401); next();')],
     ['reaches res through req', mw('req.res.sendStatus(401); next();')],
+    ['hands a header value to unknown code', mw('const token = req.headers.authorization; strictDecode(token); next();')],
+    ['hands a destructured value to unknown code', mw('const { authorization } = req.headers; const t = authorization; sessions.open(t); next();')],
+    ['hands a looked-up value to unknown code', mw('const id = req.get("x-id"); store.find(id).then((u) => mustExist2(u)); next();')],
+    ['throws in an error-first callback', mw('lib.verify(req.headers.a, KEY, (err) => { if (err) throw err; }); next();')],
     ['has another signature', mw('await next();', 'c, next')],
     ['is not in the project', "module.exports.requireAuth = require('some-auth-package');"],
   ])('stays a guard when it %s', (_name, body) => {
@@ -47,6 +52,12 @@ describe('pass-through middleware', () => {
     const body = "const { look } = require('./helper');\n" + mw('look(req); next();');
     expect(stillGuard(body, { 'helper.js': 'exports.look = (r) => { r.seen = true; };' })).toBe(false);
     expect(stillGuard(body, { 'helper.js': 'exports.look = (r) => { if (!r.user) throw new Error("no"); };' })).toBe(true);
+  });
+
+  it('keeps a guard whose helper answers or drops the request through it', () => {
+    const body = "const { look } = require('./helper');\n" + mw('look(req); next();');
+    expect(stillGuard(body, { 'helper.js': 'exports.look = (r) => { if (!r.user) r.res.sendStatus(401); };' })).toBe(true);
+    expect(stillGuard(body, { 'helper.js': 'exports.look = (r) => { if (!r.user) r.destroy(); };' })).toBe(true);
   });
 
   it('keeps line numbers and offsets', () => {

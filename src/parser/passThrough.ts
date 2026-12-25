@@ -23,7 +23,7 @@ const RES_DECORATORS = new Set(['cookie', 'clearCookie', 'set', 'setHeader', 'he
 const ASSERTING = new Set(['require', 'ensure', 'assert', 'verify', 'check', 'validate', 'authenticate', 'authorize', 'authorise', 'enforce', 'protect', 'guard', 'must', 'deny', 'reject', 'forbid', 'abort', 'restrict']);
 
 /** Built-ins that take request data and never throw on it. */
-const HARMLESS_CALL = /^(?:Boolean|String|Number|Array\.isArray|console\.(?:log|info|warn|error|debug)|Date\.now|Object\.(?:keys|values|entries))$/;
+const HARMLESS_CALL = /^(?:Boolean|String|Number|Array\.isArray|console\.(?:log|info|warn|error|debug)|Date\.now|Object\.(?:keys|values|entries)|(?:jwt|jws|jsonwebtoken)\.decode)$/;
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -57,7 +57,7 @@ function unwrap(n: Any): Any {
 }
 
 function isFunction(n: Any): boolean {
-  return !!n && ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(n.type);
+  return !!n && ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ObjectMethod'].includes(n.type);
 }
 
 function requireSpec(n: Any): string | null {
@@ -180,7 +180,15 @@ class Project {
     }
     if (n.type === 'MemberExpression' && !n.computed && n.object.type === 'Identifier' && n.property.type === 'Identifier') {
       const imported = file.imports.get(n.object.name);
-      if (!imported || imported.member !== null || (file.declared.get(n.object.name) ?? 0) > 1) return null;
+      if (!imported) {
+        // A method of an object literal declared in this file (`const sessions = { put (k) {} }`).
+        const object = (file.declared.get(n.object.name) ?? 0) === 1 ? unwrap(file.locals.get(n.object.name)) : null;
+        if (object?.type !== 'ObjectExpression') return null;
+        const member = object.properties.find((p: Any) => p.key?.type === 'Identifier' && p.key.name === n.property.name && !p.computed);
+        const value = member?.type === 'ObjectMethod' ? member : unwrap(member?.value);
+        return isFunction(value) ? { node: value, file } : null;
+      }
+      if ( imported.member !== null || (file.declared.get(n.object.name) ?? 0) > 1) return null;
       const target = this.module(file.relPath, imported.spec);
       return target ? this.exported(target, n.property.name, depth + 1) : null;
     }
@@ -231,23 +239,70 @@ function paramNames(fn: Any): Set<string> {
   return out;
 }
 
+/** `res.cookie(...)` and the like: writes to the response without ending it. */
+function isDecorator(callee: Any, response: string): boolean {
+  return callee.type === 'MemberExpression' && !callee.computed && callee.object.name === response && RES_DECORATORS.has(callee.property.name);
+}
+
+/** A string, RegExp, Map or Set operation: none of them throws on what a request holds. */
+function isBuiltInRead(callee: Any, file: FileInfo): boolean {
+  if (callee.type !== 'MemberExpression' || callee.computed) return false;
+  if (callee.object.type === 'RegExpLiteral' || /^(?:substring|substr|slice|startsWith|endsWith|includes|indexOf)$/.test(callee.property.name)) return true;
+  const object = callee.object.type === 'Identifier' && (file.declared.get(callee.object.name) ?? 0) === 1 ? unwrap(file.locals.get(callee.object.name)) : null;
+  return object?.type === 'NewExpression' && /^(?:Weak)?(?:Map|Set)$/.test(object.callee.name) && /^(?:has|get|set|add)$/.test(callee.property.name);
+}
+
+/** A Node-style callback: its caller hands failures to it instead of throwing. */
+function isErrorFirst(arg: Any): boolean {
+  const fn = unwrap(arg);
+  return isFunction(fn) && fn.params[0]?.type === 'Identifier' && /^_?(?:e|err|error)$/i.test(fn.params[0].name);
+}
+
+/** `request` plus every local that takes its value from it (`const token = req.headers.authorization`). */
+function derivedFrom(body: Any, request: Set<string>): Set<string> {
+  const names = new Set(request);
+  const add = (pattern: Any): void => {
+    walk(pattern, (n) => void (n.type === 'Identifier' && names.add(n.name)));
+  };
+  for (let size = -1; size !== names.size; ) {
+    size = names.size;
+    walk(body, (n) => {
+      if (n.type === 'VariableDeclarator' && n.init && mentions(n.init, names)) add(n.id);
+      else if (n.type === 'AssignmentExpression' && mentions(n.right, names)) add(n.left);
+      else if ((n.type === 'ForOfStatement' || n.type === 'ForInStatement') && mentions(n.right, names)) add(n.left);
+      else if (n.type === 'CallExpression' && (mentions(n.callee, names) || n.arguments.some((a: Any) => mentions(a, names)))) {
+        for (const a of n.arguments) if (isFunction(unwrap(a))) for (const p of unwrap(a).params) add(p);
+      }
+    });
+  }
+  return names;
+}
+
 /** Could running this function body refuse the request by throwing, directly or in a function it hands the request to? */
-function mayRefuse(project: Project, fn: Any, file: FileInfo, request: Set<string>, depth: number): boolean {
+function mayRefuse(project: Project, fn: Any, file: FileInfo, request: Set<string>, depth: number, response = ''): boolean {
   let refuses = false;
+  const tainted = derivedFrom(fn.body, request);
+  // Calls in an error-first callback run after the failure was already handed over; a `throw` there still counts.
+  const reported = new Set<Any>();
+  walk(fn.body, (n) => {
+    if (n.type === 'CallExpression') for (const a of n.arguments) if (isErrorFirst(a)) walk(unwrap(a).body, (inner) => void reported.add(inner));
+  });
   walk(fn.body, (n) => {
     if (refuses) return;
     if (n.type === 'ThrowStatement') refuses = true;
-    else if (n.type === 'NewExpression') refuses = n.arguments.some((a: Any) => mentions(a, request));
-    else if (n.type === 'TaggedTemplateExpression') refuses = mentions(n.quasi, request);
+    // A helper that was given the request can still answer or drop it (`r.res.sendStatus(401)`, `r.destroy()`).
+    else if (n.type === 'MemberExpression' && !n.computed && n.object.type === 'Identifier' && tainted.has(n.object.name) && /^(?:res|socket|destroy|connection|next)$/.test(n.property.name)) refuses = true;
+    else if (n.type === 'NewExpression') refuses = n.arguments.some((a: Any) => mentions(a, tainted));
+    else if (n.type === 'TaggedTemplateExpression') refuses = mentions(n.quasi, tainted);
     else if (n.type === 'CallExpression') {
       const callback = n.arguments.some((a: Any) => isFunction(unwrap(a)));
       if (!callback && calleeWords(n.callee).some((w) => ASSERTING.has(w))) refuses = true;
-      else if (n.arguments.some((a: Any) => mentions(a, request)) && !HARMLESS_CALL.test(dotted(n.callee))) {
+      else if (n.arguments.some((a: Any) => mentions(a, tainted)) && !HARMLESS_CALL.test(dotted(n.callee)) && !n.arguments.some(isErrorFirst) && !reported.has(n) && !isDecorator(n.callee, response) && !isBuiltInRead(n.callee, file)) {
         const target = depth < MAX_DEPTH ? project.resolve(n.callee, file) : null;
         if (!target || !isFunction(target.node) || n.arguments.some((a: Any) => a.type === 'SpreadElement')) refuses = true;
         else {
           // Only the parameters that receive the request carry it further.
-          const passed = target.node.params.filter((_: Any, i: number) => n.arguments[i] && mentions(n.arguments[i], request));
+          const passed = target.node.params.filter((_: Any, i: number) => n.arguments[i] && mentions(n.arguments[i], tainted));
           refuses = mayRefuse(project, target.node, target.file, paramNames({ params: passed }), depth + 1);
         }
       }
@@ -316,7 +371,7 @@ function passesEveryRequest(project: Project, fn: Any, file: FileInfo): boolean 
       else if ((parent?.type === 'VariableDeclarator' && parent.init === n) || (parent?.type === 'AssignmentExpression' && parent.right === n)) ok = false;
     }
   }
-  return ok && !mayRefuse(project, fn, file, request, 0);
+  return ok && !mayRefuse(project, fn, file, request, 0, res.name);
 }
 
 /** `guard` or `factory()` as written at a mount: the middleware function behind it, when the project holds it. */
