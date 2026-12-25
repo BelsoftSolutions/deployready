@@ -110,7 +110,7 @@ jobs:
         id: setup
         shell: bash
         run: |
-          (cd action-under-test && npm ci && npm pack)
+          (cd action-under-test && npm ci && npm run build && npm pack)
           version=$(node -p "require('./action-under-test/package.json').version")
           echo "version=$version" >> "$GITHUB_OUTPUT"
           npm install --no-save "./action-under-test/deployready-$version.tgz"
