@@ -140,6 +140,24 @@ jobs:
           test -s deployready.sarif && test -s deployready-summary.md
           rm deployready.json deployready.sarif deployready-summary.md
 
+      # A base branch holding the vulnerable app, then a second hole on top: on pull requests the
+      # action fetches the base and must report the new one only. (The clean leg above has no repository
+      # yet, so it covers the full-scan fallback and logs a "could not fetch" warning.)
+      - name: Prepare a base branch for PR mode
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
+        run: |
+          commit() { git add vulnerable && git -c user.name=ci -c user.email=ci@example.invalid commit -qm "$1"; }
+          git init -q .
+          git init -q --bare "$RUNNER_TEMP/origin.git"
+          git remote add origin "$RUNNER_TEMP/origin.git"
+          commit base
+          git push -q origin "HEAD:refs/heads/$BASE_REF"
+          printf '%s\n' "const app = require('express')();" \
+            "app.get('/o', (req, res) => db.query('SELECT * FROM orders WHERE ref = ' + req.query.ref));" > vulnerable/new.js
+          commit change
+
       - name: Vulnerable app fails the gate
         id: gate
         continue-on-error: true
@@ -156,4 +174,10 @@ jobs:
         shell: bash
         run: |
           test "${{ steps.gate.outcome }}" = failure
-          node -e "const r=require('./deployready.json'); if (!(r.summary.critical > 0)) process.exit(1)"
+          test "$DR_EXIT_CODE" = 2
+          node -e "
+            const files = require('./deployready.json').findings.filter((f) => f.severity === 'critical').map((f) => f.file);
+            const pr = process.env.GITHUB_EVENT_NAME === 'pull_request';
+            console.log(pr ? 'PR mode' : 'full scan', files);
+            if (!files.includes('new.js') || files.includes('app.js') === pr) process.exit(1);
+          "
