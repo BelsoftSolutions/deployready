@@ -23,6 +23,8 @@ Text outside the markers is never touched, CRLF files stay CRLF, existing files 
 claude mcp add deployready -- npx -y deployready@latest mcp
 ```
 
+Setup for every client (Claude Code, Cursor, VS Code, Codex, Windsurf, Claude Desktop), the prompt to give your agent, and troubleshooting: [MCP.md](MCP.md).
+
 Read-only by default. `--allow-fixes` adds `apply_safe_fixes` (writes files, with backups); `--allow-live` adds tools that send requests to your running app.
 
 | Tool | What it does |
