@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: BelsoftSolutions/deployready@v0.8.3
+      - uses: BelsoftSolutions/deployready@v0.8.4
 ```
 
 ## Inputs
