@@ -37,6 +37,7 @@ import { AUTHZ_RULES } from '../active/authzEngine';
 import { verifyAuthzFinding, type AuthzVerifyContext } from '../active/authzVerify';
 import { MUTATION_RULE, planMutationProbes, runMutationProbes, type MutationObservation } from '../active/mutationProbe';
 import type { Finding, Proof, Route } from '../types';
+import { hint } from '../utils/selfCommand';
 
 export type VerifyStatus = 'fixed' | 'still-present' | 'inconclusive';
 
@@ -113,7 +114,7 @@ export class Verifier {
     if (finding.source === 'dynamic') return Verifier.verifyDynamic(finding, ctx);
     if (finding.source.startsWith('engine:')) {
       // 0.8.0 said "AI-inferred finding" here, also for dependency advisories with AI off.
-      return inconclusive(`This finding comes from the ${finding.source.slice('engine:'.length)} engine (for example a dependency advisory), which verify does not re-run on its own. Update the package or config, then run a full scan (\`deployready analyze\`, or scan over MCP) and check that it is gone.`);
+      return inconclusive(hint(`This finding comes from the ${finding.source.slice('engine:'.length)} engine (for example a dependency advisory), which verify does not re-run on its own. Update the package or config, then run a full scan (\`deployready analyze\`, or scan over MCP) and check that it is gone.`));
     }
     return inconclusive('AI-inferred finding — re-run `ai` or `scan` to re-check.');
   }
@@ -236,7 +237,7 @@ export class Verifier {
     const active = ctx.active;
     if (!active) {
       return inconclusive(
-        'This is an active (token-based) finding and this session has no test token — set DEPLOYREADY_TOKEN (and DEPLOYREADY_TOKEN_B) in the environment, or re-run `deployready analyze --active --token … --token-b …`.',
+        hint('This is an active (token-based) finding and this session has no test token — set DEPLOYREADY_TOKEN (and DEPLOYREADY_TOKEN_B) in the environment, or re-run `deployready analyze --active --token … --token-b …`.'),
       );
     }
     if (!finding.endpoint) return inconclusive('The finding has no endpoint to re-check.');
@@ -296,7 +297,7 @@ export class Verifier {
   private static async verifyMutation(finding: Finding, ctx: VerifyContext): Promise<VerifyResult> {
     const active = ctx.active;
     if (!active) {
-      return inconclusive('Re-checking a write route needs the opted-in active scan — re-run `deployready analyze --active --token …`.');
+      return inconclusive(hint('Re-checking a write route needs the opted-in active scan — re-run `deployready analyze --active --token …`.'));
     }
     try {
       assertLoopback(active.baseUrl);

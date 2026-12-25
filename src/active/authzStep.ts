@@ -20,6 +20,7 @@ import { previewAuthz, runAuthz } from './authzEngine';
 import { createActiveHttpAdapter } from './httpAdapter';
 import type { AuthzSettings } from './projectConfig';
 import type { AuthzMatrix } from './authzTypes';
+import { hint } from '../utils/selfCommand';
 
 export interface AuthzStepOptions {
   yes?: boolean;
@@ -50,8 +51,8 @@ export async function runAuthzStep(
   };
   for (const p of settings.problems) logger.warn(`Authorization policy: ${p}`);
   if (!settings.policy) {
-    logger.warn('Identities are configured but there is no active.policy. Draft one with `deployready policy init`, review it, then re-run.');
-    return skip('Identities are configured but no active.policy exists (draft one with `deployready policy init`).');
+    logger.warn(hint('Identities are configured but there is no active.policy. Draft one with `deployready policy init`, review it, then re-run.'));
+    return skip(hint('Identities are configured but no active.policy exists (draft one with `deployready policy init`).'));
   }
   if (settings.policy.draft) {
     logger.warn(`The authorization policy in ${settings.source} is still a DRAFT. Review every entry, set "draft": false, then re-run. Nothing was sent.`);

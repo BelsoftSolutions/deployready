@@ -30,6 +30,7 @@ import { confinePath, realRoot } from './paths';
 import { rootHelp, unsafeRootReason } from './roots';
 import { supabaseCheck } from './supabase';
 import type { SupabaseCheckResult } from './supabase';
+import { hint } from '../utils/selfCommand';
 
 const EVIDENCE_MAX = 200;
 const BEGIN = '<<<BEGIN UNTRUSTED REPOSITORY CONTENT>>>';
@@ -325,7 +326,7 @@ export class DeployReadyTools {
         line: f.line,
         whatCanHappen: ex.whatCanHappen,
         fix: ex.fix,
-        verify: `Call verify with id "${f.id}" (CLI: deployready verify ${f.id})`,
+        verify: hint(`Call verify with id "${f.id}" (CLI: deployready verify ${f.id})`),
       };
     });
     const files = [...new Set(steps.map((s) => s.file).filter((x): x is string => !!x))].map((file) => ({

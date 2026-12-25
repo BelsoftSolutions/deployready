@@ -1,4 +1,5 @@
 import type { RuleTemplate } from './types';
+import { hint } from '../../utils/selfCommand';
 
 const AUTHZ_LIVE = true;
 
@@ -62,7 +63,7 @@ export const INFRA_RULES: Record<string, RuleTemplate> = {
       generic: 'Update to the fixed version listed in the advisory (`npm install <pkg>@<fixed>` or `npm audit fix`), then rebuild and test.',
       python: 'Upgrade to the fixed version listed in the advisory (`pip install -U <pkg>`), pin it in `requirements.txt`, then rerun your tests.',
     },
-    verify: 'Run `deployready verify <id>`; it re-scans your lockfile and confirms the vulnerable version is no longer installed.',
+    verify: hint('Run `deployready verify <id>`; it re-scans your lockfile and confirms the vulnerable version is no longer installed.'),
   },
   'iac-misconfiguration': {
     what: 'Your infrastructure files set up something insecure (such as an open port or public storage), which can expose servers or data once deployed.',

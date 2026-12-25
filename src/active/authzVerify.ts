@@ -19,6 +19,7 @@ import { authzSettings, loadProjectActiveConfig, mergeActiveConfig } from './pro
 import type { HttpFn } from './runner';
 import { assertSafetyAllowed, resolveActivePolicy } from './safety';
 import { parseOwnedHosts } from './scope';
+import { hint } from '../utils/selfCommand';
 
 export interface AuthzVerifyContext {
   baseUrl: string;
@@ -38,7 +39,7 @@ export interface AuthzVerifyResult {
 const inconclusive = (detail: string): AuthzVerifyResult => ({ status: 'inconclusive', detail });
 
 export async function verifyAuthzFinding(finding: Finding, target: string, ctx: AuthzVerifyContext | undefined): Promise<AuthzVerifyResult> {
-  if (!ctx) return inconclusive('This is an authorization-matrix finding; re-checking it needs the running app (start it and re-run `deployready analyze --active`).');
+  if (!ctx) return inconclusive(hint('This is an authorization-matrix finding; re-checking it needs the running app (start it and re-run `deployready analyze --active`).'));
   if (!finding.endpoint) return inconclusive('The finding has no route to re-check.');
   const project = await loadProjectActiveConfig(target);
   let config;

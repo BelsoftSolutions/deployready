@@ -19,6 +19,7 @@ import { contextFromReport, explainFinding } from '../analysis/explain';
 import type { ExplainContext } from '../analysis/explain';
 import { fingerprintAll, normalizePath } from './baselineFingerprint';
 import { COMMON_PATH_TITLE, guessedFindings, normalFindings } from '../ui/commonPathSection';
+import { hint } from '../utils/selfCommand';
 
 export type FailOn = 'critical' | 'warning' | 'info' | 'none';
 
@@ -59,7 +60,7 @@ export function resolveFailOn(
 /** One clear gate line for human (interactive) runs, where the exit code stays 0. */
 export function gateLine(summary: ScanReport['summary']): string {
   return summary.critical > 0
-    ? `Gate: FAIL (${summary.critical} critical). This interactive run exits 0; in CI use \`deployready --ci\` or \`--fail-on critical\` to exit non-zero.`
+    ? hint(`Gate: FAIL (${summary.critical} critical). This interactive run exits 0; in CI use \`deployready --ci\` or \`--fail-on critical\` to exit non-zero.`)
     : 'Gate: PASS (no critical findings).';
 }
 

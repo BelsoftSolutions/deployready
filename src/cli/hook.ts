@@ -9,6 +9,7 @@ import type { Command } from 'commander';
 import { hooksDir } from '../utils/gitDiff';
 import { logger } from '../utils/logger';
 import { FileWalker } from '../utils/FileWalker';
+import { hint } from '../utils/selfCommand';
 
 export const HOOK_MARKER = '# deployready-hook v1 (managed by `deployready hook install`; remove with `deployready hook uninstall`)';
 export const BACKUP_NAME = 'pre-commit.deployready-backup';
@@ -87,9 +88,9 @@ export async function hookStatus(target: string): Promise<number> {
   const info = await hookInfo(target);
   if (!info) { logger.info('Not a git repository.'); return 1; }
   const msg: Record<HookState, string> = {
-    'not-installed': `Not installed (${info.file}). Run: deployready hook install`,
+    'not-installed': hint(`Not installed (${info.file}). Run: deployready hook install`),
     installed: `Installed (${info.file}).`,
-    foreign: `A different pre-commit hook is present (${info.file}); DeployReady is not installed. See: deployready hook install`,
+    foreign: hint(`A different pre-commit hook is present (${info.file}); DeployReady is not installed. See: deployready hook install`),
   };
   logger.info(msg[info.state]);
   return 0;
@@ -106,7 +107,7 @@ export async function runHookCheck(target: string): Promise<number> {
     if (blocking.length === 0) return 0;
     const lines = [`deployready: ${blocking.length} new critical finding(s) in staged files, commit blocked:`];
     for (const f of blocking.slice(0, 8)) lines.push(`  ${f.file}:${f.line ?? 1} ${f.rule} ${f.title}`);
-    if (blocking.length > 8) lines.push(`  ...and ${blocking.length - 8} more (run: deployready --diff HEAD)`);
+    if (blocking.length > 8) lines.push(hint(`  ...and ${blocking.length - 8} more (run: deployready --diff HEAD)`));
     lines.push('Bypass once with: git commit --no-verify');
     process.stderr.write(lines.slice(0, 10).join('\n') + '\n');
     return 1;

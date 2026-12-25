@@ -7,6 +7,7 @@ import chalk from 'chalk';
 import { releaseLabel } from '../core/releaseState';
 import { sanitizeFinding } from './sanitize';
 import type { Finding, ReleaseState, ScanReport } from '../types';
+import { hint } from '../utils/selfCommand';
 
 export interface QuickSummaryInput {
   shown: Finding[];
@@ -42,7 +43,7 @@ export function findingLine(raw: Finding): string {
 
 /** The one command to run next. */
 export function nextCommand(report: Pick<ScanReport, 'summary'>): string {
-  return report.summary.critical + report.summary.warning > 0 ? 'deployready analyze --fix' : 'deployready --deep';
+  return report.summary.critical + report.summary.warning > 0 ? hint('deployready analyze --fix') : hint('deployready --deep');
 }
 
 export function renderQuickSummary(report: ScanReport, input: QuickSummaryInput): string[] {

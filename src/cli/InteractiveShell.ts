@@ -41,6 +41,7 @@ import { openInBrowser } from '../utils/openBrowser';
 import { logger } from '../utils/logger';
 import { getVersion } from '../utils/version';
 import type { AppConfig, CodeGraph, DynamicResults, Finding, ScanReport, Severity } from '../types';
+import { hint } from '../utils/selfCommand';
 
 const VERSION = getVersion();
 
@@ -228,7 +229,7 @@ export class InteractiveShell {
 
     const router = new ModelRouter(this.config);
     if (!router.isConfigured()) {
-      return logger.warn('No AI model configured. Run `deployready init` (or set an API key, or install and log in to the claude/codex CLI) first.');
+      return logger.warn(hint('No AI model configured. Run `deployready init` (or set an API key, or install and log in to the claude/codex CLI) first.'));
     }
     const ready = await router.checkReady();
     if (ready.state !== 'ready') return logger.warn(`AI provider not ready: ${ready.message}`);

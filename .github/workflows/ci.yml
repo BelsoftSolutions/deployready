@@ -43,6 +43,12 @@ jobs:
       - name: Benchmark (FP/FN corpus)
         run: npm run benchmark
 
+      - name: Benchmark with Windows line endings (same results as LF)
+        run: |
+          find benchmark/corpus -type f -exec sed -i 's/\r*$/\r/' {} +
+          npm run benchmark
+          git checkout -- benchmark/corpus
+
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
 
@@ -72,3 +78,80 @@ jobs:
 
       - name: End-to-end (packed tarball)
         run: npm run test:e2e
+
+  # The GitHub Action itself, run the way a user runs it, against the package built from this commit.
+  action:
+    name: Action self-test / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write # upload-sarif
+      pull-requests: write # sticky comment
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      # Forks and Dependabot get a read-only token: skip the steps that write.
+      CAN_WRITE: ${{ github.actor != 'dependabot[bot]' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: action-under-test
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+
+      # The workspace gets the packed tarball as a local install, so `npx deployready@<version>` in the
+      # action runs this commit and not whatever is on npm.
+      - name: Pack this commit and make two sample apps
+        id: setup
+        shell: bash
+        run: |
+          (cd action-under-test && npm ci && npm pack)
+          version=$(node -p "require('./action-under-test/package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          npm install --no-save "./action-under-test/deployready-$version.tgz"
+          mkdir clean vulnerable
+          echo '{"name":"clean","version":"1.0.0"}' > clean/package.json
+          echo 'module.exports = (a, b) => a + b;' > clean/sum.js
+          echo '{"name":"vulnerable","version":"1.0.0","dependencies":{"express":"^4.19.0"}}' > vulnerable/package.json
+          printf '%s\n' "const app = require('express')();" \
+            "app.get('/u', (req, res) => db.query('SELECT * FROM users WHERE id = ' + req.query.id));" > vulnerable/app.js
+
+      - name: Clean app passes (comment and SARIF upload included)
+        uses: ./action-under-test
+        env:
+          npm_config_offline: 'true'
+        with:
+          path: clean
+          version: ${{ steps.setup.outputs.version }}
+          comment: ${{ env.CAN_WRITE == 'true' && matrix.os == 'ubuntu-latest' }}
+          sarif: ${{ env.CAN_WRITE == 'true' && matrix.os == 'ubuntu-latest' }}
+
+      - name: Check the reports were written
+        shell: bash
+        run: |
+          node -e "const r=require('./deployready.json'); if (r.summary.critical !== 0) process.exit(1)"
+          test -s deployready.sarif && test -s deployready-summary.md
+          rm deployready.json deployready.sarif deployready-summary.md
+
+      - name: Vulnerable app fails the gate
+        id: gate
+        continue-on-error: true
+        uses: ./action-under-test
+        env:
+          npm_config_offline: 'true'
+        with:
+          path: vulnerable
+          version: ${{ steps.setup.outputs.version }}
+          comment: 'false'
+          sarif: 'false'
+
+      - name: Check the gate failed for the right reason
+        shell: bash
+        run: |
+          test "${{ steps.gate.outcome }}" = failure
+          node -e "const r=require('./deployready.json'); if (!(r.summary.critical > 0)) process.exit(1)"
