@@ -13,6 +13,7 @@ import { scanFirebaseRules, scanRtdbRules } from './rules';
 import { parseJsonLoose } from './rtdbParser';
 import type { Finding } from '../types';
 import { hasPemPrivateKey } from '../secrets/secretTypes';
+import { toLf } from '../utils/lineEndings';
 
 export interface SourceFile {
   relPath: string;
@@ -154,7 +155,7 @@ export async function readFirebaseFiles(root: string): Promise<{ files: SourceFi
       try {
         const st = await fs.stat(abs);
         if (st.size > (isRulesFile(e.name) ? MAX_RULES_BYTES : MAX_JSON_BYTES)) continue;
-        files.push({ relPath, source: await fs.readFile(abs, 'utf8') });
+        files.push({ relPath, source: toLf(await fs.readFile(abs, 'utf8')) });
       } catch {
         /* unreadable: skip */
       }

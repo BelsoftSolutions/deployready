@@ -21,6 +21,7 @@ import { redact } from '../utils/redact';
 import { classifyKey, JWT_RE, SB_PUBLISHABLE_RE, SB_SECRET_RE, projectRefFromUrl } from './keys';
 import { analyzeEdgeFunctions, parseFunctionsToml } from './edgeFunctions';
 import type { Finding } from '../types';
+import { toLf } from '../utils/lineEndings';
 
 export interface DetectedSupabase {
   url?: string;
@@ -253,7 +254,7 @@ export async function scanSupabaseStatic(root: string): Promise<StaticResult> {
   const files: SourceFile[] = [];
   for (const w of walked) {
     try {
-      files.push({ relPath: w.relPath, source: await fs.readFile(w.absPath, 'utf8') });
+      files.push({ relPath: w.relPath, source: toLf(await fs.readFile(w.absPath, 'utf8')) });
     } catch {
       /* unreadable file: skip */
     }
@@ -270,7 +271,7 @@ export async function scanSupabaseStatic(root: string): Promise<StaticResult> {
     try {
       const abs = path.join(root, ...rel.split('/'));
       const st = await fs.stat(abs);
-      if (st.isFile() && st.size <= 512 * 1024) files.push({ relPath: rel, source: await fs.readFile(abs, 'utf8') });
+      if (st.isFile() && st.size <= 512 * 1024) files.push({ relPath: rel, source: toLf(await fs.readFile(abs, 'utf8')) });
     } catch {
       /* no config.toml */
     }
