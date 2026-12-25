@@ -1,6 +1,7 @@
 {
   "name": "deployready",
   "version": "0.8.5",
+  "mcpName": "io.github.BelsoftSolutions/deployready",
   "description": "Local-first, AI-optional production-readiness scanner for your app. Finds security, performance, and architecture issues before you deploy.",
   "license": "MIT",
   "author": "Belal · Belsoft Solutions",
@@ -50,7 +51,9 @@
     "owasp",
     "production-readiness",
     "static-analysis",
-    "vibe-coding"
+    "vibe-coding",
+    "mcp",
+    "mcp-server"
   ],
   "dependencies": {
     "@babel/parser": "^7.24.0",

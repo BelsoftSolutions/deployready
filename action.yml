@@ -1,4 +1,4 @@
-name: DeployReady
+name: DeployReady Security Scan
 description: Local-first production-readiness and security scan with a PR summary, sticky comment and code-scanning SARIF upload.
 author: Belsoft Solutions
 branding:

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.BelsoftSolutions/deployready",
+  "title": "DeployReady",
+  "description": "Local security and production-readiness scanner for apps built with AI coding tools.",
+  "repository": {
+    "url": "https://github.com/BelsoftSolutions/deployready",
+    "source": "github"
+  },
+  "websiteUrl": "https://deployready.dev",
+  "version": "0.8.5",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "deployready",
+      "version": "0.8.5",
+      "transport": { "type": "stdio" },
+      "packageArguments": [
+        { "type": "positional", "value": "mcp" },
+        {
+          "type": "positional",
+          "valueHint": "project_path",
+          "description": "Project folder to scan",
+          "format": "filepath",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}
