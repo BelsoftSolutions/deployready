@@ -1,0 +1,4 @@
+{
+  "description": "The same middleware name with a body that answers 401 is a real guard",
+  "expected": [{ "rule": "missing-auth-route", "present": false }]
+}

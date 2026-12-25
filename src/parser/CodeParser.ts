@@ -20,6 +20,7 @@ import { readOpenApiRoutes } from './openapi';
 import { discoverNextRoutes } from './nextRoutes';
 import { discoverTrpcRoutes } from './trpcRoutes';
 import { annotateQueryParams } from './queryParams';
+import { neutralisePassThrough } from './passThrough';
 import { joinPath, normalizeRoutePath } from './pathUtil';
 import type { CodeGraph, Route } from '../types';
 
@@ -34,15 +35,16 @@ export class CodeParser {
   static async analyze(projectPath: string): Promise<CodeGraph> {
     const { files, specFiles, skippedSpecs, ignoredCount } = await FileWalker.walkWithStats(projectPath);
 
-    const parses: FileParse[] = [];
+    const sources = new Map<string, string>();
     for (const file of files) {
-      const adapter = CodeParser.adapterFor(file.relPath);
-      if (!adapter) continue;
-
+      if (!CodeParser.adapterFor(file.relPath)) continue;
       const source = await CodeParser.safeRead(file);
-      if (source === null) continue;
-
-      parses.push({ relPath: file.relPath, result: adapter.parse(file.relPath, source) });
+      if (source !== null) sources.set(file.relPath, source);
+    }
+    // Middleware that provably never rejects is not read as a guard, whatever its name says.
+    const parses: FileParse[] = [];
+    for (const [relPath, source] of neutralisePassThrough(sources)) {
+      parses.push({ relPath, result: CodeParser.adapterFor(relPath)!.parse(relPath, source) });
     }
 
     const stack = await StackDetector.detect(projectPath, files);

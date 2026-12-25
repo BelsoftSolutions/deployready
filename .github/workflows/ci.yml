@@ -12,7 +12,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, 'release/**']
 
 permissions:
   contents: read
@@ -139,6 +139,25 @@ jobs:
           node -e "const r=require('./deployready.json'); if (r.summary.critical !== 0) process.exit(1)"
           test -s deployready.sarif && test -s deployready-summary.md
           rm deployready.json deployready.sarif deployready-summary.md
+
+      # A later use in the same job must not collide with the earlier ones (report name, SARIF category).
+      # No continue-on-error: an upload that fails fails this leg (the gate run below would hide it). It runs
+      # before the PR-mode step turns the workspace into a local repository, whose commits GitHub does not know.
+      - name: Clean app passes again in the same job
+        uses: ./action-under-test
+        env:
+          npm_config_offline: 'true'
+        with:
+          path: clean
+          version: ${{ steps.setup.outputs.version }}
+          comment: 'false'
+          sarif: ${{ env.CAN_WRITE == 'true' && matrix.os == 'ubuntu-latest' && startsWith(github.head_ref, 'release/') }}
+
+      - name: Check each run got its own report name
+        shell: bash
+        run: |
+          test "$DR_RUNS" = 2
+          test "$DR_SUFFIX" = -2
 
       # A base branch holding the vulnerable app, then a second hole on top: on pull requests the
       # action fetches the base and must report the new one only. (The clean leg above has no repository

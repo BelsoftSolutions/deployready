@@ -94,11 +94,23 @@ runs:
           --fail-on "$DR_FAIL_ON" --run-url "$DR_RUN_URL" --out deployready-summary.md
         cat deployready-summary.md >> "$GITHUB_STEP_SUMMARY"
 
+    # A job may use this action more than once. Artifact names and SARIF categories must not repeat within
+    # a job, so the second and later runs get a number; the first keeps the plain name.
+    - name: Name this run's report
+      if: always()
+      shell: bash
+      run: |
+        run=$(( ${DR_RUNS:-0} + 1 ))
+        suffix=''
+        if [ "$run" -gt 1 ]; then suffix="-$run"; fi
+        echo "DR_RUNS=$run" >> "$GITHUB_ENV"
+        echo "DR_SUFFIX=$suffix" >> "$GITHUB_ENV"
+
     - name: Upload full report
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: deployready-report
+        name: deployready-report${{ env.DR_SUFFIX }}
         path: |
           deployready.json
           deployready.sarif
@@ -121,7 +133,7 @@ runs:
       uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       with:
         sarif_file: deployready.sarif
-        category: deployready
+        category: deployready${{ env.DR_SUFFIX }}
 
     - name: Enforce gate
       if: always()
