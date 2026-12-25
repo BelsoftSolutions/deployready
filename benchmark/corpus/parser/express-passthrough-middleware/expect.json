@@ -1,0 +1,9 @@
+{
+  "description": "A guard-named middleware that always calls next() guards nothing; real guards (answering, throwing, library) still count",
+  "expected": [
+    { "route": { "method": "GET", "path": "/api/languages" }, "guarded": false },
+    { "route": { "method": "GET", "path": "/api/ledger" }, "guarded": true },
+    { "route": { "method": "GET", "path": "/api/me" }, "guarded": true },
+    { "route": { "method": "GET", "path": "/api/orders" }, "guarded": true }
+  ]
+}

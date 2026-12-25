@@ -17,6 +17,7 @@ import { comparesSecretEnv } from './vuln/secretCompare';
 import { callsImportedGate } from './gateNames';
 import { destructiveAdminWrite, privilegedColumnWrite } from './vuln/routeDestructive';
 import { EARLY_EXIT_RE, IDENTITY_SOURCE_RE, blankStrings, hasBeforeRequestGuard, hasEarlierGuardUse, helperGuardKind, mountGuarded } from './guardResolve';
+import { neutralisePassThrough } from '../parser/passThrough';
 
 export interface UnauthRoute {
   route: Route;
@@ -480,6 +481,8 @@ export function unauthenticatedRoutes(routes: Route[], sources: Map<string, stri
   // tRPC procedures (0.8.2) feed policy drafting and the active test; their guard is a name heuristic, so no static missing-auth finding.
   const code = routes.filter((r) => r.source !== 'openapi' && r.source !== 'table' && r.source !== 'trpc');
   const projectUsesAuth = code.some((r) => r.guarded) || [...sources.values()].some((s) => GUARD_RE.test(s) || AUTH_MODEL_RE.test(s));
+  // Guard lookups below ignore middleware that provably never rejects; "has auth at all" above reads the original text.
+  sources = neutralisePassThrough(sources);
   const aliases = authAliases(sources);
   const middleware = [...nextMiddlewareGuards(sources), ...plainMiddlewareGuards(sources)];
   const publicOnly = nextMiddlewarePublicOnly(sources);

@@ -1,0 +1,4 @@
+{
+  "description": "A delete route behind a guard-named middleware that only records the visitor has no sign-in check",
+  "expected": [{ "rule": "missing-auth-route", "present": true }]
+}

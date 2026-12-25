@@ -12,7 +12,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, 'release/**']
 
 permissions:
   contents: read
@@ -181,3 +181,21 @@ jobs:
             console.log(pr ? 'PR mode' : 'full scan', files);
             if (!files.includes('new.js') || files.includes('app.js') === pr) process.exit(1);
           "
+
+      # A later use in the same job must not collide with the earlier ones (report name, SARIF category).
+      # No continue-on-error: an upload that fails fails this leg. The gate run above hides such a failure.
+      - name: Clean app passes again in the same job
+        uses: ./action-under-test
+        env:
+          npm_config_offline: 'true'
+        with:
+          path: clean
+          version: ${{ steps.setup.outputs.version }}
+          comment: 'false'
+          sarif: ${{ env.CAN_WRITE == 'true' && matrix.os == 'ubuntu-latest' && startsWith(github.head_ref, 'release/') }}
+
+      - name: Check each run got its own report name
+        shell: bash
+        run: |
+          test "$DR_RUNS" = 3
+          test "$DR_SUFFIX" = -3

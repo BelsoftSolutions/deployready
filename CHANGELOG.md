@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.5
+
+### Fixes
+- A middleware whose name sounds like a guard but whose body only records the visitor and always calls `next()` is no longer read as a sign-in check. This removes false live "login bypass" criticals, and static scans now report missing sign-in checks on the routes behind it. Only Express `(req, res, next)` functions found in the project are judged; anything else is read by name as before.
+- GitHub Action: running it twice in one job no longer fails on the report upload. Later runs upload `deployready-report-2`, `-3` and so on, with a matching SARIF category.
+
 ## 0.8.4
 
 Windows line endings, first-run polish, a self-test for the GitHub Action and safer MCP folder picking. No new runtime dependencies. Findings on LF checkouts are unchanged from 0.8.3.
