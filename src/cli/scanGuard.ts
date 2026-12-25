@@ -3,6 +3,7 @@
  * user has and looks like a hang. Say what to do instead. CI containers are exempt (some set HOME
  * to the workspace), and DEPLOYREADY_SCAN_HOME=1 overrides.
  */
+import { resolve } from 'node:path';
 import { unsafeRootReason } from '../mcp/roots';
 import { selfCommand } from '../utils/selfCommand';
 
@@ -18,7 +19,7 @@ export function scanRefusal(command: string, target: string, env: NodeJS.Process
   const self = selfCommand(undefined, env);
   const sub = command === 'quick' ? '' : ` ${command}`;
   return [
-    `Not scanning ${target}: it is ${reason}, not a project, so this would read every file in it.`,
+    `Not scanning ${resolve(target)}: it is ${reason}, not a project, so this would read every file in it.`,
     `Go to your project first:  cd your-project  then  ${self}${sub}`,
     `Or name it:  ${self}${sub} path/to/your-project`,
     'To scan this folder anyway, set DEPLOYREADY_SCAN_HOME=1.',
