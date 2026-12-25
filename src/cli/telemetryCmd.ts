@@ -7,6 +7,7 @@ import { Orchestrator } from '../core/Orchestrator';
 import { logger } from '../utils/logger';
 import { PING_COMMANDS, type PingCommand } from '../telemetry/payload';
 import { TELEMETRY_URL, afterScan, resetInstallId, setTelemetry, telemetryStatus, telemetryUrl, type ScanInfo } from '../telemetry/telemetry';
+import { hint } from '../utils/selfCommand';
 
 let last: ScanInfo | undefined;
 let installed = false;
@@ -36,7 +37,7 @@ export function registerTelemetry(program: Command): void {
   const t = program.command('telemetry').description('Anonymous usage stats: off by default, opt in with `telemetry on` (docs/TELEMETRY.md)');
   t.command('on').description('Turn anonymous usage stats on').action(async () => {
     const s = await setTelemetry(true);
-    logger.success('Usage stats are on. Each scan sends one small anonymous ping (no code, paths or finding text); `deployready telemetry off` stops it.');
+    logger.success(hint('Usage stats are on. Each scan sends one small anonymous ping (no code, paths or finding text); `deployready telemetry off` stops it.'));
     logger.info(`Install id: ${s.installId}`);
     const st = await telemetryStatus();
     if (st.blockedBy) logger.warn(`Nothing is sent while this applies: ${st.blockedBy}.`);
@@ -52,7 +53,7 @@ export function registerTelemetry(program: Command): void {
     logger.info(`Sending now: ${effective ? 'yes, one ping per scan' : 'no'}`);
     if (s.installId) logger.info(`Install id: ${s.installId}`);
     logger.info(`Endpoint: ${telemetryUrl()}${telemetryUrl() === TELEMETRY_URL ? '' : ' (from DEPLOYREADY_TELEMETRY_URL)'}`);
-    logger.info('Details: docs/TELEMETRY.md. Turn off any time: `deployready telemetry off`, DEPLOYREADY_TELEMETRY=0 or DO_NOT_TRACK=1.');
+    logger.info(hint('Details: docs/TELEMETRY.md. Turn off any time: `deployready telemetry off`, DEPLOYREADY_TELEMETRY=0 or DO_NOT_TRACK=1.'));
   });
   t.command('reset').description('Create a new random install id (when on) so earlier pings cannot be linked to later ones').action(async () => {
     const s = await resetInstallId();

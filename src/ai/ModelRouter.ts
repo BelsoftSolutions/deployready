@@ -26,6 +26,7 @@ import { redact } from '../utils/redact';
 import { extractFix, type FixSuggestion } from './parseFix';
 import { externalSendDecision, type ExternalSendDecision } from './consent';
 import type { AiAnalysis, AppConfig, Finding, ScanReport } from '../types';
+import { hint } from '../utils/selfCommand';
 
 interface Handler {
   analyze(prompt: { system: string; user: string }): Promise<AiAnalysis>;
@@ -188,12 +189,12 @@ export class ModelRouter {
     switch (this.config.model) {
       case 'claude': {
         const key = ConfigManager.resolveKey(this.config);
-        if (!key) throw new Error('No Claude API key configured. Run `deployready init` or set ANTHROPIC_API_KEY.');
+        if (!key) throw new Error(hint('No Claude API key configured. Run `deployready init` or set ANTHROPIC_API_KEY.'));
         return { handler: new ClaudeHandler(key), contextTokens: ClaudeHandler.contextTokens };
       }
       case 'openai': {
         const key = this.resolveKey();
-        if (!key && !this.config.aiBaseUrl) throw new Error('No OpenAI API key configured. Run `deployready init` or set OPENAI_API_KEY.');
+        if (!key && !this.config.aiBaseUrl) throw new Error(hint('No OpenAI API key configured. Run `deployready init` or set OPENAI_API_KEY.'));
         return { handler: new OpenAIHandler(key ?? '', this.config.aiModel || undefined, this.config.aiBaseUrl), contextTokens: OpenAIHandler.contextTokens };
       }
       case 'claude-cli':

@@ -27,6 +27,7 @@ import { renderQuickSummary } from '../ui/QuickSummary';
 import { logger, setQuiet } from '../utils/logger';
 import { getVersion } from '../utils/version';
 import type { Finding, ScanReport, Severity } from '../types';
+import { hint } from '../utils/selfCommand';
 
 export type Mode = 'quick' | 'deep' | 'ci';
 
@@ -139,7 +140,7 @@ async function quietly<T>(fn: () => Promise<T>): Promise<T> {
 function offlineNote(report: ScanReport, mode: Mode): string[] {
   const skipped = (report.engineRuns ?? []).some((r) => r.status === 'skipped' && /--offline/.test(r.reason ?? ''));
   if (!skipped) return [];
-  return [mode === 'quick' ? 'dependency audit skipped: offline quick mode, run `deployready --deep`' : 'dependency audit skipped: --offline'];
+  return [mode === 'quick' ? hint('dependency audit skipped: offline quick mode, run `deployready --deep`') : 'dependency audit skipped: --offline'];
 }
 
 /** Gate for the modes: exit 2 when the release is blocked or cannot be judged. */

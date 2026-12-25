@@ -49,6 +49,8 @@ import { registerTelemetry } from './telemetryCmd';
 import { registerFeedback } from './feedbackCmd';
 import { describeSession, loadSession, magicLinkLogin, recordSession, resolveInstallMode, scriptedLogin, supabaseLogin, verifySessionInBrowser, detectCookieEncoding, COOKIE_ENCODINGS, type CookieEncoding } from '../auth';
 import { exportAiFlags } from '../ai/aiSettings';
+import { scanRefusal } from './scanGuard';
+import { hint } from '../utils/selfCommand';
 
 const VERSION = getVersion();
 
@@ -60,8 +62,12 @@ export function buildProgram(): Command {
     .description('Local-first, AI-optional production-readiness scanner for your app.')
     .version(VERSION)
     .option('-v, --verbose', 'verbose debug output', false)
-    .hook('preAction', (thisCmd) => {
+    .hook('preAction', (thisCmd, actionCmd) => {
       if (thisCmd.opts().verbose) setVerbose(true);
+      const parent = actionCmd.parent && actionCmd.parent !== thisCmd ? `${actionCmd.parent.name()} ` : '';
+      const target = actionCmd.processedArgs[0] as unknown;
+      const refusal = typeof target === 'string' ? scanRefusal(`${parent}${actionCmd.name()}`, target) : undefined;
+      if (refusal) throw new Error(refusal);
     });
 
   // Default: a quick, quiet, safe scan. `--deep` and `--ci` select the other guided modes (src/cli/modes.ts).
@@ -371,7 +377,7 @@ export function buildProgram(): Command {
         }
         logger.success(`Wrote a DRAFT policy (${res.resources} resource(s), ${res.excluded} route(s) excluded) to ${res.file}.`);
         logger.info(`Summary: ${res.summary}.`);
-        logger.warn('Each access level comes with a confidence and an evidence line (route names plus the data model). Review it, fill in identities (tokenEnv, params, objects), set "draft": false, then run `deployready analyze --active --dry-run` to see the matrix plan.');
+        logger.warn(hint('Each access level comes with a confidence and an evidence line (route names plus the data model). Review it, fill in identities (tokenEnv, params, objects), set "draft": false, then run `deployready analyze --active --dry-run` to see the matrix plan.'));
       });
     });
 

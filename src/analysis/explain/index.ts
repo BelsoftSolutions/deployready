@@ -10,6 +10,7 @@ import { PAYMENT_AI_RULES } from './payments_ai';
 import { SUPABASE_RULES } from './supabase';
 import { VULN_RULES } from './vuln';
 import type { ExplainContext, Explanation, Flavor, RuleTemplate } from './types';
+import { hint } from '../../utils/selfCommand';
 
 export type { ExplainContext, Explanation, Flavor, RuleTemplate } from './types';
 
@@ -22,9 +23,9 @@ export const RULE_EXPLANATIONS: Readonly<Record<string, RuleTemplate>> = {
   ...VULN_RULES,
 };
 
-const STATIC_VERIFY = 'Run `deployready verify <id>`; it re-scans the code and confirms this finding is gone.';
+const STATIC_VERIFY = hint('Run `deployready verify <id>`; it re-scans the code and confirms this finding is gone.');
 const LIVE_VERIFY =
-  'Run `deployready verify <id>`; it re-scans and, for this live finding, repeats the attack and a control request to confirm it is closed and the app still works for its owner.';
+  hint('Run `deployready verify <id>`; it re-scans and, for this live finding, repeats the attack and a control request to confirm it is closed and the app still works for its owner.');
 
 function stackFlavor(stack: string | undefined, evidence: string[]): Flavor | undefined {
   const ev = evidence.join(' ').toLowerCase();

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.8.4
+
+Windows line endings, first-run polish, a self-test for the GitHub Action and safer MCP folder picking. No new runtime dependencies. Findings on LF checkouts are unchanged from 0.8.3.
+
+### Fixes
+- Windows line endings (CRLF): source files are read with LF line endings, so a CRLF checkout gives the same findings as an LF one. This removes a false SQL injection report on a safe Python placeholder query.
+
+### First run
+- Next-step commands match how you started the tool: `npx deployready ...` or `npx deployready@latest ...` when run through npx, `deployready ...` when installed.
+- A scan or report pointed at your home folder, a folder above it or the drive root now stops with a message instead of reading everything under it. Set `DEPLOYREADY_SCAN_HOME=1` to scan it anyway. CI runs are not affected.
+
+### MCP
+- The server picks the project folder from the client's workspace and refuses the home folder and filesystem root, and it now offers built-in prompts. See docs/MCP.md.
+
+### GitHub Action and CI
+- CI now runs the Action against the packed package of the change itself on Linux and Windows, with a clean app that must pass and a vulnerable one that must fail, and runs the benchmark a second time with CRLF line endings.
+- Pinned actions updated: setup-node 7.2.0, github-script 9.0.0, codeql-action/upload-sarif 4.39.5, upload-artifact 7.0.2. These run on Node 24, so self-hosted runners need Actions Runner 2.327.1 or newer.
+
+### Also
+- Dependencies: `@modelcontextprotocol/sdk` 1.32.3; development lockfile patch updates.
+
 ## 0.8.3
 
 Fewer false reports, after running the built package on a set of real open-source apps, plus dependency advisories and documentation. Some scan results and scores change; no new runtime dependencies.

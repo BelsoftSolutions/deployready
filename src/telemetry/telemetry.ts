@@ -9,13 +9,14 @@ import { ConfigManager, type TelemetrySetting } from '../config/ConfigManager';
 import { getVersion } from '../utils/version';
 import { buildPayload, type PingCommand, type PingPayload } from './payload';
 import type { ScanReport } from '../types';
+import { hint } from '../utils/selfCommand';
 
 /** Placeholder until the maintainer provides the real receiver. */
 export const TELEMETRY_URL = 'https://telemetry.deployready.dev/v1/ping';
 export const PING_TIMEOUT_MS = 2000;
 
 export const ASK_LINE =
-  'Help improve DeployReady with anonymous usage stats? `deployready telemetry on` (details: docs/TELEMETRY.md). This is asked once.';
+  hint('Help improve DeployReady with anonymous usage stats? `deployready telemetry on` (details: docs/TELEMETRY.md). This is asked once.');
 
 export function telemetryUrl(env: NodeJS.ProcessEnv = process.env): string {
   return env.DEPLOYREADY_TELEMETRY_URL?.trim() || TELEMETRY_URL;

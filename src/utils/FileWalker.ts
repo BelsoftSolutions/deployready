@@ -9,6 +9,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { isIgnored, parseGitignore, type IgnoreRule, type IgnoreScope } from './GitIgnore';
+import { toLf } from './lineEndings';
 
 const SKIP_DIRS = new Set([
   'node_modules',
@@ -349,6 +350,6 @@ export class FileWalker {
 
   /** Safely read a walked file's contents as UTF-8. */
   static async read(file: WalkedFile): Promise<string> {
-    return fs.readFile(file.absPath, 'utf8');
+    return toLf(await fs.readFile(file.absPath, 'utf8'));
   }
 }

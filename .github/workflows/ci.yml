@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
           cache: npm
@@ -43,6 +43,12 @@ jobs:
       - name: Benchmark (FP/FN corpus)
         run: npm run benchmark
 
+      - name: Benchmark with Windows line endings (same results as LF)
+        run: |
+          find benchmark/corpus -type f -exec sed -i 's/\r*$/\r/' {} +
+          npm run benchmark
+          git checkout -- benchmark/corpus
+
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
 
@@ -59,7 +65,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -72,3 +78,106 @@ jobs:
 
       - name: End-to-end (packed tarball)
         run: npm run test:e2e
+
+  # The GitHub Action itself, run the way a user runs it, against the package built from this commit.
+  action:
+    name: Action self-test / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write # upload-sarif
+      pull-requests: write # sticky comment
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      # Forks and Dependabot get a read-only token: skip the steps that write.
+      CAN_WRITE: ${{ github.actor != 'dependabot[bot]' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: action-under-test
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+
+      # The workspace gets the packed tarball as a local install, so `npx deployready@<version>` in the
+      # action runs this commit and not whatever is on npm.
+      - name: Pack this commit and make two sample apps
+        id: setup
+        shell: bash
+        run: |
+          (cd action-under-test && npm ci && npm run build && npm pack)
+          version=$(node -p "require('./action-under-test/package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          npm install --no-save "./action-under-test/deployready-$version.tgz"
+          mkdir clean vulnerable
+          echo '{"name":"clean","version":"1.0.0"}' > clean/package.json
+          echo 'module.exports = (a, b) => a + b;' > clean/sum.js
+          echo '{"name":"vulnerable","version":"1.0.0","dependencies":{"express":"^4.19.0"}}' > vulnerable/package.json
+          printf '%s\n' "const app = require('express')();" \
+            "app.get('/u', (req, res) => db.query('SELECT * FROM users WHERE id = ' + req.query.id));" > vulnerable/app.js
+
+      # The comment and SARIF steps run on release branches only: elsewhere a "100/100" comment about
+      # the sample app would read as a verdict on the pull request.
+      - name: Clean app passes (comment and SARIF upload on release branches)
+        uses: ./action-under-test
+        env:
+          npm_config_offline: 'true'
+        with:
+          path: clean
+          version: ${{ steps.setup.outputs.version }}
+          comment: ${{ env.CAN_WRITE == 'true' && matrix.os == 'ubuntu-latest' && startsWith(github.head_ref, 'release/') }}
+          sarif: ${{ env.CAN_WRITE == 'true' && matrix.os == 'ubuntu-latest' && startsWith(github.head_ref, 'release/') }}
+
+      - name: Check the reports were written
+        shell: bash
+        run: |
+          node -e "const r=require('./deployready.json'); if (r.summary.critical !== 0) process.exit(1)"
+          test -s deployready.sarif && test -s deployready-summary.md
+          rm deployready.json deployready.sarif deployready-summary.md
+
+      # A base branch holding the vulnerable app, then a second hole on top: on pull requests the
+      # action fetches the base and must report the new one only. (The clean leg above has no repository
+      # yet, so it covers the full-scan fallback and logs a "could not fetch" warning.)
+      - name: Prepare a base branch for PR mode
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
+        run: |
+          commit() { git add vulnerable && git -c user.name=ci -c user.email=ci@example.invalid commit -qm "$1"; }
+          git init -q .
+          git init -q --bare "$RUNNER_TEMP/origin.git"
+          git remote add origin "$RUNNER_TEMP/origin.git"
+          commit base
+          git push -q origin "HEAD:refs/heads/$BASE_REF"
+          printf '%s\n' "const app = require('express')();" \
+            "app.get('/o', (req, res) => db.query('SELECT * FROM orders WHERE ref = ' + req.query.ref));" > vulnerable/new.js
+          commit change
+
+      - name: Vulnerable app fails the gate
+        id: gate
+        continue-on-error: true
+        uses: ./action-under-test
+        env:
+          npm_config_offline: 'true'
+        with:
+          path: vulnerable
+          version: ${{ steps.setup.outputs.version }}
+          comment: 'false'
+          sarif: 'false'
+
+      - name: Check the gate failed for the right reason
+        shell: bash
+        run: |
+          test "${{ steps.gate.outcome }}" = failure
+          test "$DR_EXIT_CODE" = 2
+          node -e "
+            const files = require('./deployready.json').findings.filter((f) => f.severity === 'critical').map((f) => f.file);
+            const pr = process.env.GITHUB_EVENT_NAME === 'pull_request';
+            console.log(pr ? 'PR mode' : 'full scan', files);
+            if (!files.includes('new.js') || files.includes('app.js') === pr) process.exit(1);
+          "
