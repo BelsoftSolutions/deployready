@@ -35,5 +35,5 @@ On `pull_request` events the action runs `--diff origin/<base branch>` (it fetch
 
 ## Limits
 
-- The working tree is scanned, not the index: with `--staged`, an unstaged edit to a staged file is scanned as it is on disk.
+- In staged mode, the scanner reads a temporary copy of the Git index (including unchanged tracked files for context). Unstaged and untracked content is excluded.
 - A file renamed in the diff has a new path, so its old findings count as new.

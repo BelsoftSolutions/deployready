@@ -10,7 +10,7 @@ import { Orchestrator, type AnalyzeOptions } from '../core/Orchestrator';
 import { CodeParser } from '../parser/CodeParser';
 import { clearFingerprintCache, fingerprintAll } from '../core/baselineFingerprint';
 import { EXIT, resolveFailOn, shouldFail, summarize, toCiJson } from '../core/CiGate';
-import { changedFiles, checkoutBase, repoTop } from '../utils/gitDiff';
+import { changedFiles, checkoutBase, checkoutIndex, repoTop } from '../utils/gitDiff';
 import { FileWalker } from '../utils/FileWalker';
 import { logger, setQuiet } from '../utils/logger';
 import { renderJson } from '../ui/sanitize';
@@ -81,48 +81,58 @@ export async function runDiff(target: string, o: DiffOptions, silent = false): P
   if (ch.files.length === 0) {
     return { findings: [], changed: [], scanned: [], base: ch.baseRef, comparedToBase: true, notRepo: false, notes: ['No changed files to scan.'] };
   }
-  const changed = new Set(ch.files);
-  const graph = await CodeParser.analyze(root);
-  const importers = importersOf(graph.modules, changed);
-  if (importers.length >= IMPORTER_CAP) notes.push(`Importer scan capped at ${IMPORTER_CAP} files.`);
-  const scope = new Set([...changed, ...importers]);
-  const touchedPaths = [...new Set(graph.routes.filter((r) => changed.has(norm(r.file)) && r.path.length > 1).map((r) => r.path))];
+  const snapshot = o.staged ? await checkoutIndex(root) : undefined;
+  const scanRoot = snapshot?.root ?? root;
+  try {
+    const changed = new Set(ch.files);
+    const graph = await CodeParser.analyze(scanRoot);
+    const importers = importersOf(graph.modules, changed);
+    if (importers.length >= IMPORTER_CAP) notes.push(`Importer scan capped at ${IMPORTER_CAP} files.`);
+    const scope = new Set([...changed, ...importers]);
+    const touchedPaths = [...new Set(graph.routes.filter((r) => changed.has(norm(r.file)) && r.path.length > 1).map((r) => r.path))];
 
-  const report = await scan(root);
-  const touchesRoute = (f: Finding): boolean => Boolean(f.endpoint) && touchedPaths.some((p) => (f.endpoint as string).includes(p));
-  // Candidates: in a scanned file, on a touched route, or project-wide (no file; kept only if new vs base).
-  const real = report.findings.filter((f) => !f.note && !f.unverified);
-  const inScope = (f: Finding): boolean => Boolean(f.file) && scope.has(norm(f.file));
-  const candidates = real.filter((f) => inScope(f) || touchesRoute(f) || !f.file);
-  const fpOf = new Map(fingerprintAll(real, root).map((x) => [x.finding, x.fingerprint]));
+    const report = await scan(scanRoot);
+    const touchesRoute = (f: Finding): boolean => Boolean(f.endpoint) && touchedPaths.some((p) => (f.endpoint as string).includes(p));
+    // Candidates: in a scanned file, on a touched route, or project-wide (no file; kept only if new vs base).
+    const real = report.findings.filter((f) => !f.note && !f.unverified);
+    const inScope = (f: Finding): boolean => Boolean(f.file) && scope.has(norm(f.file));
+    const candidates = real.filter((f) => inScope(f) || touchesRoute(f) || !f.file);
+    const fpOf = new Map(fingerprintAll(real, scanRoot).map((x) => [x.finding, x.fingerprint]));
 
-  let comparedToBase = false;
-  let result: Finding[];
-  if (candidates.length === 0) {
-    comparedToBase = true;
-    result = [];
-  } else {
-    const baseTree = await checkoutBase(root, ch.baseRef);
-    if (baseTree) {
-      try {
-        const baseReport = await scan(baseTree.root);
-        clearFingerprintCache();
-        const baseFps = new Set(fingerprintAll(baseReport.findings.filter((f) => !f.note && !f.unverified), baseTree.root).map((x) => x.fingerprint));
-        result = candidates.filter((f) => !baseFps.has(fpOf.get(f) ?? ''));
-        comparedToBase = true;
-      } catch (e) {
-        notes.push(`Could not scan the base (${(e as Error).message}); showing findings in changed files only.`);
-        result = candidates.filter((f) => inScope(f));
-      } finally {
-        await baseTree.cleanup();
-        clearFingerprintCache();
-      }
+    let comparedToBase = false;
+    let result: Finding[];
+    if (candidates.length === 0) {
+      comparedToBase = true;
+      result = [];
     } else {
-      notes.push(`Could not check out "${ch.baseRef}" to compare; showing all findings in changed files (not only new ones).`);
-      result = candidates.filter((f) => inScope(f));
+      const baseTree = await checkoutBase(root, ch.baseRef);
+      if (baseTree) {
+        try {
+          const baseReport = await scan(baseTree.root);
+          clearFingerprintCache();
+          const baseFps = new Set(fingerprintAll(baseReport.findings.filter((f) => !f.note && !f.unverified), baseTree.root).map((x) => x.fingerprint));
+          result = candidates.filter((f) => !baseFps.has(fpOf.get(f) ?? ''));
+          comparedToBase = true;
+        } catch (e) {
+          notes.push(`Could not scan the base (${(e as Error).message}); showing findings in changed files only.`);
+          result = candidates.filter((f) => inScope(f));
+        } finally {
+          await baseTree.cleanup();
+          clearFingerprintCache();
+        }
+      } else {
+        notes.push(`Could not check out "${ch.baseRef}" to compare; showing all findings in changed files (not only new ones).`);
+        result = candidates.filter((f) => inScope(f));
+      }
     }
+    // Keep paths in outputs tied to the user's project, not a deleted scratch tree.
+    report.target = root;
+    report.graph.root = root;
+    return { report, findings: result, changed: ch.files, scanned: [...scope].sort(), base: ch.baseRef, comparedToBase, notRepo: false, notes };
+  } finally {
+    await snapshot?.cleanup();
+    clearFingerprintCache();
   }
-  return { report, findings: result, changed: ch.files, scanned: [...scope].sort(), base: ch.baseRef, comparedToBase, notRepo: false, notes };
 }
 
 function render(r: DiffResult): string {
