@@ -9,7 +9,7 @@ import { changedFiles } from '../src/utils/gitDiff';
 jest.setTimeout(120000);
 
 const git = (cwd: string, ...args: string[]): string =>
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', env: process.env });
 const write = (root: string, rel: string, text: string): void => {
   fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
   fs.writeFileSync(path.join(root, rel), text);
@@ -70,6 +70,91 @@ describe('w5 diff mode', () => {
     expect(staged).toEqual(['src/other.js']);
     const r = await runDiff(root, { base: 'HEAD', staged: true, analyze: OFFLINE }, true);
     expect(r.findings.map((f) => f.file)).toEqual(['src/other.js']);
+  });
+
+  it('scans staged content after a file is edited again in the working tree', async () => {
+    const root = makeRepo();
+    try {
+      write(root, 'src/other.js', 'exports.bad = (s) => eval(s);\n');
+      git(root, 'add', 'src/other.js');
+      write(root, 'src/other.js', 'module.exports = 2;\n');
+      const before = git(root, 'status', '--porcelain');
+      const r = await runDiff(root, { base: 'HEAD', staged: true, analyze: OFFLINE }, true);
+      expect(r.findings.map((f) => f.file)).toEqual(['src/other.js']);
+      expect(r.report?.target).toBe(root);
+      expect(r.report?.graph.root).toBe(root);
+      expect(git(root, 'status', '--porcelain')).toBe(before);
+      expect(git(root, 'show', ':src/other.js')).toContain('eval(s)');
+      expect(fs.readFileSync(path.join(root, 'src/other.js'), 'utf8')).toBe('module.exports = 2;\n');
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('does not report an unstaged edit to a clean staged file', async () => {
+    const root = makeRepo();
+    try {
+      write(root, 'src/other.js', 'module.exports = 2;\n');
+      git(root, 'add', 'src/other.js');
+      write(root, 'src/other.js', 'exports.bad = (s) => eval(s);\n');
+      const r = await runDiff(root, { base: 'HEAD', staged: true, analyze: OFFLINE }, true);
+      expect(r.findings).toEqual([]);
+      const unstaged = await runDiff(root, { base: 'HEAD', analyze: OFFLINE }, true);
+      expect(unstaged.findings.map((f) => f.file)).toEqual(['src/other.js']);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('scans a staged new file even if its working-tree copy was removed', async () => {
+    const root = makeRepo();
+    try {
+      write(root, 'src/new.js', 'exports.bad = (s) => eval(s);\n');
+      git(root, 'add', 'src/new.js');
+      fs.unlinkSync(path.join(root, 'src/new.js'));
+      const r = await runDiff(root, { base: 'HEAD', staged: true, analyze: OFFLINE }, true);
+      expect(r.changed).toEqual(['src/new.js']);
+      expect(r.findings.map((f) => f.file)).toEqual(['src/new.js']);
+      expect(fs.existsSync(path.join(root, 'src/new.js'))).toBe(false);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('uses the active alternate index and leaves both indexes untouched', async () => {
+    const root = makeRepo();
+    const alternate = path.join(root, '.git', 'alternate-index');
+    const previous = process.env.GIT_INDEX_FILE;
+    try {
+      fs.copyFileSync(path.join(root, '.git', 'index'), alternate);
+      process.env.GIT_INDEX_FILE = alternate;
+      write(root, 'src/other.js', 'exports.bad = (s) => eval(s);\n');
+      git(root, 'add', 'src/other.js');
+      write(root, 'src/other.js', 'module.exports = 2;\n');
+      expect(git(root, 'show', ':src/other.js')).toContain('eval(s)');
+      const indexBefore = fs.readFileSync(alternate);
+      const defaultBefore = fs.readFileSync(path.join(root, '.git', 'index'));
+      const r = await runDiff(root, { base: 'HEAD', staged: true, analyze: OFFLINE }, true);
+      expect(r.findings.map((f) => f.file)).toEqual(['src/other.js']);
+      expect(fs.readFileSync(alternate)).toEqual(indexBefore);
+      expect(fs.readFileSync(path.join(root, '.git', 'index'))).toEqual(defaultBefore);
+    } finally {
+      if (previous === undefined) delete process.env.GIT_INDEX_FILE;
+      else process.env.GIT_INDEX_FILE = previous;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps file and report paths relative to a nested project root', async () => {
+    const root = makeRepo();
+    try {
+      write(root, 'packages/app/package.json', JSON.stringify({ name: 'nested', version: '1.0.0' }));
+      write(root, 'packages/app/src/other.js', 'module.exports = 1;\n');
+      git(root, 'add', '-A');
+      git(root, 'commit', '-qm', 'nested project');
+      write(root, 'packages/app/src/other.js', 'exports.bad = (s) => eval(s);\n');
+      git(root, 'add', 'packages/app/src/other.js');
+      write(root, 'packages/app/src/other.js', 'module.exports = 2;\n');
+      const project = path.join(root, 'packages/app');
+      const r = await runDiff(project, { base: 'HEAD', staged: true, analyze: OFFLINE }, true);
+      expect(r.changed).toEqual(['src/other.js']);
+      expect(r.findings.map((f) => f.file)).toEqual(['src/other.js']);
+      expect(r.report?.target).toBe(project);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
   it('outside a git repository: full scan with a note, never throws', async () => {

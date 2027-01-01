@@ -82,7 +82,7 @@ export async function changedFiles(projectRoot: string, base: string, staged: bo
   const files = new Set<string>();
   for (const r of repoRel) {
     const rel = toProjectRel(top, projectRoot, r);
-    if (rel && fs.existsSync(path.join(projectRoot, ...rel.split('/')))) files.add(rel);
+    if (rel && (staged || fs.existsSync(path.join(projectRoot, ...rel.split('/'))))) files.add(rel);
   }
   return { files: [...files].sort(), baseRef: staged ? 'HEAD' : base };
 }
@@ -91,6 +91,29 @@ export interface BaseTree {
   /** Project root inside the checked-out base tree. */
   root: string;
   cleanup: () => Promise<void>;
+}
+
+/**
+ * Export the active index into an isolated directory without changing the index
+ * or working tree. Preserve GIT_INDEX_FILE: Git may supply an alternate index
+ * to a pre-commit hook. Include unchanged tracked files for imports/config.
+ */
+export async function checkoutIndex(projectRoot: string): Promise<BaseTree> {
+  const top = await repoTop(projectRoot);
+  if (!top) throw new Error('not a git repository');
+  // checkout-index skips unmerged entries; don't silently scan a partial tree.
+  if (await git(top, ['ls-files', '--unmerged', '-z'])) throw new Error('Cannot scan an unmerged index.');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'deployready-index-'));
+  try {
+    const prefix = tmp.replace(/\\/g, '/') + '/';
+    await git(top, ['checkout-index', '--all', '--ignore-skip-worktree-bits', `--prefix=${prefix}`]);
+    const sub = path.relative(canon(top), canon(projectRoot));
+    const root = sub ? path.join(tmp, sub) : tmp;
+    return { root, cleanup: async () => { fs.rmSync(tmp, { recursive: true, force: true }); } };
+  } catch (err) {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 /** Check out `ref` into a temporary detached worktree; returns undefined when that is not possible. */
